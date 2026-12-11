@@ -23,6 +23,7 @@ import {
   getZcaLoginSession,
   getZcaStatus,
   renderInvoiceImageBuffer,
+  sendDepositBillViaZca,
   sendInvoicesBulkViaZca,
   sendInvoiceImageViaZca,
   sendPaymentReminderViaZca,
@@ -540,6 +541,31 @@ zaloRoutes.post("/invoices/:invoiceId/send-zalo", requireAuth, async (c) => {
   } catch (err: any) {
     console.error("ZCA invoice image sending error:", err);
     return c.json({ success: false, error: err.message || "Gửi ảnh hóa đơn qua Zalo thất bại." }, 400);
+  }
+});
+
+// POST /zalo/deposits/:depositId/send-zalo - Gửi phiếu đặt cọc kèm ảnh QR qua Zalo
+const sendDepositZaloSchema = z.object({
+  phoneNumber: z.string().min(9).max(15).optional(),
+  imageBase64: z.string().max(10_000_000).optional(),
+});
+
+zaloRoutes.post("/deposits/:depositId/send-zalo", requireAuth, async (c) => {
+  const user = c.get("user");
+  const depositId = c.req.param("depositId");
+  const parsed = await c.req.json().catch(() => ({}));
+  const body = sendDepositZaloSchema.safeParse(parsed);
+  if (!body.success) return c.json({ error: "Dữ liệu gửi Zalo không hợp lệ." }, 400);
+  try {
+    const result = await sendDepositBillViaZca(user.id, depositId, body.data.phoneNumber, body.data.imageBase64);
+    return c.json({
+      success: true,
+      message: "Đã gửi phiếu đặt cọc qua Zalo.",
+      data: result,
+    });
+  } catch (err: any) {
+    console.error("ZCA deposit bill sending error:", err);
+    return c.json({ success: false, error: err.message || "Gửi phiếu đặt cọc qua Zalo thất bại." }, 400);
   }
 });
 

@@ -139,6 +139,31 @@ export function buildInvoicePayment(
   };
 }
 
+const CLOSED_DEPOSIT_STATUSES = new Set(["cancelled", "refunded", "forfeited", "transferred"]);
+
+export const depositRemaining = (deposit: { amount?: unknown; paid_amount?: unknown; status?: unknown }) => {
+  const status = String(deposit.status || "").trim().toLowerCase();
+  if (CLOSED_DEPOSIT_STATUSES.has(status)) return 0;
+  return Math.max(0, Math.round(Number(deposit.amount || 0) - Number(deposit.paid_amount || 0)));
+};
+
+export function buildDepositPayment(
+  deposit: { amount?: unknown; paid_amount?: unknown; payment_code?: unknown; status?: unknown },
+  account: PaymentAccount | null,
+): InvoicePayment {
+  const amount = depositRemaining(deposit);
+  const content = String(deposit.payment_code || "").trim();
+  const canBuild = Boolean(account?.bankId && account?.accountNo && content);
+  return {
+    account,
+    amount,
+    content,
+    qrUrl: amount > 0 && canBuild
+      ? vietQrUrl({ bankId: account!.bankId, accountNo: account!.accountNo, accountName: account!.accountName, amount, content })
+      : null,
+  };
+}
+
 /** The account fields safe to show anyone who can see the invoice (tenants included). */
 export function publicAccountFields(account: PaymentAccount | null) {
   if (!account) return null;

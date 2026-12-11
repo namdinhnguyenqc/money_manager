@@ -118,6 +118,9 @@ export type RentalRoom = {
   reservation_tenant_name?: string | null;
   reservation_tenant_phone?: string | null;
   reservation_amount?: number | null;
+  reservation_paid_amount?: number | null;
+  reservation_target_amount?: number | null;
+  reservation_status?: "pending" | "active" | string | null;
   reservation_date?: string | null;
   reservation_note?: string | null;
 };
@@ -1105,31 +1108,132 @@ export async function loadSettingsMap() {
 // Deposit Management
 // ═══════════════════════════════════════════
 
-export type DepositStatus = "holding" | "transferred" | "refunded" | "cancelled";
+export type DepositStatus =
+  | "pending"
+  | "holding"
+  | "held"
+  | "transferred"
+  | "forfeited"
+  | "refunded"
+  | "cancelled";
+
+export type DepositMode = "partial" | "full";
+
+export type DepositTransaction = {
+  id: string;
+  amount: number;
+  date: string;
+  description?: string;
+  source?: string;
+  wallet_id?: string;
+  wallet_name?: string | null;
+  created_at?: string;
+};
 
 export type Deposit = {
   id: string;
   room_id: string;
   room_name?: string;
+  room_price?: number;
   facility_name?: string;
+  facility_address?: string | null;
   tenant_name: string;
   tenant_phone?: string;
+  type?: "reservation" | "contract";
+  deposit_mode?: DepositMode;
   amount: number;
+  target_amount?: number;
+  paid_amount?: number;
+  qr_payable_amount?: number;
+  remaining_to_target?: number;
+  is_fully_funded?: boolean;
+  payment_code?: string | null;
+  payment_channel_id?: string | null;
+  wallet_id?: string | null;
+  hold_until?: string | null;
   deposit_date: string;
   status: DepositStatus;
   note?: string;
   contract_id?: string | null;
   created_at?: string;
+  payment?: {
+    account?: {
+      bankId?: string;
+      accountNo?: string;
+      accountName?: string;
+      provider?: string | null;
+      staticQrUrl?: string | null;
+    } | null;
+    amount: number;
+    content: string;
+    qrUrl: string | null;
+  } | null;
+  payment_channel?: {
+    id?: string | null;
+    provider?: string | null;
+    displayName?: string | null;
+    bankId?: string;
+    bank_id?: string;
+    accountNo?: string;
+    account_no?: string;
+    accountName?: string;
+    account_name?: string;
+  } | null;
+  transactions?: DepositTransaction[];
 };
 
 export type DepositInput = {
   roomId: string;
   tenantName: string;
   tenantPhone?: string;
+  depositMode?: DepositMode;
   amount: number;
+  targetAmount?: number;
+  holdUntil?: string;
   depositDate: string;
+  collectNow?: boolean;
+  createQr?: boolean;
+  paymentMethod?: string;
   note?: string;
   walletId?: string;
+};
+
+export const depositPaymentView = (deposit: Deposit) => {
+  const payment = deposit.payment;
+  const channel = deposit.payment_channel;
+  const account = payment?.account;
+  const paid = Number(deposit.paid_amount ?? (deposit.status === "holding" || deposit.status === "held" ? deposit.amount : 0));
+  const fallbackPayable =
+    deposit.status === "cancelled" || deposit.status === "refunded" || deposit.status === "forfeited" || deposit.status === "transferred"
+      ? 0
+      : Math.max(0, Math.round(Number(deposit.amount || 0) - paid));
+  const amount = payment ? payment.amount : Number(deposit.qr_payable_amount ?? fallbackPayable);
+  const bankId = account?.bankId ?? (channel?.bank_id || channel?.bankId || "");
+  const accountNo = account?.accountNo ?? (channel?.account_no || channel?.accountNo || "");
+  const accountName = account?.accountName ?? (channel?.account_name || channel?.accountName || "");
+  const content = payment?.content ?? (deposit.payment_code || "");
+  const clean = (v: string) => String(v || "").replace(/\s/g, "");
+  const fallbackQr =
+    amount > 0 && clean(bankId) && clean(accountNo) && content
+      ? `https://img.vietqr.io/image/${clean(bankId)}-${clean(accountNo)}-compact2.png?${new URLSearchParams({
+          amount: String(Math.round(amount)),
+          addInfo: content,
+          ...(accountName ? { accountName } : {}),
+        }).toString()}`
+      : "";
+  const qrUrl = payment?.qrUrl || fallbackQr;
+
+  return {
+    bankId,
+    accountNo,
+    accountName,
+    provider: account?.provider ?? channel?.provider ?? null,
+    content,
+    amount,
+    qrUrl,
+    staticQrUrl: !qrUrl && amount > 0 ? account?.staticQrUrl || null : null,
+    hasAccount: Boolean(clean(bankId) && clean(accountNo)),
+  };
 };
 
 export async function loadDeposits() {
@@ -1137,9 +1241,40 @@ export async function loadDeposits() {
   return (res?.data ?? []) as Deposit[];
 }
 
+export async function loadDeposit(id: string) {
+  const res = await apiGet<any>(`/rental/deposits/${id}`);
+  return (res?.data ?? res) as Deposit;
+}
+
 export async function createDeposit(input: DepositInput) {
   const res = await apiPost<any>("/rental/deposits", input);
   return res?.data as Deposit;
+}
+
+export async function confirmDepositPayment(
+  id: string,
+  input: {
+    walletId: string;
+    amount?: number;
+    paymentMethod?: "cash" | "bank_transfer" | "manual";
+    date?: string;
+    note?: string;
+  },
+) {
+  const res = await apiPost<any>(`/rental/deposits/${id}/pay`, input);
+  return (res?.data ?? res) as Deposit;
+}
+
+export async function requestDepositTopupQr(id: string, targetAmount?: number) {
+  const res = await apiPost<any>(`/rental/deposits/${id}/request-topup`, targetAmount ? { targetAmount } : {});
+  return (res?.data ?? res) as Deposit;
+}
+
+export async function sendDepositBillZalo(
+  id: string,
+  input: { phoneNumber: string; imageBase64?: string },
+) {
+  return apiPost<any>(`/api/deposits/${id}/send-zalo`, input);
 }
 
 export async function updateDepositStatus(id: string, status: DepositStatus, note?: string) {

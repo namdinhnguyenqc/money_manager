@@ -86,18 +86,52 @@ export default function NewContractPage() {
 
   const roomDeposit = useMemo(() => {
     if (!roomId || !depositsQuery.data) return null;
-    return depositsQuery.data.find(d => String(d.room_id) === String(roomId) && d.status === "holding");
+    return depositsQuery.data.find(
+      (d) =>
+        String(d.room_id) === String(roomId) &&
+        ["holding", "held", "pending"].includes(String(d.status || "")),
+    );
   }, [roomId, depositsQuery.data]);
 
+  const roomDepositPaid = useMemo(() => {
+    if (!roomDeposit) return 0;
+    return Math.max(
+      0,
+      Number(
+        roomDeposit.paid_amount ??
+          (roomDeposit.status === "holding" || roomDeposit.status === "held" ? roomDeposit.amount : 0),
+      ),
+    );
+  }, [roomDeposit]);
+
+  const roomDepositTarget = useMemo(() => {
+    if (!roomDeposit) return 0;
+    return Math.max(
+      roomDepositPaid,
+      Number(roomDeposit.target_amount || roomDeposit.amount || room?.price || 0),
+    );
+  }, [roomDeposit, roomDepositPaid, room?.price]);
+
+  const [prefilledDepositId, setPrefilledDepositId] = useState<string | null>(null);
+
   useEffect(() => {
-    if (roomDeposit && !tenant.full_name) {
-      setTenant(prev => ({
+    if (!roomDeposit) return;
+    if (!tenant.full_name) {
+      setTenant((prev) => ({
         ...prev,
         full_name: roomDeposit.tenant_name || "",
-        phone: roomDeposit.tenant_phone || ""
+        phone: roomDeposit.tenant_phone || "",
       }));
     }
-  }, [roomDeposit, tenant.full_name]);
+    if (prefilledDepositId !== roomDeposit.id) {
+      const remainingTopup = Math.max(0, roomDepositTarget - roomDepositPaid);
+      setContract((prev) => ({
+        ...prev,
+        supplementary_deposit: String(remainingTopup),
+      }));
+      setPrefilledDepositId(roomDeposit.id);
+    }
+  }, [roomDeposit, roomDepositPaid, roomDepositTarget, tenant.full_name, prefilledDepositId]);
 
   useEffect(() => {
     if (!room) return;
@@ -150,7 +184,7 @@ export default function NewContractPage() {
         setSubmissionStage("contract");
         
         const finalDeposit = roomDeposit 
-          ? Number(roomDeposit.amount) + Number(contract.supplementary_deposit || 0)
+          ? roomDepositPaid + Number(contract.supplementary_deposit || 0)
           : Number(contract.deposit_amount || 0);
 
         const res = await createContract({
@@ -394,9 +428,38 @@ export default function NewContractPage() {
 
           <FormSection icon={<WalletCards size={18} />} title="Tiền cọc" description="Khoản thu được ghi vào ví đã chọn.">
             {roomDeposit ? (
-              <div className="grid gap-4 rounded-lg bg-amber-50 p-4 sm:grid-cols-2">
-                <div><p className="text-sm font-semibold text-amber-900">Đã thu cọc giữ phòng</p><p className="mt-1 text-xl font-bold text-amber-700">{formatMoney(roomDeposit.amount)}</p><p className="mt-1 text-xs text-amber-800">Khách: {roomDeposit.tenant_name}</p></div>
-                <Field label="Thu cọc bổ sung" hint="Nhập 0 nếu không thu thêm" error={fieldErrors.supplementary_deposit}><input className="input bg-white" min={0} type="number" value={contract.supplementary_deposit} onChange={(e) => setContract((prev) => ({ ...prev, supplementary_deposit: e.target.value }))} /></Field>
+              <div className="space-y-3 rounded-lg border border-amber-200 bg-amber-50 p-4">
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <p className="text-sm font-semibold text-amber-900">Đã thu cọc giữ phòng</p>
+                    <p className="mt-1 text-xl font-bold text-amber-700">{formatMoney(roomDepositPaid)}</p>
+                    <p className="mt-1 text-xs text-amber-800">
+                      Khách: {roomDeposit.tenant_name} · Mức cọc cam kết: <strong>{formatMoney(roomDepositTarget)}</strong>
+                    </p>
+                  </div>
+                  <Field
+                    label="Thu cọc bổ sung khi nhận phòng"
+                    hint={roomDepositTarget > roomDepositPaid ? `Đủ 1 tháng cần +${formatMoney(roomDepositTarget - roomDepositPaid)}` : "Đã đóng đủ cọc"}
+                    error={fieldErrors.supplementary_deposit}
+                  >
+                    <input
+                      className="input bg-white"
+                      min={0}
+                      type="number"
+                      value={contract.supplementary_deposit}
+                      onChange={(e) => setContract((prev) => ({ ...prev, supplementary_deposit: e.target.value }))}
+                    />
+                  </Field>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-amber-200/70 pt-2.5 text-xs text-amber-900">
+                  <span>
+                    Tổng tiền cọc ghi trên hợp đồng:{" "}
+                    <strong>{formatMoney(roomDepositPaid + Number(contract.supplementary_deposit || 0))}</strong>
+                  </span>
+                  <Link href={`/deposits/${roomDeposit.id}`} className="font-semibold text-blue-700 hover:underline">
+                    Mở phiếu cọc QR →
+                  </Link>
+                </div>
               </div>
             ) : <Field label="Tiền cọc" error={fieldErrors.deposit_amount}><input className="input sm:max-w-xs" min={0} type="number" value={contract.deposit_amount} onChange={(e) => setContract((prev) => ({ ...prev, deposit_amount: e.target.value }))} /></Field>}
             <div className="mt-4">
@@ -433,7 +496,7 @@ export default function NewContractPage() {
             <SummaryRow label="Khách thuê" value={tenant.full_name || "Chưa nhập"} muted={!tenant.full_name} />
             <SummaryRow label="Thời hạn" value={monthCount ? `${monthCount} tháng` : "Chưa chọn"} muted={!monthCount} />
             <SummaryRow label="Tiền thuê" value={formatMoney(Number(contract.rent_amount || 0))} />
-            <SummaryRow label="Tiền cọc" value={formatMoney(roomDeposit ? Number(roomDeposit.amount || 0) + Number(contract.supplementary_deposit || 0) : Number(contract.deposit_amount || 0))} />
+            <SummaryRow label="Tiền cọc" value={formatMoney(roomDeposit ? roomDepositPaid + Number(contract.supplementary_deposit || 0) : Number(contract.deposit_amount || 0))} />
           </dl>
           <Button form="new-contract-form" type="submit" variant="primary" size="lg" className="mt-5 w-full" disabled={isSubmitting || success || !room}>
             {isSubmitting ? "Đang tạo hợp đồng..." : success ? "Đã tạo hợp đồng" : "Tạo hợp đồng"}

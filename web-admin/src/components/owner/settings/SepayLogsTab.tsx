@@ -430,6 +430,9 @@ export default function SepayLogsTab({
                                 <span className="font-bold text-slate-900 font-mono">{event.sepay_transaction_id}</span>
                                 <span className="text-[9px] text-slate-400 mt-0.5">
                                   Cú pháp: <span className="font-bold text-slate-600 font-mono">{event.payment_code || "Không rõ"}</span>
+                                  {(event.deposit_id || String(event.payment_code || "").startsWith("TCDEP")) && (
+                                    <span className="ml-1.5 rounded bg-amber-50 px-1.5 py-0.5 text-[9px] font-bold text-amber-700">Tiền cọc</span>
+                                  )}
                                 </span>
                               </div>
                             </td>
@@ -493,7 +496,7 @@ export default function SepayLogsTab({
                                       </div>
 
                                       <div className="flex items-center gap-3 sm:flex-col sm:text-center z-10 w-full sm:w-1/4">
-                                        {event.invoice_id ? (
+                                        {event.invoice_id || event.deposit_id ? (
                                           <div className="w-8 h-8 rounded-full bg-emerald-500/20 border border-emerald-500 flex items-center justify-center text-emerald-400 font-extrabold text-xs shrink-0 shadow-lg shadow-emerald-500/10">✓</div>
                                         ) : event.status === "unmatched" ? (
                                           <div className="w-8 h-8 rounded-full bg-rose-500/20 border border-rose-500 flex items-center justify-center text-rose-400 font-extrabold text-xs shrink-0 shadow-lg shadow-rose-500/10">✗</div>
@@ -501,9 +504,9 @@ export default function SepayLogsTab({
                                           <div className="w-8 h-8 rounded-full bg-blue-500/20 border border-blue-500 flex items-center justify-center text-blue-400 font-extrabold text-xs shrink-0 animate-pulse">⚡</div>
                                         )}
                                         <div className="flex flex-col sm:items-center">
-                                          <span className="text-xs font-bold text-white">Khớp hóa đơn</span>
+                                          <span className="text-xs font-bold text-white">{event.deposit_id ? "Khớp phiếu cọc" : "Khớp hóa đơn"}</span>
                                           <span className="text-[9px] text-slate-400 mt-0.5">
-                                            {event.invoice_id ? "Đã khớp hóa đơn" : event.status === "unmatched" ? "Không tìm thấy" : "Nạp ví thành viên"}
+                                            {event.deposit_id ? "Đã khớp tiền cọc" : event.invoice_id ? "Đã khớp hóa đơn" : event.status === "unmatched" ? "Không tìm thấy" : "Nạp ví thành viên"}
                                           </span>
                                         </div>
                                       </div>

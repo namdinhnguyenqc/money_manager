@@ -88,8 +88,30 @@ const CONTRACTS = [
     ] },
 ];
 
-const DEPOSITS = [
-  { id: "d1", room_id: "r3", room_name: "P103", facility_name: "Dãy trọ Minh Anh", tenant_name: "Đỗ Thị Em", tenant_phone: "0934567890", amount: 3200000, deposit_date: iso(2026, 6, 28), status: "held", note: "Cọc giữ phòng, dọn vào 5/7", contract_id: null },
+const DEPOSITS: any[] = [
+  {
+    id: "d1",
+    room_id: "r3",
+    room_name: "P103",
+    room_price: 3200000,
+    facility_name: "Dãy trọ Minh Anh",
+    tenant_name: "Đỗ Thị Em",
+    tenant_phone: "0934567890",
+    type: "reservation",
+    deposit_mode: "partial",
+    amount: 500000,
+    target_amount: 3200000,
+    paid_amount: 500000,
+    qr_payable_amount: 0,
+    remaining_to_target: 2700000,
+    is_fully_funded: false,
+    payment_code: "TCDEP3A8F19C2B4",
+    hold_until: iso(2026, 7, 5),
+    deposit_date: iso(2026, 6, 28),
+    status: "holding",
+    note: "Cọc giữ chỗ 500k, dọn vào 5/7 đóng đủ 1 tháng (3.2tr)",
+    contract_id: null,
+  },
 ];
 
 const TENANTS = [
@@ -330,7 +352,127 @@ export function resolveDemoPayload(pathname: string, method: string, search: URL
     const id = p.split("/").pop();
     return { data: CONTRACTS.find((c) => c.id === id) || null };
   }
-  if (p === "/rental/deposits") return { data: DEPOSITS };
+  if (p === "/rental/deposits") {
+    if (isGet) return { data: DEPOSITS };
+    if (method === "POST") {
+      const room = ROOMS.find((r) => r.id === body?.roomId);
+      const amount = Number(body?.amount || 500000);
+      const depositMode = body?.depositMode || "full";
+      const targetAmount = depositMode === "partial" ? Math.max(amount, Number(body?.targetAmount || room?.price || amount)) : amount;
+      const collectNow = Boolean(body?.collectNow);
+      const paidAmount = collectNow ? amount : 0;
+      const code = `TCDEP${Math.random().toString(16).slice(2, 12).toUpperCase()}`;
+      const qrPayable = Math.max(0, amount - paidAmount);
+      const newDep = {
+        id: `d_${Date.now()}`,
+        room_id: body?.roomId || "r5",
+        room_name: room?.name || "P105",
+        room_price: room?.price || 3000000,
+        facility_name: "Dãy trọ Minh Anh",
+        tenant_name: body?.tenantName || "Khách đặt cọc",
+        tenant_phone: body?.tenantPhone || "",
+        type: "reservation",
+        deposit_mode: depositMode,
+        amount,
+        target_amount: targetAmount,
+        paid_amount: paidAmount,
+        qr_payable_amount: qrPayable,
+        remaining_to_target: Math.max(0, targetAmount - paidAmount),
+        is_fully_funded: paidAmount >= targetAmount,
+        payment_code: code,
+        hold_until: body?.holdUntil || null,
+        deposit_date: body?.depositDate || new Date().toISOString().slice(0, 10),
+        status: collectNow ? "holding" : "pending",
+        note: body?.note || "",
+        contract_id: null,
+        payment: {
+          account: { bankId: "ACB", accountNo: "252369089", accountName: "NGUYEN DINH HA NAM", provider: "sepay", staticQrUrl: null },
+          amount: qrPayable,
+          content: code,
+          qrUrl:
+            qrPayable > 0
+              ? `https://img.vietqr.io/image/ACB-252369089-compact2.png?amount=${qrPayable}&addInfo=${code}&accountName=NGUYEN+DINH+HA+NAM`
+              : null,
+        },
+        payment_channel: { bankId: "ACB", accountNo: "252369089", accountName: "NGUYEN DINH HA NAM", provider: "sepay" },
+        transactions: collectNow
+          ? [{ id: `tx_dep_${Date.now()}`, amount, date: body?.depositDate || new Date().toISOString().slice(0, 10), description: "Thu tiền cọc giữ chỗ", wallet_name: "Quỹ nhà trọ" }]
+          : [],
+      };
+      DEPOSITS.unshift(newDep);
+      if (room) {
+        (room as any).status = "reserved";
+        (room as any).reservation_deposit_id = newDep.id;
+        (room as any).reservation_tenant_name = newDep.tenant_name;
+        (room as any).reservation_amount = amount;
+        (room as any).reservation_paid_amount = paidAmount;
+        (room as any).reservation_target_amount = targetAmount;
+        (room as any).reservation_status = collectNow ? "active" : "pending";
+      }
+      return { data: newDep };
+    }
+  }
+  if (p.startsWith("/rental/deposits/")) {
+    const parts = p.split("/");
+    const depId = parts[3];
+    const dep = DEPOSITS.find((d) => d.id === depId);
+    if (!dep) return { data: null };
+    const attachDemoPayment = (d: any) => {
+      const qrPayable =
+        d.status === "cancelled" || d.status === "forfeited" || d.status === "transferred" || d.status === "refunded"
+          ? 0
+          : Math.max(0, Number(d.amount || 0) - Number(d.paid_amount || 0));
+      const code = d.payment_code || "TCDEP3A8F19C2B4";
+      return {
+        ...d,
+        qr_payable_amount: qrPayable,
+        remaining_to_target: Math.max(0, Number(d.target_amount || d.amount || 0) - Number(d.paid_amount || 0)),
+        is_fully_funded: Number(d.paid_amount || 0) >= Number(d.target_amount || d.amount || 0),
+        payment: {
+          account: { bankId: "ACB", accountNo: "252369089", accountName: "NGUYEN DINH HA NAM", provider: "sepay", staticQrUrl: null },
+          amount: qrPayable,
+          content: code,
+          qrUrl:
+            qrPayable > 0
+              ? `https://img.vietqr.io/image/ACB-252369089-compact2.png?amount=${qrPayable}&addInfo=${code}&accountName=NGUYEN+DINH+HA+NAM`
+              : null,
+        },
+        payment_channel: { bankId: "ACB", accountNo: "252369089", accountName: "NGUYEN DINH HA NAM", provider: "sepay" },
+        transactions: d.transactions || (Number(d.paid_amount || 0) > 0 ? [{ id: "tx_demo_dep", amount: d.paid_amount, date: d.deposit_date, description: "Thu tiền cọc giữ chỗ · SePay", wallet_name: "Quỹ nhà trọ" }] : []),
+      };
+    };
+    if (isGet) return { data: attachDemoPayment(dep) };
+    if (p.endsWith("/request-topup") && method === "POST") {
+      dep.amount = Number(dep.target_amount || dep.room_price || dep.amount);
+      dep.payment_code = dep.payment_code || `TCDEP${Math.random().toString(16).slice(2, 12).toUpperCase()}`;
+      return { data: attachDemoPayment(dep) };
+    }
+    if (p.endsWith("/pay") && method === "POST") {
+      const add = Number(body?.amount || Math.max(0, dep.amount - (dep.paid_amount || 0)));
+      dep.paid_amount = Number(dep.paid_amount || 0) + add;
+      dep.status = "holding";
+      const room = ROOMS.find((r) => r.id === dep.room_id);
+      if (room) {
+        (room as any).reservation_paid_amount = dep.paid_amount;
+        (room as any).reservation_status = "active";
+      }
+      return { data: attachDemoPayment(dep) };
+    }
+    if (p.endsWith("/forfeit") && method === "POST") {
+      dep.status = Number(dep.paid_amount || 0) > 0 ? "forfeited" : "cancelled";
+      const room = ROOMS.find((r) => r.id === dep.room_id);
+      if (room) {
+        (room as any).status = "vacant";
+        (room as any).reservation_deposit_id = null;
+      }
+      return { data: attachDemoPayment(dep), message: "Đã ghi nhận khách bỏ cọc." };
+    }
+    if (method === "PATCH") {
+      if (body?.status) dep.status = body.status;
+      if (body?.note !== undefined) dep.note = body.note;
+      return { data: attachDemoPayment(dep) };
+    }
+  }
   if (p === "/rental/tenants") return { data: TENANTS };
   if (p === "/bank-config") return { data: BANK_CONFIG };
 

@@ -1,5 +1,5 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { buildInvoicePayment, publicAccountFields, resolvePaymentAccount, type PaymentAccount } from "../utils/paymentAccount.js";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { buildDepositPayment, buildInvoicePayment, publicAccountFields, resolvePaymentAccount, type PaymentAccount } from "../utils/paymentAccount.js";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -1240,4 +1240,98 @@ export async function sendInvoicesBulkViaZca(ownerId: string, invoiceIds: string
   }
 
   return summary;
+}
+
+export async function sendDepositBillViaZca(
+  ownerId: string,
+  depositId: string,
+  phoneOverride?: string,
+  imageBase64?: string,
+) {
+  const { data: deposit, error: depErr } = await supabaseAdmin
+    .from("deposits")
+    .select("*, rooms(name, price, boarding_houses(name, address))")
+    .eq("id", depositId)
+    .eq("user_id", ownerId)
+    .maybeSingle();
+
+  if (depErr || !deposit) {
+    throw new Error("Không tìm thấy phiếu đặt cọc.");
+  }
+
+  const phone = cleanPhone(phoneOverride || deposit.tenant_phone || "");
+  if (!/^0\d{9}$/.test(phone)) {
+    throw new Error("Số điện thoại khách đặt cọc phải là số Việt Nam 10 chữ số.");
+  }
+
+  const api = await getApi(ownerId);
+  const user = await api.findUser(phone);
+  if (!user?.uid) {
+    throw new Error("Không tìm thấy tài khoản Zalo tương ứng với số điện thoại khách đặt cọc.");
+  }
+
+  const account = await resolvePaymentAccount(supabaseAdmin, ownerId, deposit.payment_channel_id);
+  const payment = buildDepositPayment(deposit, account);
+  const roomName = deposit.rooms?.name || "Phòng";
+  const facilityName = deposit.rooms?.boarding_houses?.name || "";
+  const paid = Number(deposit.paid_amount || 0);
+  const target = Math.max(Number(deposit.amount || 0), Number(deposit.target_amount || 0));
+  const remainingMoveIn = Math.max(0, target - Math.max(paid, Number(deposit.amount || 0)));
+
+  const fmt = (n: number) => `${new Intl.NumberFormat("vi-VN").format(Math.round(n))} ₫`;
+  const lines = [
+    `PHIẾU ĐẶT CỌC PHÒNG ${roomName}${facilityName ? ` (${facilityName})` : ""}`,
+    `Khách đặt cọc: ${deposit.tenant_name || "Khách thuê"}`,
+    payment.amount > 0
+      ? `Số tiền cần chuyển khoản: ${fmt(payment.amount)}`
+      : `Đã ghi nhận thanh toán cọc: ${fmt(paid)}`,
+    `Tổng mức cọc khi nhận phòng: ${fmt(target)}`,
+    ...(remainingMoveIn > 0
+      ? [`Cần đóng thêm khi nhận phòng: ${fmt(remainingMoveIn)} (nếu không nhận phòng sẽ mất cọc giữ chỗ)`]
+      : []),
+    ...(deposit.hold_until ? [`Hạn giữ phòng đến: ${deposit.hold_until}`] : []),
+    ...(payment.amount > 0 && payment.content ? [`Nội dung CK (bắt buộc giữ nguyên): ${payment.content}`] : []),
+  ];
+
+  const folder = await mkdtemp(path.join(tmpdir(), "trocare-deposit-zalo-"));
+  try {
+    let attachments: string[] = [];
+    if (imageBase64 && imageBase64.length > 64) {
+      const cleaned = imageBase64.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, "");
+      const buf = Buffer.from(cleaned, "base64");
+      if (buf.length > 0 && buf.length <= 8 * 1024 * 1024) {
+        const imagePath = path.join(folder, `phieu-coc-${depositId}.png`);
+        await writeFile(imagePath, buf);
+        attachments = [imagePath];
+      }
+    } else if (payment.qrUrl) {
+      const qrRes = await fetch(payment.qrUrl).catch(() => null);
+      if (qrRes && qrRes.ok) {
+        const qrBuf = Buffer.from(await qrRes.arrayBuffer());
+        const qrPath = path.join(folder, `qr-coc-${depositId}.png`);
+        await writeFile(qrPath, qrBuf);
+        attachments = [qrPath];
+      }
+    }
+
+    await api.sendMessage(
+      {
+        msg: lines.join("\n"),
+        ...(attachments.length > 0 ? { attachments } : {}),
+      },
+      user.uid,
+      0,
+    );
+
+    return {
+      success: true,
+      recipient: {
+        uid: user.uid,
+        name: user.display_name || user.zalo_name || "",
+        phone,
+      },
+    };
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
 }

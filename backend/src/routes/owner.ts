@@ -117,7 +117,10 @@ ownerRoutes.get("/dashboard-init", cacheMiddleware(30), async (c) => {
 // Mirrors the client-side heuristic in dashboard/page.tsx's isDepositTransaction —
 // deposit-tagged transactions are excluded from income/expense so they don't
 // double-count against invoice-driven revenue figures.
-const isDepositTransactionRow = (t: { categories?: { name?: string | null }[] | { name?: string | null } | null; description?: string | null }) => {
+const isDepositTransactionRow = (t: { categories?: { name?: string | null }[] | { name?: string | null } | null; description?: string | null; metadata?: any }) => {
+  if (t?.metadata && typeof t.metadata === "object" && t.metadata.is_deposit === true) {
+    return true;
+  }
   const categoryRow = Array.isArray(t.categories) ? t.categories[0] : t.categories;
   const category = String(categoryRow?.name || "").toLowerCase();
   const desc = String(t.description || "").toLowerCase();
@@ -1022,7 +1025,13 @@ ownerRoutes.get("/notifications", async (c) => {
     const type = String(item.event_type || payload.type || "").toLowerCase();
     let href = "/owner/notifications";
 
-    if (type.includes("invoice") || type.includes("payment")) {
+    if (type.includes("deposit")) {
+      if (payload.deposit_id || payload.depositId) {
+        href = `/deposits/${payload.deposit_id || payload.depositId}`;
+      } else {
+        href = "/deposits";
+      }
+    } else if (type.includes("invoice") || type.includes("payment")) {
       if (payload.invoice_id || payload.invoiceId) {
         href = `/invoices/${payload.invoice_id || payload.invoiceId}`;
       } else if (type.includes("paid")) {
@@ -1172,14 +1181,14 @@ ownerRoutes.get("/sepay/events", async (c) => {
   const currentUser = c.get("user");
   const db = c.get("supabase");
 
-  // Get user's invoices to retrieve their payment codes
-  const { data: userInvoices } = await db
-    .from("invoices")
-    .select("payment_code")
-    .eq("user_id", currentUser.id);
+  // Get user's invoices and deposits to retrieve their payment codes
+  const [{ data: userInvoices }, { data: userDeposits }] = await Promise.all([
+    db.from("invoices").select("payment_code").eq("user_id", currentUser.id),
+    db.from("deposits").select("payment_code").eq("user_id", currentUser.id).not("payment_code", "is", null),
+  ]);
 
-  const paymentCodes = (userInvoices || [])
-    .map((inv: any) => inv.payment_code)
+  const paymentCodes = [...(userInvoices || []), ...(userDeposits || [])]
+    .map((row: any) => row.payment_code)
     .filter(Boolean);
 
   let query = db.from("sepay_webhook_events").select("*");
@@ -1236,36 +1245,44 @@ ownerRoutes.post("/sepay/events/:id/reprocess", async (c) => {
     }
   }
 
-  // Find invoice strictly scoped to current user: Tier 1 (payment_code), Tier 2 (exact transfer amount)
+  // Find invoice or deposit strictly scoped to current user: Tier 1 (payment_code), Tier 2 (exact transfer amount)
   let invoice: any = null;
+  let deposit: any = null;
   if (event.payment_code) {
-    const invoiceRes = await db
-      .from("invoices")
-      .select("*")
-      .eq("payment_code", event.payment_code)
-      .eq("user_id", user.id)
-      .maybeSingle();
-    invoice = invoiceRes.data;
+    const [invoiceRes, depositRes] = await Promise.all([
+      db.from("invoices").select("*").eq("payment_code", event.payment_code).eq("user_id", user.id).maybeSingle(),
+      db.from("deposits").select("*").eq("payment_code", event.payment_code).eq("user_id", user.id).maybeSingle(),
+    ]);
+    invoice = invoiceRes.data ?? null;
+    deposit = depositRes.data ?? null;
   }
 
   const transferAmount = Number(event.transfer_amount);
 
-  if (!invoice && Number.isFinite(transferAmount) && transferAmount > 0) {
-    const matchRes = await db
-      .from("invoices")
-      .select("*")
-      .eq("user_id", user.id)
-      .neq("status", "paid");
+  if (!invoice && !deposit && Number.isFinite(transferAmount) && transferAmount > 0) {
+    const [matchRes, depMatchRes] = await Promise.all([
+      db.from("invoices").select("*").eq("user_id", user.id).neq("status", "paid"),
+      db.from("deposits").select("*").eq("user_id", user.id).eq("type", "reservation").in("status", ["pending", "active"]),
+    ]);
 
-    if (matchRes.data && matchRes.data.length > 0) {
-      const exactMatches = matchRes.data.filter((inv: any) => {
-        const remaining = Number(inv.total_amount || 0) - Number(inv.paid_amount || 0);
-        return Math.abs(remaining - transferAmount) < 1;
-      });
+    const exactInvoices = (matchRes.data ?? []).filter((inv: any) => {
+      const remaining = Number(inv.total_amount || 0) - Number(inv.paid_amount || 0);
+      return remaining > 0 && Math.abs(remaining - transferAmount) < 1;
+    });
 
-      if (exactMatches.length === 1) {
-        invoice = exactMatches[0];
-      }
+    const exactDeposits = (depMatchRes.data ?? []).filter((dep: any) => {
+      const paid = Number(dep.paid_amount || 0);
+      const reqRemaining = Math.max(0, Number(dep.amount || 0) - paid);
+      const targetRemaining = Math.max(0, Number(dep.target_amount || dep.amount || 0) - paid);
+      return (
+        (reqRemaining > 0 && Math.abs(reqRemaining - transferAmount) < 1) ||
+        (targetRemaining > 0 && Math.abs(targetRemaining - transferAmount) < 1)
+      );
+    });
+
+    if (exactInvoices.length + exactDeposits.length === 1) {
+      if (exactDeposits.length === 1) deposit = exactDeposits[0];
+      else invoice = exactInvoices[0];
     }
   }
 
@@ -1273,15 +1290,90 @@ ownerRoutes.post("/sepay/events/:id/reprocess", async (c) => {
     return c.json({ error: "Sự kiện này không ở trạng thái cần thử lại." }, 400);
   }
 
-  if (!invoice || String(invoice.user_id) !== String(user.id)) {
-    return c.json({ error: "Không tìm thấy hóa đơn khớp mã thanh toán hoặc khớp chính xác số tiền cần thu." }, 404);
-  }
-  // A merged bill's code pays the bill its debt was merged into.
-  invoice = await resolveCarryingInvoice(supabaseAdmin, invoice);
-
   if (!Number.isFinite(transferAmount) || transferAmount <= 0) {
     return c.json({ error: "Số tiền giao dịch không hợp lệ nên không thể đối soát." }, 400);
   }
+
+  if (deposit && String(deposit.user_id) === String(user.id)) {
+    const { resolveSepayChannel } = await import("../services/sepayReconcile.js");
+    const channel = await resolveSepayChannel(supabaseAdmin, { deposit, accountNumber: event.account_number });
+    if (!channel) {
+      return c.json({ error: "Kênh thanh toán chưa được gán ví hoặc chưa bật đối soát tự động SePay." }, 400);
+    }
+
+    const { applyDepositPayment } = await import("../services/depositPayments.js");
+    const { notifyOwnerDepositReceived } = await import("../services/ownerPaymentNotifications.js");
+    const roomRes = await db.from("rooms").select("name").eq("id", deposit.room_id).eq("user_id", user.id).maybeSingle();
+
+    const depPayRes = await applyDepositPayment(supabaseAdmin, {
+      deposit,
+      amount: transferAmount,
+      walletId: String(channel.wallet_id),
+      source: "sepay",
+      date: event.raw_payload?.transactionDate || event.raw_payload?.transaction_date || null,
+      externalRef: event.sepay_transaction_id,
+      roomName: roomRes.data?.name || null,
+      metadata: {
+        sepay_transaction_id: event.sepay_transaction_id,
+        sepay_reference_code: event.raw_payload?.referenceCode || event.raw_payload?.reference_code || null,
+        account_number: event.account_number || null,
+        gateway: event.raw_payload?.gateway || null,
+        content: event.raw_payload?.content || null,
+      },
+    });
+
+    if (depPayRes.error || !depPayRes.data) {
+      await supabaseAdmin.from("sepay_webhook_events").update({
+        status: "error",
+        error_message: depPayRes.error || "Thử lại thất bại",
+        user_id: user.id,
+        deposit_id: deposit.id,
+        payment_channel_id: channel.id,
+      }).eq("id", eventId);
+      return c.json({ error: depPayRes.error || "Thử lại thất bại" }, 400);
+    }
+
+    const reqAmount = Number(deposit.amount || 0);
+    const newStatus =
+      depPayRes.data.overpaidAmount > 0
+        ? "overpaid"
+        : depPayRes.data.nextPaid >= reqAmount
+        ? "paid"
+        : "partial";
+
+    await supabaseAdmin.from("sepay_webhook_events").update({
+      status: newStatus,
+      transaction_id: depPayRes.data.transaction.id,
+      payment_channel_id: channel.id,
+      deposit_id: deposit.id,
+      user_id: user.id,
+      allocated_amount: depPayRes.data.allocatedAmount,
+      overpaid_amount: depPayRes.data.overpaidAmount,
+      error_message: null,
+    }).eq("id", eventId);
+
+    if (!depPayRes.data.idempotent) {
+      try {
+        await notifyOwnerDepositReceived(
+          String(user.id),
+          depPayRes.data.deposit,
+          roomRes.data?.name || null,
+          transferAmount,
+          depPayRes.data.isFullyFunded,
+        );
+      } catch (err) {
+        console.error("Failed to send owner deposit notification after SePay reprocess:", err);
+      }
+    }
+
+    return c.json({ ok: true, status: newStatus });
+  }
+
+  if (!invoice || String(invoice.user_id) !== String(user.id)) {
+    return c.json({ error: "Không tìm thấy hóa đơn hoặc phiếu đặt cọc khớp mã thanh toán / số tiền cần thu." }, 404);
+  }
+  // A merged bill's code pays the bill its debt was merged into.
+  invoice = await resolveCarryingInvoice(supabaseAdmin, invoice);
 
   // Find channel (shared resolver keeps webhook + reprocess in sync)
   const { resolveSepayChannel } = await import("../services/sepayReconcile.js");

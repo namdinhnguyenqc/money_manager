@@ -218,13 +218,29 @@ test.describe("TroCare web-admin full QA suite (production build)", () => {
     await enableDemoOwnerSession(page);
     const { pageErrors, consoleErrors, localFailures } = attachRuntimeMonitors(page);
 
+    const shotDir = process.env.QA_SCREENSHOT_DIR;
+
     await page.goto("/deposits", { waitUntil: "networkidle" });
     await expect(page.getByRole("heading", { name: "Tiền Cọc", exact: true })).toBeVisible({ timeout: 10000 });
     await page.getByRole("button", { name: "Tất cả" }).click();
     await expect(page.getByText(/Đỗ Thị Em|P103/).first()).toBeVisible({ timeout: 10000 });
 
+    // Open Deposit QR Bill (/deposits/d1) and test 1-click Top-up QR for remaining 1-month deposit
+    await page.goto("/deposits/d1", { waitUntil: "networkidle" });
+    await expect(page.getByText(/BIÊN NHẬN ĐẶT CỌC|PHIẾU ĐẶT CỌC/i).first()).toBeVisible({ timeout: 10000 });
+    await expect(page.getByText("Đỗ Thị Em").first()).toBeVisible();
+    const topupBtn = page.getByRole("button", { name: /Tạo mã QR thu nốt cọc đủ/i });
+    if (await topupBtn.isVisible()) {
+      await topupBtn.click();
+      await expect(page.getByAltText("QR đặt cọc")).toBeVisible({ timeout: 10000 });
+    }
+    if (shotDir) await page.screenshot({ path: `${shotDir}/deposit_qr_bill_desktop.png`, fullPage: true });
+
     await page.goto("/deposits/new", { waitUntil: "networkidle" });
     await expect(page.locator("#main-content")).toBeVisible();
+    await expect(page.getByRole("button", { name: /Cọc giữ chỗ 1 phần/i })).toBeVisible();
+    await expect(page.getByRole("button", { name: /Tạo mã QR gửi khách/i })).toBeVisible();
+    if (shotDir) await page.screenshot({ path: `${shotDir}/deposit_new_desktop.png`, fullPage: true });
 
     await page.goto("/facilities", { waitUntil: "networkidle" });
     await expect(page.getByText("Dãy trọ Minh Anh").first()).toBeVisible({ timeout: 10000 });
@@ -349,5 +365,66 @@ test.describe("TroCare web-admin full QA suite (production build)", () => {
     }
 
     expect(pageErrors).toEqual([]);
+  });
+
+  test("10. full Deposit QR lifecycle: partial 500k QR creation -> payment -> contract auto-topup prefill -> top-up QR -> forfeit", async ({ page }) => {
+    await enableDemoOwnerSession(page);
+    const { pageErrors, consoleErrors, localFailures } = attachRuntimeMonitors(page);
+
+    // 1. Create a 500k partial holding QR deposit for vacant room P202 (rent 3,500,000đ/tháng)
+    await page.goto("/deposits/new", { waitUntil: "networkidle" });
+    await page.locator("select").first().selectOption("r7");
+    await page.getByPlaceholder("Nguyễn Văn A").fill("Hoàng Minh Tuấn");
+    await page.getByPlaceholder("0901234567").fill("0988777666");
+
+    // Verify live summary shows 500k QR now + 3,000,000đ move-in top-up = 3,500,000đ target
+    await expect(page.getByText("Tóm tắt Phiếu Đặt Cọc sẽ gửi khách")).toBeVisible();
+    await expect(page.getByText("500.000 ₫", { exact: true }).first()).toBeVisible();
+    await expect(page.getByText("3.000.000 ₫", { exact: true }).first()).toBeVisible();
+
+    await page.getByRole("button", { name: /Tạo phiếu & Xuất mã QR/i }).click();
+
+    // 2. Lands on Deposit QR Bill (/deposits/d_...) with VietQR amount=500000 & TCDEP code
+    await expect(page).toHaveURL(/\/deposits\/d_/);
+    const depositBillUrl = page.url();
+    await expect(page.getByRole("heading", { name: /PHIẾU ĐẶT CỌC GIỮ PHÒNG TRỌ/i })).toBeVisible({ timeout: 10000 });
+    await expect(page.getByText("Hoàng Minh Tuấn").first()).toBeVisible();
+    const qrImg = page.getByAltText("QR đặt cọc");
+    await expect(qrImg).toBeVisible();
+    const qrSrc1 = await qrImg.getAttribute("src");
+    expect(qrSrc1).toContain("img.vietqr.io");
+    expect(qrSrc1).toContain("amount=500000");
+    expect(qrSrc1).toContain("TCDEP");
+
+    // 3. Confirm receiving the 500k holding deposit
+    await page.getByRole("button", { name: /Xác nhận đã thu tiền thủ công/i }).click();
+    await page.getByRole("button", { name: /Ghi nhận vào ví/i }).click();
+    await expect(page.getByRole("heading", { name: /BIÊN NHẬN ĐẶT CỌC GIỮ PHÒNG TRỌ/i })).toBeVisible({ timeout: 10000 });
+    await expect(page.getByText(/Đã nhận cọc giữ chỗ \(1 phần\)/i)).toBeVisible();
+
+    // 4. Click "Khách vào ở → Tạo hợp đồng" button -> verify it auto-fills tenant & remaining 3,000,000đ supplementary deposit!
+    await page.getByRole("link", { name: /Khách vào ở → Tạo hợp đồng/i }).click();
+    await expect(page).toHaveURL(/\/contracts\/new\?room_id=r7/);
+    await expect(page.getByText(/Đã thu cọc giữ phòng/i)).toBeVisible({ timeout: 10000 });
+    await expect(page.locator('input[placeholder="Nguyễn Văn An"]')).toHaveValue("Hoàng Minh Tuấn");
+    const suppInput = page.locator('label:has-text("Thu cọc bổ sung") input[type="number"]');
+    await expect(suppInput).toHaveValue("3000000");
+
+    // 5. Click "Mở phiếu cọc QR →" back to Deposit Bill -> generate 3,000,000đ Top-up QR -> then test Forfeit when tenant backs out
+    await page.getByRole("link", { name: /Mở phiếu cọc QR/i }).click();
+    await expect(page).toHaveURL(depositBillUrl);
+    await page.getByRole("button", { name: /Tạo mã QR thu nốt cọc đủ/i }).click();
+    await expect(page.getByRole("heading", { name: /THÔNG BÁO ĐÓNG THÊM TIỀN CỌC NHẬN PHÒNG/i })).toBeVisible({ timeout: 10000 });
+    const qrSrc2 = await page.getByAltText("QR đặt cọc").getAttribute("src");
+    expect(qrSrc2).toContain("amount=3000000");
+
+    // 6. Tenant backs out -> Forfeit deposit (keeps 500k, reopens room P202)
+    page.once("dialog", (dialog) => dialog.accept());
+    await page.getByRole("button", { name: /Khách không nhận phòng → Bỏ cọc/i }).click();
+    await expect(page.getByText(/Khách bỏ cọc \(Mất cọc\)/i)).toBeVisible({ timeout: 10000 });
+
+    expect(pageErrors, `Page errors: ${pageErrors.join(" | ")}`).toEqual([]);
+    expect(localFailures, `Local HTTP failures: ${localFailures.join(" | ")}`).toEqual([]);
+    expect(consoleErrors, `Console errors: ${consoleErrors.join(" | ")}`).toEqual([]);
   });
 });

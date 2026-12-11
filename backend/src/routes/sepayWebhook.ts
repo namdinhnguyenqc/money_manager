@@ -2,11 +2,12 @@ import { Hono } from "hono";
 import { env } from "../config/env.js";
 import { supabaseAdmin } from "../lib/supabase.js";
 import { applyInvoicePayment } from "../services/invoicePayments.js";
+import { applyDepositPayment } from "../services/depositPayments.js";
 import { resolveCarryingInvoice } from "../utils/billing.js";
 import { invalidateCache } from "../middleware/cache.js";
 import { getTenantUserIdByContractId, notifyPaymentSuccess } from "../services/notificationService.js";
-import { notifyOwnerPaymentReceived } from "../services/ownerPaymentNotifications.js";
-import { extractPaymentCodeFromPayload } from "../utils/paymentCodes.js";
+import { notifyOwnerDepositReceived, notifyOwnerPaymentReceived } from "../services/ownerPaymentNotifications.js";
+import { extractPaymentCodeFromPayload, isDepositPaymentCode } from "../utils/paymentCodes.js";
 import { resolveSepayChannel } from "../services/sepayReconcile.js";
 import { extractSepayApiKey, verifySepayWebhookAuth } from "../services/sepayAuth.js";
 import { sendPaymentReceivedViaZca } from "../services/zcaInvoiceService.js";
@@ -14,10 +15,11 @@ import type { AppEnv } from "../types.js";
 
 const sepayWebhookRoutes = new Hono<AppEnv>();
 
-const jsonOk = () => new Response(JSON.stringify({ success: true }), {
-  status: 200,
-  headers: { "content-type": "application/json" },
-});
+const jsonOk = () =>
+  new Response(JSON.stringify({ success: true }), {
+    status: 200,
+    headers: { "content-type": "application/json" },
+  });
 
 const insertEvent = async (payload: Record<string, unknown>) => {
   const { data, error } = await supabaseAdmin
@@ -34,14 +36,14 @@ sepayWebhookRoutes.post("/", async (c) => {
   const timestamp = c.req.header("x-sepay-timestamp");
   const apiKey = extractSepayApiKey(c.req.header("x-api-key"), c.req.header("authorization"));
   const urlUserId = c.req.query("user_id") || c.req.query("userId");
- 
+
   let payload: any;
   try {
     payload = JSON.parse(rawBody);
   } catch {
     return c.json({ success: false, error: "Invalid JSON payload" }, 400);
   }
- 
+
   const paymentCode = extractPaymentCodeFromPayload(payload);
   const transferType = String(payload.transferType || payload.transfer_type || "").toLowerCase();
   const transferAmount = Number(payload.transferAmount ?? payload.transfer_amount ?? payload.amount ?? 0);
@@ -51,14 +53,33 @@ sepayWebhookRoutes.post("/", async (c) => {
   let resolvedUserId: string | null = urlUserId || null;
 
   if (!resolvedUserId && paymentCode) {
-    const invoiceRes = await supabaseAdmin
-      .from("invoices")
-      .select("user_id")
-      .eq("payment_code", paymentCode)
-      .maybeSingle();
-
-    if (invoiceRes.data?.user_id) {
-      resolvedUserId = String(invoiceRes.data.user_id);
+    if (isDepositPaymentCode(paymentCode)) {
+      const depOwnerRes = await supabaseAdmin
+        .from("deposits")
+        .select("user_id")
+        .eq("payment_code", paymentCode)
+        .maybeSingle();
+      if (depOwnerRes.data?.user_id) {
+        resolvedUserId = String(depOwnerRes.data.user_id);
+      }
+    } else {
+      const invoiceRes = await supabaseAdmin
+        .from("invoices")
+        .select("user_id")
+        .eq("payment_code", paymentCode)
+        .maybeSingle();
+      if (invoiceRes.data?.user_id) {
+        resolvedUserId = String(invoiceRes.data.user_id);
+      } else {
+        const depOwnerRes = await supabaseAdmin
+          .from("deposits")
+          .select("user_id")
+          .eq("payment_code", paymentCode)
+          .maybeSingle();
+        if (depOwnerRes.data?.user_id) {
+          resolvedUserId = String(depOwnerRes.data.user_id);
+        }
+      }
     }
   }
 
@@ -171,39 +192,198 @@ sepayWebhookRoutes.post("/", async (c) => {
   }
 
   let invoice: any = null;
+  let deposit: any = null;
 
   if (paymentCode) {
-    const invoiceRes = await supabaseAdmin
-      .from("invoices")
-      .select("*")
-      .eq("payment_code", paymentCode)
-      .maybeSingle();
-    if (invoiceRes.data) {
-      invoice = invoiceRes.data;
-    }
-  }
-
-  // Fallback: If payment code is omitted/unparsed, auto-match by exact transfer amount
-  // against unpaid invoices belonging to the bank account owner (resolvedUserId).
-  if (!invoice && resolvedUserId) {
-    const matchRes = await supabaseAdmin
-      .from("invoices")
-      .select("*")
-      .eq("user_id", resolvedUserId)
-      .neq("status", "paid");
-
-    if (matchRes.data && matchRes.data.length > 0) {
-      const exactMatches = matchRes.data.filter((inv: any) => {
-        const remaining = Number(inv.total_amount || 0) - Number(inv.paid_amount || 0);
-        return Math.abs(remaining - transferAmount) < 1;
-      });
-
-      if (exactMatches.length === 1) {
-        invoice = exactMatches[0];
+    if (isDepositPaymentCode(paymentCode)) {
+      const depRes = await supabaseAdmin
+        .from("deposits")
+        .select("*")
+        .eq("payment_code", paymentCode)
+        .maybeSingle();
+      deposit = depRes.data ?? null;
+    } else {
+      const invoiceRes = await supabaseAdmin
+        .from("invoices")
+        .select("*")
+        .eq("payment_code", paymentCode)
+        .maybeSingle();
+      if (invoiceRes.data) {
+        invoice = invoiceRes.data;
+      } else {
+        const depRes = await supabaseAdmin
+          .from("deposits")
+          .select("*")
+          .eq("payment_code", paymentCode)
+          .maybeSingle();
+        deposit = depRes.data ?? null;
       }
     }
   }
 
+  // Fallback: If payment code is omitted/unparsed, auto-match by exact transfer amount
+  // ONLY when there is a single unambiguous match across unpaid invoices and open deposits.
+  if (!invoice && !deposit && resolvedUserId) {
+    const [invMatchRes, depMatchRes] = await Promise.all([
+      supabaseAdmin
+        .from("invoices")
+        .select("*")
+        .eq("user_id", resolvedUserId)
+        .neq("status", "paid"),
+      supabaseAdmin
+        .from("deposits")
+        .select("*")
+        .eq("user_id", resolvedUserId)
+        .eq("type", "reservation")
+        .in("status", ["pending", "active"]),
+    ]);
+
+    const exactInvoices = (invMatchRes.data ?? []).filter((inv: any) => {
+      const remaining = Number(inv.total_amount || 0) - Number(inv.paid_amount || 0);
+      return remaining > 0 && Math.abs(remaining - transferAmount) < 1;
+    });
+
+    const exactDeposits = (depMatchRes.data ?? []).filter((dep: any) => {
+      const paid = Number(dep.paid_amount || 0);
+      const reqRemaining = Math.max(0, Number(dep.amount || 0) - paid);
+      const targetRemaining = Math.max(0, Number(dep.target_amount || dep.amount || 0) - paid);
+      return (
+        (reqRemaining > 0 && Math.abs(reqRemaining - transferAmount) < 1) ||
+        (targetRemaining > 0 && Math.abs(targetRemaining - transferAmount) < 1)
+      );
+    });
+
+    if (exactInvoices.length + exactDeposits.length === 1) {
+      if (exactDeposits.length === 1) deposit = exactDeposits[0];
+      else invoice = exactInvoices[0];
+    }
+  }
+
+  // ── DEPOSIT RECONCILIATION BRANCH ─────────────────────────────────────────
+  if (deposit) {
+    if (urlUserId && String(deposit.user_id) !== String(urlUserId)) {
+      await insertEvent({
+        user_id: urlUserId,
+        sepay_transaction_id: sepayTransactionId,
+        gateway: payload.gateway || null,
+        account_number: accountNumber || null,
+        transfer_type: transferType || null,
+        transfer_amount: transferAmount,
+        payment_code: paymentCode,
+        status: "unmatched",
+        raw_payload: payload,
+        error_message: "Deposit payment code does not belong to webhook owner",
+      });
+      return jsonOk();
+    }
+
+    const channel = await resolveSepayChannel(supabaseAdmin, { deposit, accountNumber });
+    if (!channel) {
+      await insertEvent({
+        user_id: deposit.user_id,
+        deposit_id: deposit.id,
+        payment_channel_id: deposit.payment_channel_id || null,
+        sepay_transaction_id: sepayTransactionId,
+        gateway: payload.gateway || null,
+        account_number: accountNumber || null,
+        transfer_type: transferType || null,
+        transfer_amount: transferAmount,
+        payment_code: paymentCode,
+        status: "pending_wallet",
+        raw_payload: payload,
+        error_message: "Payment channel not configured (no wallet or auto-reconcile disabled)",
+      });
+      return jsonOk();
+    }
+
+    const roomRes = await supabaseAdmin
+      .from("rooms")
+      .select("name")
+      .eq("id", deposit.room_id)
+      .eq("user_id", deposit.user_id)
+      .maybeSingle();
+
+    const depPayRes = await applyDepositPayment(supabaseAdmin, {
+      deposit,
+      amount: transferAmount,
+      walletId: String(channel.wallet_id),
+      source: "sepay",
+      date: payload.transactionDate || payload.transaction_date,
+      externalRef: sepayTransactionId,
+      roomName: roomRes.data?.name || null,
+      metadata: {
+        sepay_transaction_id: sepayTransactionId,
+        sepay_reference_code: payload.referenceCode || payload.reference_code || null,
+        account_number: accountNumber || null,
+        gateway: payload.gateway || null,
+        content: payload.content || null,
+      },
+    });
+
+    if (depPayRes.error || !depPayRes.data) {
+      await insertEvent({
+        user_id: deposit.user_id,
+        deposit_id: deposit.id,
+        payment_channel_id: channel.id,
+        sepay_transaction_id: sepayTransactionId,
+        gateway: payload.gateway || null,
+        account_number: accountNumber || null,
+        transfer_type: transferType || null,
+        transfer_amount: transferAmount,
+        payment_code: paymentCode,
+        status: "error",
+        raw_payload: payload,
+        error_message: depPayRes.error || "Failed to apply deposit payment",
+      });
+      return jsonOk();
+    }
+
+    if (!depPayRes.data.idempotent) {
+      try {
+        await notifyOwnerDepositReceived(
+          String(deposit.user_id),
+          depPayRes.data.deposit,
+          roomRes.data?.name || null,
+          transferAmount,
+          depPayRes.data.isFullyFunded,
+        );
+      } catch (notifyErr: any) {
+        console.error("Non-blocking error during owner deposit notification:", notifyErr?.message || notifyErr);
+      }
+    }
+
+    const reqAmount = Number(deposit.amount || 0);
+    const eventStatus =
+      depPayRes.data.overpaidAmount > 0
+        ? "overpaid"
+        : depPayRes.data.nextPaid >= reqAmount
+        ? "paid"
+        : "partial";
+
+    await insertEvent({
+      user_id: deposit.user_id,
+      deposit_id: deposit.id,
+      payment_channel_id: channel.id,
+      transaction_id: depPayRes.data.transaction.id,
+      sepay_transaction_id: sepayTransactionId,
+      gateway: payload.gateway || null,
+      account_number: accountNumber || null,
+      transfer_type: transferType || null,
+      transfer_amount: transferAmount,
+      allocated_amount: depPayRes.data.allocatedAmount,
+      overpaid_amount: depPayRes.data.overpaidAmount,
+      payment_code: paymentCode,
+      status: eventStatus,
+      raw_payload: payload,
+    });
+
+    invalidateCache("/owner/dashboard-init", String(deposit.user_id));
+    invalidateCache("/owner/cashflow-summary", String(deposit.user_id));
+
+    return jsonOk();
+  }
+
+  // ── INVOICE RECONCILIATION BRANCH ─────────────────────────────────────────
   if (!invoice) {
     await insertEvent({
       user_id: resolvedUserId,
@@ -215,10 +395,13 @@ sepayWebhookRoutes.post("/", async (c) => {
       payment_code: paymentCode || null,
       status: "unmatched",
       raw_payload: payload,
-      error_message: paymentCode ? "Invoice not found for payment code" : "Missing payment code and no exact amount match",
+      error_message: paymentCode
+        ? "Invoice or deposit not found for payment code"
+        : "Missing payment code and no exact amount match",
     });
     return jsonOk();
   }
+
   // Paying an old bill whose remainder already moved to a later one (e.g. the
   // tenant scanned last month's QR) settles the bill that holds the debt now.
   invoice = await resolveCarryingInvoice(supabaseAdmin, invoice);
@@ -314,43 +497,40 @@ sepayWebhookRoutes.post("/", async (c) => {
     try {
       const tenantUserId = await getTenantUserIdByContractId(invoice.contract_id);
       if (tenantUserId) {
-      // 1. Notify the tenant
-      await notifyPaymentSuccess(tenantUserId, invoice, transferAmount);
+        await notifyPaymentSuccess(tenantUserId, invoice, transferAmount);
 
-      // 2. Look up the default "Tiền phòng" category for this tenant
-      let categoryId: string | null = null;
-      const { data: cat } = await supabaseAdmin
-        .from("tenant_categories")
-        .select("id")
-        .eq("user_id", tenantUserId)
-        .eq("name", "Tiền phòng")
-        .eq("type", "expense")
-        .maybeSingle();
-
-      if (cat) {
-        categoryId = cat.id;
-      } else {
-        const { data: firstExpense } = await supabaseAdmin
+        let categoryId: string | null = null;
+        const { data: cat } = await supabaseAdmin
           .from("tenant_categories")
           .select("id")
           .eq("user_id", tenantUserId)
+          .eq("name", "Tiền phòng")
           .eq("type", "expense")
-          .limit(1)
           .maybeSingle();
-        categoryId = firstExpense?.id || null;
-      }
 
-      // 3. Create the expense transaction for tenant
-      await supabaseAdmin.from("tenant_transactions").insert({
-        user_id: tenantUserId,
-        category_id: categoryId,
-        type: "expense",
-        amount: transferAmount,
-        description: `Thanh toán hóa đơn phòng trọ ${invoice.month}/${invoice.year} (Tự động)`,
-        date: new Date().toISOString().split("T")[0],
-        source: "auto_invoice",
-        reference_id: invoice.id,
-      });
+        if (cat) {
+          categoryId = cat.id;
+        } else {
+          const { data: firstExpense } = await supabaseAdmin
+            .from("tenant_categories")
+            .select("id")
+            .eq("user_id", tenantUserId)
+            .eq("type", "expense")
+            .limit(1)
+            .maybeSingle();
+          categoryId = firstExpense?.id || null;
+        }
+
+        await supabaseAdmin.from("tenant_transactions").insert({
+          user_id: tenantUserId,
+          category_id: categoryId,
+          type: "expense",
+          amount: transferAmount,
+          description: `Thanh toán hóa đơn phòng trọ ${invoice.month}/${invoice.year} (Tự động)`,
+          date: new Date().toISOString().split("T")[0],
+          source: "auto_invoice",
+          reference_id: invoice.id,
+        });
         console.log(`Auto expense transaction created for Tenant User ${tenantUserId}`);
       }
     } catch (notifyErr: any) {
@@ -392,8 +572,6 @@ sepayWebhookRoutes.post("/", async (c) => {
     }
   }
 
-  // A bank webhook is a dashboard write: remove both cached KPI payloads so
-  // the owner sees the reconciled cash flow on their next screen refresh.
   invalidateCache("/owner/dashboard-init", String(invoice.user_id));
   invalidateCache("/owner/cashflow-summary", String(invoice.user_id));
 

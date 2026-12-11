@@ -9,6 +9,9 @@ import { updateWalletBalance } from "../utils/wallet.js";
 import { summarizeRoomInvoices, buildAppliedServicesSnapshot, applyDuePriceChanges, forgetDuePriceCheck, vnToday, syncActiveContractSnapshots, refreshActiveContractSnapshot, refreshContractSnapshots } from "../utils/billing.js";
 import { env } from "../config/env.js";
 import { buildCheckoutPreview } from "../utils/checkoutSettlement.js";
+import { generateDepositPaymentCode } from "../utils/paymentCodes.js";
+import { buildDepositPayment, publicAccountFields, resolvePaymentAccount } from "../utils/paymentAccount.js";
+import { applyDepositPayment } from "../services/depositPayments.js";
 
 
 const formatMoney = (value: number) => 
@@ -270,10 +273,10 @@ rentalRoutes.get("/rooms", async (c) => {
     db.from("contracts").select("*").eq("user_id", user.id).eq("status", "active"),
     db.from("tenants").select("*").eq("user_id", user.id),
     db.from("deposits")
-      .select("id,room_id,tenant_name,tenant_phone,amount,recorded_at,note")
+      .select("id,room_id,tenant_name,tenant_phone,amount,target_amount,paid_amount,deposit_mode,payment_code,hold_until,status,recorded_at,note")
       .eq("user_id", user.id)
       .eq("type", "reservation")
-      .eq("status", "active"),
+      .in("status", ["active", "pending"]),
     // Outstanding debt is derived here rather than stored on the room: invoices
     // are the source of truth, and a denormalized column would drift every time
     // a payment lands via the SePay webhook.
@@ -331,6 +334,9 @@ rentalRoutes.get("/rooms", async (c) => {
         reservation_tenant_name: reservation?.tenant_name ?? null,
         reservation_tenant_phone: reservation?.tenant_phone ?? null,
         reservation_amount: reservation ? Number(reservation.amount || 0) : null,
+        reservation_paid_amount: reservation ? Number(reservation.paid_amount ?? (reservation.status === "active" ? reservation.amount : 0)) : null,
+        reservation_target_amount: reservation ? Number(reservation.target_amount || reservation.amount || 0) : null,
+        reservation_status: reservation?.status ?? null,
         reservation_date: reservation?.recorded_at ?? null,
         reservation_note: reservation?.note ?? null,
       };
@@ -364,9 +370,14 @@ const depositSchema = z.object({
   roomId: z.string().min(1),
   tenantName: z.string().min(1),
   tenantPhone: z.string().optional(),
+  depositMode: z.enum(["partial", "full"]).optional().default("full"),
   amount: z.number().positive(),
+  targetAmount: z.number().positive().optional(),
+  holdUntil: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
   depositDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-  paymentMethod: z.string().optional().default("cash"),
+  paymentMethod: z.string().optional().default("qr"),
+  collectNow: z.boolean().optional(),
+  createQr: z.boolean().optional(),
   note: z.string().optional(),
   walletId: z.string().nullable().optional(),
 });
@@ -375,8 +386,53 @@ const insertDeposit = async (db: any, payload: Record<string, any>) => {
   return db.from("deposits").insert(payload).select("*").single();
 };
 
-const normalizeDepositStatus = (status: string | null | undefined) =>
-  status === "active" ? "holding" : status;
+const normalizeDepositStatus = (status: string | null | undefined) => {
+  if (status === "active") return "holding";
+  return status || "holding";
+};
+
+const formatDepositRow = (d: any) => {
+  const amount = Number(d.amount || 0);
+  const targetAmount = Math.max(amount, Number(d.target_amount || amount));
+  const rawStatus = String(d.status || "active");
+  const paidAmount =
+    d.paid_amount !== undefined && d.paid_amount !== null
+      ? Number(d.paid_amount)
+      : ["active", "transferred", "forfeited", "refunded"].includes(rawStatus)
+      ? amount
+      : 0;
+  const closed = ["cancelled", "refunded", "forfeited", "transferred"].includes(rawStatus);
+  const qrPayableAmount = closed ? 0 : Math.max(0, Math.round(amount - paidAmount));
+  const remainingToTarget = closed ? 0 : Math.max(0, Math.round(targetAmount - paidAmount));
+
+  return {
+    id: d.id,
+    room_id: d.room_id,
+    room_name: d.rooms?.name || d.room_name || "Phòng đã xóa",
+    room_price: Number(d.rooms?.price || 0),
+    facility_name: d.rooms?.boarding_houses?.name || d.facility_name || "Cơ sở đã xóa",
+    facility_address: d.rooms?.boarding_houses?.address || null,
+    tenant_name: d.tenant_name,
+    tenant_phone: d.tenant_phone,
+    type: d.type || "reservation",
+    deposit_mode: d.deposit_mode || (targetAmount > amount ? "partial" : "full"),
+    amount,
+    target_amount: targetAmount,
+    paid_amount: paidAmount,
+    qr_payable_amount: qrPayableAmount,
+    remaining_to_target: remainingToTarget,
+    is_fully_funded: paidAmount >= targetAmount && targetAmount > 0,
+    payment_code: d.payment_code || null,
+    payment_channel_id: d.payment_channel_id || null,
+    wallet_id: d.wallet_id || null,
+    hold_until: d.hold_until || null,
+    deposit_date: d.recorded_at,
+    status: normalizeDepositStatus(rawStatus),
+    note: d.note,
+    contract_id: d.contract_id,
+    created_at: d.created_at,
+  };
+};
 
 const normalizeDepositText = (value: unknown) =>
   String(value || "").trim().toLowerCase().replace(/\s+/g, " ");
@@ -394,6 +450,11 @@ const dedupeDepositRowsForDisplay = (rows: any[]) => {
   const byKey = new Map<string, any>();
 
   for (const row of rows) {
+    // Never dedupe pending QR slips that have unique payment codes
+    if (row.payment_code) {
+      byKey.set(`code:${row.id}`, row);
+      continue;
+    }
     const key = getDepositDisplayDedupeKey(row);
     const existing = byKey.get(key);
     if (!existing) {
@@ -401,7 +462,6 @@ const dedupeDepositRowsForDisplay = (rows: any[]) => {
       continue;
     }
 
-    // Prefer rows already linked to a contract; otherwise keep the newest row.
     if (row.contract_id && !existing.contract_id) {
       byKey.set(key, row);
     }
@@ -424,8 +484,10 @@ rentalRoutes.get("/deposits", async (c) => {
       *,
       rooms (
         name,
+        price,
         boarding_houses (
-          name
+          name,
+          address
         )
       )
     `)
@@ -441,27 +503,95 @@ rentalRoutes.get("/deposits", async (c) => {
 
   if (error) return c.json({ error: error.message }, 500);
 
-  const formatted = dedupeDepositRowsForDisplay(data ?? []).map((d: any) => ({
-    id: d.id,
-    room_id: d.room_id,
-    room_name: d.rooms?.name || "Phòng đã xóa",
-    facility_name: d.rooms?.boarding_houses?.name || "Cơ sở đã xóa",
-    tenant_name: d.tenant_name,
-    tenant_phone: d.tenant_phone,
-    amount: d.amount,
-    deposit_date: d.recorded_at,
-    status: normalizeDepositStatus(d.status),
-    note: d.note,
-    contract_id: d.contract_id,
-    created_at: d.created_at,
-  }));
+  const formatted = dedupeDepositRowsForDisplay(data ?? []).map(formatDepositRow);
 
   return c.json({ data: formatted });
 });
 
+rentalRoutes.get("/deposits/:id", async (c) => {
+  const user = c.get("user");
+  const id = toId(c.req.param("id"));
+  if (!id) return c.json({ error: "Mã phiếu đặt cọc không hợp lệ." }, 400);
+  const db = c.get("supabase");
+
+  const { data: depositRow, error } = await db
+    .from("deposits")
+    .select(`
+      *,
+      rooms (
+        id,
+        name,
+        price,
+        boarding_houses (
+          id,
+          name,
+          address
+        )
+      )
+    `)
+    .eq("id", id)
+    .eq("user_id", user.id)
+    .maybeSingle();
+
+  if (error) return c.json({ error: error.message }, 500);
+  if (!depositRow) return c.json({ error: "Không tìm thấy phiếu đặt cọc." }, 404);
+
+  // Backfill payment_code on the fly if missing so every deposit bill can render a QR
+  let paymentCode = depositRow.payment_code;
+  if (!paymentCode) {
+    paymentCode = generateDepositPaymentCode();
+    await db
+      .from("deposits")
+      .update({ payment_code: paymentCode, updated_at: new Date().toISOString() })
+      .eq("id", id)
+      .eq("user_id", user.id);
+    depositRow.payment_code = paymentCode;
+  }
+
+  const [account, txRes] = await Promise.all([
+    resolvePaymentAccount(db, user.id, depositRow.payment_channel_id),
+    db
+      .from("transactions")
+      .select("id,amount,date,description,source,wallet_id,created_at,wallets(name)")
+      .eq("user_id", user.id)
+      .contains("metadata", { deposit_id: id })
+      .order("created_at", { ascending: false }),
+  ]);
+
+  const formatted = formatDepositRow(depositRow);
+  const payment = buildDepositPayment(
+    {
+      amount: formatted.amount,
+      paid_amount: formatted.paid_amount,
+      payment_code: formatted.payment_code,
+      status: depositRow.status,
+    },
+    account,
+  );
+
+  const transactions = (txRes.data ?? []).map((tx: any) => ({
+    id: tx.id,
+    amount: Number(tx.amount || 0),
+    date: tx.date,
+    description: tx.description,
+    source: tx.source,
+    wallet_id: tx.wallet_id,
+    wallet_name: tx.wallets?.name || null,
+    created_at: tx.created_at,
+  }));
+
+  return c.json({
+    data: {
+      ...formatted,
+      payment,
+      payment_channel: publicAccountFields(account),
+      transactions,
+    },
+  });
+});
+
 rentalRoutes.post("/deposits", async (c) => {
   const user = c.get("user");
-  console.log(">>> POST /deposits - authenticated user:", JSON.stringify(user));
   const parsed = await parseJson(c, depositSchema);
   if (!parsed.ok) return parsed.response;
 
@@ -469,7 +599,7 @@ rentalRoutes.post("/deposits", async (c) => {
 
   const { data: room, error: roomError } = await db
     .from("rooms")
-    .select("id,name,status")
+    .select("id,name,price,status,boarding_houses(name,address)")
     .eq("id", parsed.data.roomId)
     .eq("user_id", user.id)
     .maybeSingle();
@@ -478,20 +608,41 @@ rentalRoutes.post("/deposits", async (c) => {
   if (!room) return c.json({ error: "Không tìm thấy phòng hoặc phòng không thuộc tài khoản của bạn." }, 404);
 
   const roomStatus = String(room.status || "").toLowerCase();
-  if (!["vacant", "available"].includes(roomStatus)) {
-    return c.json({ error: "Chỉ có thể nhận cọc cho phòng đang trống." }, 400);
+  if (!["vacant", "available", ""].includes(roomStatus)) {
+    return c.json({ error: "Chỉ có thể lập phiếu đặt cọc cho phòng đang trống." }, 400);
   }
 
   const { data: existingDeposit, error: existingDepositError } = await db
     .from("deposits")
     .select("id")
     .eq("room_id", parsed.data.roomId)
-    .eq("status", "active")
+    .in("status", ["active", "pending"])
     .eq("type", "reservation")
     .maybeSingle();
 
   if (existingDepositError) return c.json({ error: existingDepositError.message }, 500);
-  if (existingDeposit) return c.json({ error: "Phòng này đã có cọc giữ chỗ đang hiệu lực." }, 400);
+  if (existingDeposit) return c.json({ error: "Phòng này đã có phiếu cọc giữ chỗ đang chờ thanh toán hoặc đang hiệu lực." }, 400);
+
+  const depositMode = parsed.data.depositMode || "full";
+  const amount = Math.round(Number(parsed.data.amount));
+  const rawTarget = parsed.data.targetAmount
+    ? Math.round(Number(parsed.data.targetAmount))
+    : depositMode === "partial"
+    ? Math.max(amount, Math.round(Number(room.price || amount)))
+    : amount;
+
+  if (depositMode === "partial" && rawTarget < amount) {
+    return c.json({ error: "Mức cọc đầy đủ khi nhận phòng phải lớn hơn hoặc bằng số tiền cọc giữ chỗ ban đầu." }, 400);
+  }
+  const targetAmount = depositMode === "full" ? amount : Math.max(amount, rawTarget);
+
+  // Determine whether we collect immediately (legacy / manual cash) or generate QR waiting for payment
+  const collectNow =
+    parsed.data.collectNow !== undefined
+      ? parsed.data.collectNow
+      : parsed.data.createQr === true
+      ? false
+      : Boolean(parsed.data.walletId);
 
   if (parsed.data.walletId) {
     const { data: wallet, error: walletError } = await db
@@ -505,57 +656,246 @@ rentalRoutes.post("/deposits", async (c) => {
     if (!wallet) return c.json({ error: "Ví nhận tiền cọc không tồn tại hoặc không thuộc tài khoản của bạn." }, 400);
   }
 
+  if (collectNow && !parsed.data.walletId) {
+    return c.json({ error: "Vui lòng chọn ví thu tiền khi xác nhận đã nhận tiền cọc ngay." }, 400);
+  }
+
+  const account = await resolvePaymentAccount(db, user.id, null);
+  const paymentCode = generateDepositPaymentCode();
+
+  const defaultNote =
+    depositMode === "partial"
+      ? `Cọc giữ chỗ 1 phần (${formatMoney(amount)} / cọc đủ ${formatMoney(targetAmount)} khi vào ở — không nhận phòng mất cọc)`
+      : "Đặt cọc đủ giữ phòng";
+
   const { data: deposit, error: depError } = await insertDeposit(db, {
     user_id: user.id,
     room_id: parsed.data.roomId,
-    tenant_name: parsed.data.tenantName,
-    tenant_phone: parsed.data.tenantPhone || "",
-    amount: parsed.data.amount,
+    tenant_name: parsed.data.tenantName.trim(),
+    tenant_phone: (parsed.data.tenantPhone || "").trim(),
+    deposit_mode: depositMode,
+    amount,
+    target_amount: targetAmount,
+    paid_amount: 0,
+    payment_code: paymentCode,
+    payment_channel_id: account?.channelId || null,
+    wallet_id: parsed.data.walletId || null,
+    hold_until: parsed.data.holdUntil || null,
     type: "reservation",
-    status: "active",
+    status: "pending",
     recorded_at: parsed.data.depositDate,
-    note: parsed.data.note || "Đặt cọc giữ chỗ",
+    note: parsed.data.note?.trim() || defaultNote,
   });
 
   if (depError) return c.json({ error: depError.message }, 400);
 
   const { error: roomUpdateError } = await db
     .from("rooms")
-    .update({ status: "reserved" })
+    .update({ status: "reserved", updated_at: new Date().toISOString() })
     .eq("id", parsed.data.roomId)
     .eq("user_id", user.id);
 
   if (roomUpdateError) {
     await db.from("deposits").delete().eq("id", deposit.id).eq("user_id", user.id);
-    return c.json({ error: `Không thể chuyển phòng sang trạng thái đã cọc: ${roomUpdateError.message}` }, 400);
+    return c.json({ error: `Không thể chuyển phòng sang trạng thái giữ chỗ: ${roomUpdateError.message}` }, 400);
   }
 
-  if (parsed.data.amount > 0 && parsed.data.walletId) {
-    const { error: txError } = await db.from("transactions").insert({
-      user_id: user.id,
-      wallet_id: parsed.data.walletId,
-      type: "income",
-      amount: parsed.data.amount,
-      description: `Thu tiền cọc giữ chỗ - Phòng ${room.name} - ${parsed.data.tenantName}${parsed.data.note ? ` (${parsed.data.note})` : ""}`,
+  let finalDeposit = deposit;
+  if (collectNow && parsed.data.walletId) {
+    const source =
+      parsed.data.paymentMethod === "bank_transfer"
+        ? "bank_transfer"
+        : parsed.data.paymentMethod === "cash"
+        ? "cash"
+        : "manual";
+    const payRes = await applyDepositPayment(db, {
+      deposit,
+      amount,
+      walletId: parsed.data.walletId,
+      source,
       date: parsed.data.depositDate,
-      category_id: null,
-      image_uri: null,
+      note: parsed.data.note,
+      roomName: room.name,
     });
-
-    if (txError) {
+    if (payRes.error || !payRes.data) {
       await db.from("deposits").delete().eq("id", deposit.id).eq("user_id", user.id);
       await db.from("rooms").update({ status: room.status }).eq("id", parsed.data.roomId).eq("user_id", user.id);
-      return c.json({ error: `Không thể tạo phiếu thu tiền cọc: ${txError.message}` }, 400);
+      return c.json({ error: payRes.error || "Không thể ghi nhận thanh toán tiền cọc." }, 400);
     }
-
-    await updateWalletBalance(db, parsed.data.walletId, parsed.data.amount, 'income');
+    finalDeposit = payRes.data.deposit;
   }
 
-  return c.json({ data: deposit }, 201);
+  const enriched = formatDepositRow({ ...finalDeposit, rooms: room });
+  const payment = buildDepositPayment(
+    {
+      amount: enriched.amount,
+      paid_amount: enriched.paid_amount,
+      payment_code: enriched.payment_code,
+      status: finalDeposit.status,
+    },
+    account,
+  );
+
+  return c.json(
+    {
+      data: {
+        ...enriched,
+        payment,
+        payment_channel: publicAccountFields(account),
+      },
+    },
+    201,
+  );
+});
+
+const payDepositSchema = z.object({
+  walletId: z.string().min(1),
+  amount: z.number().positive().optional(),
+  paymentMethod: z.enum(["cash", "bank_transfer", "manual"]).optional().default("bank_transfer"),
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  note: z.string().max(500).optional(),
+});
+
+// Manually confirm payment for a pending QR deposit or supplementary deposit top-up
+rentalRoutes.post("/deposits/:id/pay", async (c) => {
+  const user = c.get("user");
+  const id = toId(c.req.param("id"));
+  if (!id) return c.json({ error: "Mã phiếu đặt cọc không hợp lệ." }, 400);
+
+  const parsed = await parseJson(c, payDepositSchema);
+  if (!parsed.ok) return parsed.response;
+
+  const db = c.get("supabase");
+  const { data: deposit, error: depErr } = await db
+    .from("deposits")
+    .select("*, rooms(name, price, boarding_houses(name, address))")
+    .eq("id", id)
+    .eq("user_id", user.id)
+    .maybeSingle();
+
+  if (depErr) return c.json({ error: depErr.message }, 500);
+  if (!deposit) return c.json({ error: "Không tìm thấy phiếu đặt cọc." }, 404);
+
+  const formattedBefore = formatDepositRow(deposit);
+  const defaultPayAmount =
+    formattedBefore.qr_payable_amount > 0
+      ? formattedBefore.qr_payable_amount
+      : formattedBefore.remaining_to_target;
+  const amountToPay = parsed.data.amount ? Math.round(parsed.data.amount) : defaultPayAmount;
+
+  if (!amountToPay || amountToPay <= 0) {
+    return c.json({ error: "Phiếu đặt cọc này không còn số tiền cần thu." }, 400);
+  }
+
+  const payRes = await applyDepositPayment(db, {
+    deposit,
+    amount: amountToPay,
+    walletId: parsed.data.walletId,
+    source: parsed.data.paymentMethod,
+    date: parsed.data.date,
+    note: parsed.data.note,
+    roomName: deposit.rooms?.name || null,
+  });
+
+  if (payRes.error || !payRes.data) {
+    return c.json({ error: payRes.error || "Không thể xác nhận thanh toán tiền cọc." }, 400);
+  }
+
+  const account = await resolvePaymentAccount(db, user.id, payRes.data.deposit.payment_channel_id);
+  const formattedAfter = formatDepositRow({ ...payRes.data.deposit, rooms: deposit.rooms });
+  const payment = buildDepositPayment(
+    {
+      amount: formattedAfter.amount,
+      paid_amount: formattedAfter.paid_amount,
+      payment_code: formattedAfter.payment_code,
+      status: payRes.data.deposit.status,
+    },
+    account,
+  );
+
+  return c.json({
+    data: {
+      ...formattedAfter,
+      payment,
+      payment_channel: publicAccountFields(account),
+    },
+  });
+});
+
+// Generate / activate QR for the remaining move-in deposit top-up (e.g. 500k paid -> collect remaining 3,000,000đ for full 1-month deposit)
+rentalRoutes.post("/deposits/:id/request-topup", async (c) => {
+  const user = c.get("user");
+  const id = toId(c.req.param("id"));
+  if (!id) return c.json({ error: "Mã phiếu đặt cọc không hợp lệ." }, 400);
+
+  const db = c.get("supabase");
+  const body = await c.req.json().catch(() => ({}));
+  const requestedTarget = Number(body?.targetAmount || 0);
+
+  const { data: deposit, error: depErr } = await db
+    .from("deposits")
+    .select("*, rooms(name, price, boarding_houses(name, address))")
+    .eq("id", id)
+    .eq("user_id", user.id)
+    .maybeSingle();
+
+  if (depErr) return c.json({ error: depErr.message }, 500);
+  if (!deposit) return c.json({ error: "Không tìm thấy phiếu đặt cọc." }, 404);
+  if (!["active", "pending"].includes(String(deposit.status || ""))) {
+    return c.json({ error: "Chỉ có thể tạo QR đóng thêm cho phiếu cọc đang giữ chỗ." }, 400);
+  }
+
+  const paid = Number(deposit.paid_amount || 0);
+  const nextTarget =
+    requestedTarget > paid
+      ? Math.round(requestedTarget)
+      : Math.max(Number(deposit.target_amount || 0), Math.round(Number(deposit.rooms?.price || 0)));
+
+  if (nextTarget <= paid) {
+    return c.json({ error: "Khách đã đóng đủ mức cọc cam kết, không cần thu thêm." }, 400);
+  }
+
+  const stableCode = deposit.payment_code || generateDepositPaymentCode();
+  const { data: updated, error: updErr } = await db
+    .from("deposits")
+    .update({
+      amount: nextTarget,
+      target_amount: nextTarget,
+      payment_code: stableCode,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", id)
+    .eq("user_id", user.id)
+    .select("*")
+    .single();
+
+  if (updErr || !updated) {
+    return c.json({ error: updErr?.message || "Không thể tạo mã QR thu cọc bổ sung." }, 400);
+  }
+
+  const account = await resolvePaymentAccount(db, user.id, updated.payment_channel_id);
+  const formatted = formatDepositRow({ ...updated, rooms: deposit.rooms });
+  const payment = buildDepositPayment(
+    {
+      amount: formatted.amount,
+      paid_amount: formatted.paid_amount,
+      payment_code: formatted.payment_code,
+      status: updated.status,
+    },
+    account,
+  );
+
+  return c.json({
+    data: {
+      ...formatted,
+      payment,
+      payment_channel: publicAccountFields(account),
+    },
+  });
 });
 
 const patchDepositSchema = z.object({
-  status: z.enum(["active", "holding", "refunded", "forfeited", "cancelled", "converted"]).optional(),
+  status: z.enum(["pending", "active", "holding", "refunded", "forfeited", "cancelled", "converted"]).optional(),
   note: z.string().max(1000).optional(),
 });
 
@@ -596,13 +936,13 @@ rentalRoutes.patch("/deposits/:id", async (c) => {
     // A deposit record can be changed after it has been linked to a lease.
     // Never make an occupied, contracted room vacant as a side effect.
     if (activeContract) return c.json({ data });
-    // Check if any other active deposit exists for this room
+    // Check if any other active/pending deposit exists for this room
     const { data: others } = await db
       .from("deposits")
       .select("id")
       .eq("room_id", roomId)
       .eq("user_id", user.id)
-      .eq("status", "active")
+      .in("status", ["active", "pending"])
       .neq("id", id);
 
     if (!others || others.length === 0) {
@@ -625,15 +965,15 @@ rentalRoutes.post("/deposits/:id/forfeit", async (c) => {
   const db = c.get("supabase");
   const { data: deposit, error: depositError } = await db
     .from("deposits")
-    .select("id,room_id,tenant_name,amount,type,status,note")
+    .select("id,room_id,tenant_name,amount,paid_amount,type,status,note")
     .eq("id", id)
     .eq("user_id", user.id)
     .maybeSingle();
 
   if (depositError) return c.json({ error: depositError.message }, 500);
   if (!deposit) return c.json({ error: "Không tìm thấy khoản cọc." }, 404);
-  if (deposit.type !== "reservation" || deposit.status !== "active") {
-    return c.json({ error: "Chỉ có thể bỏ cọc giữ chỗ đang hiệu lực." }, 400);
+  if (deposit.type !== "reservation" || !["active", "pending"].includes(String(deposit.status || ""))) {
+    return c.json({ error: "Chỉ có thể bỏ cọc cho phiếu cọc giữ chỗ đang mở." }, 400);
   }
 
   const { data: activeContract, error: contractError } = await db
@@ -648,49 +988,55 @@ rentalRoutes.post("/deposits/:id/forfeit", async (c) => {
     return c.json({ error: "Phòng đã có hợp đồng hiệu lực; không thể bỏ cọc giữ chỗ." }, 400);
   }
 
-  const forfeitureNote = "Bỏ cọc giữ chỗ — khách không nhận phòng, tiền cọc được giữ lại.";
+  const paidAmount = Number(deposit.paid_amount ?? (deposit.status === "active" ? deposit.amount : 0));
+  const nextStatus = paidAmount > 0 ? "forfeited" : "cancelled";
+  const forfeitureNote =
+    paidAmount > 0
+      ? `Khách bỏ cọc — không nhận phòng, mất ${formatMoney(paidAmount)} tiền cọc giữ chỗ.`
+      : "Đã hủy phiếu QR đặt cọc chưa thanh toán — mở lại phòng trống.";
+
   const { data: updatedDeposit, error: updateDepositError } = await db
     .from("deposits")
     .update({
-      status: "cancelled",
+      status: nextStatus,
       note: deposit.note ? `${deposit.note}\n${forfeitureNote}` : forfeitureNote,
       updated_at: new Date().toISOString(),
     })
     .eq("id", id)
     .eq("user_id", user.id)
     .eq("type", "reservation")
-    .eq("status", "active")
+    .in("status", ["active", "pending"])
     .select("*")
     .maybeSingle();
   if (updateDepositError) return c.json({ error: updateDepositError.message }, 400);
   if (!updatedDeposit) return c.json({ error: "Khoản cọc đã được xử lý ở một thao tác khác." }, 409);
 
-  const { data: reopenedRoom, error: roomError } = await db
+  const { error: roomError } = await db
     .from("rooms")
     .update({ status: "vacant", updated_at: new Date().toISOString() })
     .eq("id", deposit.room_id)
-    .eq("user_id", user.id)
-    .eq("status", "reserved")
-    .select("id")
-    .maybeSingle();
-  if (roomError || !reopenedRoom) {
-    // Keep the reservation effective if freeing the room failed. The original
-    // receipt transaction remains untouched in either case.
+    .eq("user_id", user.id);
+
+  if (roomError) {
     await db.from("deposits").update({
-      status: "active",
+      status: deposit.status,
       note: deposit.note ?? null,
       updated_at: new Date().toISOString(),
     }).eq("id", id).eq("user_id", user.id);
-    return c.json({ error: roomError ? `Chưa thể mở lại phòng: ${roomError.message}` : "Trạng thái phòng đã thay đổi; không thể bỏ cọc tự động." }, 409);
+    return c.json({ error: `Chưa thể mở lại phòng: ${roomError.message}` }, 409);
   }
 
   await logAuditAction(db, user.id, "reservation_deposit_forfeited", "deposit", id, {
     roomId: deposit.room_id,
     tenantName: deposit.tenant_name,
-    amount: Number(deposit.amount || 0),
+    amount: paidAmount,
+    status: nextStatus,
   });
 
-  return c.json({ data: updatedDeposit, message: "Đã bỏ cọc và chuyển phòng về trạng thái trống." });
+  return c.json({
+    data: formatDepositRow(updatedDeposit),
+    message: paidAmount > 0 ? "Đã ghi nhận khách mất cọc và mở lại phòng trống." : "Đã hủy phiếu QR cọc và mở lại phòng trống.",
+  });
 });
 
 rentalRoutes.post("/rooms", async (c) => {
@@ -1615,13 +1961,13 @@ rentalRoutes.post("/contracts", async (c) => {
     return c.json({ error: "Phòng này hiện đang có một hợp đồng hoạt động. Vui lòng kết thúc hợp đồng cũ trước khi tạo mới." }, 400);
   }
 
-  // Check if room was reserved to carry over deposit
+  // Check if room was reserved to carry over already-paid deposit
   const { data: reservation } = await db
     .from("deposits")
     .select("*")
     .eq("room_id", parsed.data.roomId)
     .eq("user_id", user.id)
-    .eq("status", "active")
+    .in("status", ["active", "pending"])
     .eq("type", "reservation")
     .maybeSingle();
 
@@ -1637,9 +1983,12 @@ rentalRoutes.post("/contracts", async (c) => {
   }
   const ownedTenant = tenantRes.data;
 
-  // Validate deposit and wallet requirement before any mutations
-  const reservationAmount = reservation ? Number(reservation.amount || 0) : 0;
-  const amountToRecord = Math.max(0, Number(parsed.data.deposit || 0) - reservationAmount);
+  // Validate deposit and wallet requirement before any mutations.
+  // Only deduct money actually collected on the reservation (paid_amount)!
+  const reservationPaid = reservation
+    ? Number(reservation.paid_amount ?? (reservation.status === "active" ? reservation.amount : 0))
+    : 0;
+  const amountToRecord = Math.max(0, Number(parsed.data.deposit || 0) - reservationPaid);
 
   let walletId = parsed.data.walletId;
 
@@ -1744,7 +2093,11 @@ rentalRoutes.post("/contracts", async (c) => {
       contract_id: contract.id,
       tenant_name: ownedTenant.name || "Khách thuê",
       tenant_phone: ownedTenant.phone || "",
+      deposit_mode: "full",
       amount: parsed.data.deposit,
+      target_amount: parsed.data.deposit,
+      paid_amount: parsed.data.deposit,
+      wallet_id: walletId || null,
       type: "contract",
       status: "active",
       recorded_at: parsed.data.startDate,
@@ -1753,64 +2106,80 @@ rentalRoutes.post("/contracts", async (c) => {
 
     if (depErr) {
       console.error("Failed to record deposit:", depErr.message);
-      
-      // Rollback contract creation
+
       await db.from("contract_services").delete().eq("contract_id", contract.id);
       await db.from("contracts").delete().eq("id", contract.id);
-      await db.from("rooms").update({ status: "vacant" }).eq("id", parsed.data.roomId).eq("user_id", user.id);
-      
+      await db.from("rooms").update({ status: reservation ? "reserved" : "vacant" }).eq("id", parsed.data.roomId).eq("user_id", user.id);
+
       return c.json({ error: `Tạo hợp đồng thất bại do không thể lưu thông tin tiền cọc: ${depErr.message}` }, 400);
     }
 
-    // 5. Create Transaction for the income
-    let amountToRecord = parsed.data.deposit;
+    // 5. Create Transaction for the supplementary deposit difference
+    let deltaToRecord = parsed.data.deposit;
     let txNote = `Thu cọc hợp đồng mới phòng ${room.name}`;
-    
+
     if (reservation) {
-      const reservationAmount = Number(reservation.amount || 0);
-      amountToRecord = Math.max(0, parsed.data.deposit - reservationAmount);
-      txNote = `Thu thêm cọc hợp đồng (đã trừ ${formatMoney(reservationAmount)} cọc giữ chỗ) - Phòng ${room.name}`;
-      
-      const { error: resUpdErr } = await db.from("deposits")
-        .update({ status: "transferred", contract_id: contract.id })
+      deltaToRecord = Math.max(0, parsed.data.deposit - reservationPaid);
+      txNote =
+        reservationPaid > 0
+          ? `Thu thêm cọc hợp đồng (đã trừ ${formatMoney(reservationPaid)} cọc giữ chỗ) - Phòng ${room.name}`
+          : `Thu đủ cọc hợp đồng khi nhận phòng - Phòng ${room.name}`;
+
+      const { error: resUpdErr } = await db
+        .from("deposits")
+        .update({
+          status: reservationPaid > 0 ? "transferred" : "cancelled",
+          contract_id: contract.id,
+          updated_at: new Date().toISOString(),
+        })
         .eq("id", reservation.id);
-        
+
       if (resUpdErr) console.error("Failed to update reservation status:", resUpdErr.message);
     }
 
-    if (amountToRecord > 0 && walletId) {
+    if (deltaToRecord > 0 && walletId) {
       const { error: txErr } = await db.from("transactions").insert({
         user_id: user.id,
         wallet_id: walletId,
+        contract_id: contract.id,
         type: "income",
-        amount: amountToRecord,
+        amount: deltaToRecord,
         description: `Thu tiền cọc HĐ - Phòng ${room.name}${txNote ? ` (${txNote})` : ""}`,
         date: parsed.data.startDate,
         category_id: null,
         image_uri: null,
+        metadata: { is_deposit: true, contract_id: contract.id },
       });
 
       if (txErr) {
         console.error("Failed to create transaction:", txErr.message);
-        
-        // Rollback contract, deposit, and room status
-        await db.from("deposits").delete().eq("contract_id", contract.id);
+
+        await db.from("deposits").delete().eq("contract_id", contract.id).eq("type", "contract");
         await db.from("contract_services").delete().eq("contract_id", contract.id);
         await db.from("contracts").delete().eq("id", contract.id);
-        await db.from("rooms").update({ status: "vacant" }).eq("id", parsed.data.roomId).eq("user_id", user.id);
-        
+        await db.from("rooms").update({ status: reservation ? "reserved" : "vacant" }).eq("id", parsed.data.roomId).eq("user_id", user.id);
+
         if (reservation) {
-          await db.from("deposits")
-            .update({ status: "active", contract_id: null })
+          await db
+            .from("deposits")
+            .update({ status: reservation.status, contract_id: null })
             .eq("id", reservation.id);
         }
-        
+
         return c.json({ error: `Tạo hợp đồng thất bại do không thể tạo phiếu thu tiền cọc: ${txErr.message}` }, 400);
       }
-      
-      // Cập nhật số dư ví
-      await updateWalletBalance(db, walletId, amountToRecord, 'income');
+
+      await updateWalletBalance(db, walletId, deltaToRecord, "income");
     }
+  } else if (reservation) {
+    await db
+      .from("deposits")
+      .update({
+        status: reservationPaid > 0 ? "transferred" : "cancelled",
+        contract_id: contract.id,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", reservation.id);
   }
 
   await logAuditAction(db, user.id, "contract_created", "contract", contract.id, { roomId: parsed.data.roomId, deposit: parsed.data.deposit });

@@ -56,6 +56,7 @@ export const env = {
   SEPAY_WEBHOOK_SECRET: optional("SEPAY_WEBHOOK_SECRET", ""),
   SEPAY_API_KEY: optional("SEPAY_API_KEY", ""),
   SEPAY_PAYMENT_PREFIX: optional("SEPAY_PAYMENT_PREFIX", "TCINV"),
+  SEPAY_DEPOSIT_PREFIX: optional("SEPAY_DEPOSIT_PREFIX", "TCDEP"),
   // Fail closed in production by default: reject SePay webhooks when no secret
   // or API key is configured. Can still be overridden explicitly via env var.
   SEPAY_REQUIRE_AUTH:
