@@ -4,8 +4,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { Banknote, Landmark, RefreshCw, Smartphone, WalletCards } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
-import { BoardingHouse, Transaction, formatMoney, loadBoardingHouses, loadRentalRooms, loadTransactions } from "@/lib/rentalOps";
-import Button from "@/components/ui/Button";
+import { formatMoney, loadBoardingHouses, loadRentalRooms, loadTransactions } from "@/lib/rentalOps";
 import Card from "@/components/ui/Card";
 import Input, { Label, Select } from "@/components/ui/Input";
 import PageHeader from "@/components/ui/PageHeader";
@@ -44,8 +43,8 @@ export default function PaymentsPage() {
   });
 
   const houses = housesQuery.data || [];
-  const rooms = roomsQuery.data || [];
-  const allTransactions = transactionsQuery.data || [];
+  const rooms = useMemo(() => roomsQuery.data || [], [roomsQuery.data]);
+  const allTransactions = useMemo(() => transactionsQuery.data || [], [transactionsQuery.data]);
 
   // A payment doesn't carry a facility id directly — it's reached through the
   // contract that was billed, then the room that contract belongs to.

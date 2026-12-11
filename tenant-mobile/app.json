@@ -19,17 +19,22 @@
       "bundleIdentifier": "com.trocare.tenant",
       "buildNumber": "1",
       "infoPlist": {
-        "NSPhotoLibraryUsageDescription": "TroCare cần quyền chọn ảnh để khách thuê gửi ảnh phản hồi hoặc tài liệu hỗ trợ.",
-        "NSPhotoLibraryAddUsageDescription": "TroCare cần quyền lưu ảnh khi khách thuê chia sẻ hóa đơn hoặc biên nhận.",
-        "NSCameraUsageDescription": "TroCare cần quyền sử dụng camera để chụp ảnh tài liệu, hóa đơn hoặc gửi ảnh phản hồi."
+        "ITSAppUsesNonExemptEncryption": false,
+        "NSPhotoLibraryAddUsageDescription": "TroCare cần quyền lưu ảnh khi khách thuê chia sẻ hóa đơn hoặc biên nhận."
       }
     },
     "android": {
       "versionCode": 1,
       "usesCleartextTraffic": false,
+      "blockedPermissions": [
+        "android.permission.RECORD_AUDIO",
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.READ_EXTERNAL_STORAGE"
+      ],
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#0066FF"
+        "backgroundColor": "#FFFFFF"
       },
       "edgeToEdgeEnabled": true,
       "package": "com.trocare.tenant"
@@ -41,6 +46,14 @@
     "plugins": [
       "expo-router",
       "expo-font",
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#ffffff",
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 176
+        }
+      ],
       "expo-secure-store",
       "expo-web-browser"
     ],

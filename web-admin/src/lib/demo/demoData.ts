@@ -2,7 +2,6 @@
 // Served by authFetch when demo mode is active. Shapes mirror the real API
 // so every owner page renders without a backend or real account.
 
-const PERIOD = { month: 7, year: 2026 };
 const iso = (y: number, m: number, d: number) => `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
 
 export const DEMO_USER = {

@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { CheckCircle2, Clock3, LogOut, RefreshCw, ShieldCheck } from "lucide-react";
 import Logo from "@/components/ui/Logo";
+import Button from "@/components/ui/Button";
 import { API_URL } from "@/lib/api";
 import { authFetch } from "@/utils/authFetch";
 import { clearClientSession, getStoredAccessToken, setClientSession } from "@/utils/session";
@@ -113,21 +114,26 @@ export default function PendingApprovalPage() {
         )}
 
         <div className="mt-6 grid gap-3 sm:grid-cols-[1.15fr_.85fr]">
-          <button
+          <Button
+            type="button"
+            variant="primary"
+            size="lg"
             onClick={checkStatus}
             disabled={checking}
-            className="inline-flex min-h-12 items-center justify-center gap-2 rounded-[12px] bg-blue-600 px-5 py-3 text-sm font-black text-white shadow-[0_12px_26px_rgba(37,99,235,0.24)] transition hover:bg-blue-700 disabled:opacity-60"
+            loading={checking}
+            icon={<RefreshCw size={17} />}
           >
-            <RefreshCw size={17} className={checking ? "animate-spin" : ""} />
             Kiểm tra trạng thái
-          </button>
-          <button
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="lg"
             onClick={logout}
-            className="inline-flex min-h-12 items-center justify-center gap-2 rounded-[12px] border border-slate-300 bg-white px-5 py-3 text-sm font-black text-slate-700 transition hover:border-slate-400 hover:bg-slate-50"
+            icon={<LogOut size={17} />}
           >
-            <LogOut size={17} />
             Đăng xuất
-          </button>
+          </Button>
         </div>
       </section>
     </main>

@@ -171,14 +171,16 @@ export default function NewDepositPage() {
               <div className="mt-2 flex flex-wrap gap-2">
                 <span className="text-xs text-slate-400 self-center">Gợi ý:</span>
                 {suggestedAmounts.map((amt) => (
-                  <button
+                  <Button
                     key={amt}
                     type="button"
+                    variant="outline"
+                    size="sm"
                     onClick={() => setForm((p) => ({ ...p, amount: String(amt) }))}
-                    className="rounded-full border border-blue-200 bg-blue-50 px-3 py-1 text-xs font-semibold text-blue-700 hover:bg-blue-100 transition-colors"
+                    className="rounded-full border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100"
                   >
                     {formatMoney(amt)}
-                  </button>
+                  </Button>
                 ))}
               </div>
             )}

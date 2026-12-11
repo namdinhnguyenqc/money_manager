@@ -3,6 +3,8 @@
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { API_URL } from '@/lib/api'
+import { authFetch } from '@/utils/authFetch'
+import { getStoredAccessToken } from '@/utils/session'
 
 type User = {
   id: string
@@ -18,19 +20,16 @@ export default function SuperAdminUsersPage() {
   const [users, setUsers] = useState<User[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const token = typeof window !== 'undefined' ? localStorage.getItem('accessToken') : null
 
   const loadUsers = async () => {
-    if (!token) {
+    if (!getStoredAccessToken()) {
       window.location.href = '/login'
       return
     }
     setLoading(true)
     setError(null)
     try {
-      const res = await fetch(`${API_URL}/admin/users?page=1&limit=50`, {
-        headers: { Authorization: `Bearer ${token}` },
-      })
+      const res = await authFetch(`${API_URL}/admin/users?page=1&limit=50`)
       if (!res.ok) {
         const data = await res.json().catch(() => ({}))
         throw new Error(data?.message || data?.error || 'Không thể tải người dùng.')
@@ -44,16 +43,15 @@ export default function SuperAdminUsersPage() {
     }
   }
 
-  const updateRole = async (userId: string, role: string) => {
-    if (!token) return
+  const updateRole = async (user: User, nextRole: string) => {
+    if (nextRole === user.role) return
+    if (!window.confirm(`Xác nhận đổi vai trò của ${user.email} từ ${user.role} sang ${nextRole}?`)) {
+      return
+    }
     try {
-      const res = await fetch(`${API_URL}/admin/users/${userId}/role`, {
+      const res = await authFetch(`${API_URL}/admin/users/${encodeURIComponent(user.id)}/role`, {
         method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({ role }),
+        body: JSON.stringify({ role: nextRole }),
       })
       if (!res.ok) {
         const data = await res.json().catch(() => ({}))
@@ -111,7 +109,7 @@ export default function SuperAdminUsersPage() {
                       ) : (
                         <select
                           value={user.role}
-                          onChange={(event) => updateRole(user.id, event.target.value)}
+                          onChange={(event) => updateRole(user, event.target.value)}
                           className="rounded border border-slate-300 px-2 py-1 text-xs"
                         >
                           <option value="USER">USER</option>

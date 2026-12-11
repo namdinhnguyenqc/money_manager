@@ -13,11 +13,11 @@ import {
   TouchableOpacity,
   ActivityIndicator,
   Alert,
-  SafeAreaView,
   TextInput,
   KeyboardAvoidingView,
   Platform,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter, Stack } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import Colors from '@/constants/Colors';
@@ -44,8 +44,6 @@ import {
   loadServiceConfigs,
 } from '@/lib/rentalOps';
 
-const period = currentPeriod();
-
 const isValidIsoDate = (value: string) => {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const [year, month, day] = value.split('-').map(Number);
@@ -54,6 +52,7 @@ const isValidIsoDate = (value: string) => {
 };
 
 export default function NewInvoiceScreen() {
+  const period = React.useMemo(() => currentPeriod(), []);
   const router = useRouter();
   const { showToast, showError, showSuccess } = useAppToast();
   const { contract_id } = useLocalSearchParams<{ contract_id?: string }>();
@@ -651,7 +650,11 @@ export default function NewInvoiceScreen() {
               <Text style={styles.sectionHeader}>Thông tin hóa đơn</Text>
               {computed.previousDebt > 0 && (
                 <View style={styles.previousDebtBox}>
-                  <Text style={styles.previousDebtLabel}>Nợ kỳ trước</Text>
+                  <Text style={styles.previousDebtLabel}>
+                    {draft?.mergeSources?.length
+                      ? `Gộp nợ ${draft.mergeSources.map((m) => `T${m.month}/${m.year}`).join(', ')}`
+                      : 'Nợ kỳ trước'}
+                  </Text>
                   <Text style={styles.previousDebtValue}>{formatMoney(computed.previousDebt)}</Text>
                 </View>
               )}

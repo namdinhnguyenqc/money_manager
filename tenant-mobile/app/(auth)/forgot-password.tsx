@@ -30,19 +30,20 @@ export default function ForgotPasswordScreen() {
     try {
       const data = await forgotPassword(phone.trim(), email.trim());
       Alert.alert(
-        'Khôi phục thành công',
-        data.message || 'Mật khẩu đã được khôi phục về email của bạn. Vui lòng đăng nhập lại.',
+        'Đã gửi yêu cầu',
+        data?.message ||
+          'Nếu số điện thoại và email khớp với hợp đồng đang hoạt động, hệ thống đã thông báo đến chủ trọ của bạn để hỗ trợ đặt lại mật khẩu.',
         [
           {
-            text: 'Đăng nhập ngay',
+            text: 'Quay lại đăng nhập',
             onPress: () => router.replace('/(auth)/login'),
           }
         ]
       );
     } catch (error: any) {
       Alert.alert(
-        'Thất bại',
-        error?.message || 'Khôi phục mật khẩu không thành công. Vui lòng kiểm tra lại thông tin.'
+        'Không thể gửi yêu cầu',
+        error?.message || 'Gửi yêu cầu đặt lại mật khẩu không thành công. Vui lòng thử lại sau.'
       );
     } finally {
       setLoading(false);
@@ -77,14 +78,14 @@ export default function ForgotPasswordScreen() {
             <Text style={styles.appName}>
               Quên mật khẩu?
             </Text>
-            <Text style={styles.tagline}>Khôi phục mật khẩu mặc định qua thông tin hợp đồng</Text>
+            <Text style={styles.tagline}>Gửi yêu cầu đặt lại mật khẩu đến chủ trọ của bạn</Text>
           </View>
 
           {/* Form Card */}
           <View style={styles.formCard}>
-            <Text style={styles.cardTitle}>Khôi phục mật khẩu</Text>
+            <Text style={styles.cardTitle}>Yêu cầu đặt lại mật khẩu</Text>
             <Text style={styles.cardSubtitle}>
-              Điền số điện thoại và email chính xác trên hợp đồng thuê phòng của bạn. Hệ thống sẽ đặt lại mật khẩu mặc định chính là địa chỉ email hợp đồng của bạn.
+              Điền số điện thoại và email trên hợp đồng thuê phòng của bạn. Hệ thống sẽ gửi thông báo yêu cầu đặt lại mật khẩu đến chủ trọ để xác minh và cấp lại quyền đăng nhập an toàn.
             </Text>
 
             <Input
@@ -129,7 +130,7 @@ export default function ForgotPasswordScreen() {
             </TouchableOpacity>
 
             <Text style={styles.helpText}>
-              Lưu ý: Nếu chưa thiết lập email trên hợp đồng, bạn phải liên hệ chủ nhà (owner) để cập nhật thông tin email trước khi thực hiện đặt lại mật khẩu.
+              Lưu ý: Vì lý do bảo mật, chủ trọ sẽ xác minh thông tin và cấp lại mã mời hoặc mật khẩu mới cho bạn.
             </Text>
           </View>
 

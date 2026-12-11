@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { RefreshCw } from "lucide-react";
 import ProfileFormCard from "@/components/profile/ProfileFormCard";
 import Logo from "@/components/ui/Logo";
+import Button from "@/components/ui/Button";
 import Toast from "@/components/Toast";
 import { ApiClientError } from "@/utils/apiClient";
 import { setClientSession } from "@/utils/session";
@@ -20,7 +21,7 @@ export default function CompleteProfilePage() {
   const [toast, setToast] = useState("");
   const [notice, setNotice] = useState("");
 
-  const loadProfile = async () => {
+  const loadProfile = useCallback(async () => {
     setLoading(true);
     setError("");
     try {
@@ -60,11 +61,11 @@ export default function CompleteProfilePage() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [router]);
 
   useEffect(() => {
     loadProfile();
-  }, []);
+  }, [loadProfile]);
 
   const initialFormValues = useMemo(() => {
     return profileState ? profileToForm(profileState.profile, profileState.user) : undefined;
@@ -135,9 +136,9 @@ export default function CompleteProfilePage() {
           <div className="rounded-[8px] border border-red-200 bg-white p-6 shadow-sm">
             <h1 className="text-lg font-semibold text-slate-950">Không tải được hồ sơ</h1>
             <p className="mt-2 text-sm text-red-600">{error}</p>
-            <button onClick={loadProfile} className="mt-5 rounded-[8px] bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-700">
+            <Button type="button" variant="primary" onClick={loadProfile} className="mt-5">
               Thử lại
-            </button>
+            </Button>
           </div>
         ) : profileState ? (
           <ProfileFormCard

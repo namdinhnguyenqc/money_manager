@@ -143,7 +143,7 @@ export async function checkAuth(): Promise<AuthUser | null> {
       success: false,
       status: error instanceof ApiClientError ? error.status : null,
     });
-    if (error instanceof ApiClientError && ![400, 401, 403].includes(error.status)) {
+    if (!(error instanceof ApiClientError) || ![400, 401, 403].includes(error.status)) {
       throw error;
     }
     return null;
@@ -151,18 +151,51 @@ export async function checkAuth(): Promise<AuthUser | null> {
 }
 
 /**
- * Logout — clears tokens and deregisters FCM.
+ * Logout — clears tokens, signs out Google session, and deregisters push token.
  */
 export async function logout(fcmToken?: string): Promise<void> {
   try {
-    const refreshToken = await getRefreshToken();
-    await apiPost<any>('/auth/logout', {
-      refreshToken,
-      fcmToken: fcmToken || undefined,
-    });
+    const [{ getStoredPushToken, unregisterPushNotifications }, apiMod] = await Promise.all([
+      import('./pushNotifications'),
+      import('./api'),
+    ]);
+    const [refreshToken, storedPush] = await Promise.all([
+      getRefreshToken(),
+      fcmToken ? Promise.resolve(fcmToken) : getStoredPushToken(),
+    ]);
+    await apiPost<any>(
+      '/auth/logout',
+      {
+        refreshToken,
+        fcmToken: storedPush || undefined,
+      },
+      { retry: false },
+    ).catch(() => {});
+    await unregisterPushNotifications().catch(() => {});
+    await apiMod.clearApiCache().catch(() => {});
   } catch {
     // Silently fail — still clear local tokens
   } finally {
+    try {
+      const { GoogleSignin } = await import('@react-native-google-signin/google-signin');
+      await GoogleSignin.signOut().catch(() => {});
+    } catch {}
     await clearTokens();
   }
+}
+
+/**
+ * Self-service account deletion (App Store 5.1.1(v) & Google Play compliance).
+ */
+export async function deleteMyAccount(): Promise<void> {
+  const { apiDelete, clearApiCache } = await import('./api');
+  const { unregisterPushNotifications } = await import('./pushNotifications');
+  await apiDelete<any>('/auth/me', { retry: false });
+  await unregisterPushNotifications().catch(() => {});
+  await clearApiCache().catch(() => {});
+  try {
+    const { GoogleSignin } = await import('@react-native-google-signin/google-signin');
+    await GoogleSignin.signOut().catch(() => {});
+  } catch {}
+  await clearTokens();
 }

@@ -203,6 +203,8 @@ export default function RedesignedReportsTab() {
     if (selectedBhId && selectedBhId !== 'all') {
       const bhRooms = filteredRooms;
       const roomIds = new Set(bhRooms.map((r: any) => String(r.id)));
+      const invoicesById = new Map(invoices.map((i: any) => [String(i.id), i]));
+      const contractsById = new Map(contracts.map((c: any) => [String(c.id), c]));
       result = result.filter((tx) => {
         const txBhId = tx.metadata?.boarding_house_id
           ?? tx.metadata?.boardingHouseId
@@ -212,16 +214,14 @@ export default function RedesignedReportsTab() {
           ?? tx.facilityId;
         if (txBhId && String(txBhId) === String(selectedBhId)) return true;
         if (tx.invoice_id) {
-          const inv = invoices.find((i: any) => String(i.id) === String(tx.invoice_id));
+          const inv = invoicesById.get(String(tx.invoice_id));
           if (inv && roomIds.has(String(inv.room_id))) return true;
         }
         if (tx.contract_id) {
-          const con = contracts.find((c: any) => String(c.id) === String(tx.contract_id));
+          const con = contractsById.get(String(tx.contract_id));
           if (con && roomIds.has(String(con.room_id))) return true;
         }
-        return bhRooms.some((r: any) =>
-          String(tx.description || '').toLowerCase().includes(String(r.name).toLowerCase())
-        );
+        return false;
       });
     }
     return result;
@@ -408,7 +408,7 @@ export default function RedesignedReportsTab() {
       const amount = Number(tx.amount || 0);
 
       if (type === 'electricity') {
-        row.electricity = Math.max(row.electricity || 0, amount);
+        row.electricity = (row.electricity || 0) + amount;
       } else if (type === 'water') {
         row.water = (row.water || 0) + amount;
       } else {
@@ -952,7 +952,7 @@ export default function RedesignedReportsTab() {
                               <Text style={styles.utilitySafeInsightText}>Cao nhất: {utilityCostStats.highest?.label || 'Chưa có dữ liệu'}</Text>
                               <Text style={styles.utilitySafeInsightText}>Thấp nhất: {utilityCostStats.lowest?.label || 'Chưa có dữ liệu'}</Text>
                               <Text style={styles.utilitySafeInsightText}>TB/tháng: {utilityCostStats.average === null ? 'Chưa có dữ liệu' : formatMoney(utilityCostStats.average)}</Text>
-                              {utilityCostStats.electricityIncreasePct !== null && (
+                              {utilityCostStats.electricityIncreasePct !== null && utilityCostStats.electricityIncreasePct > 0 && (
                                 <Text style={styles.utilitySafeAlert}>Cảnh báo: Điện tăng {utilityCostStats.electricityIncreasePct.toFixed(0)}% so với tháng trước</Text>
                               )}
                             </View>

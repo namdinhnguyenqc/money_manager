@@ -237,8 +237,28 @@ export type InvoicePayment = {
   qrUrl: string | null;
 };
 
+export type InvoiceRef = { id: string; month: number; year: number };
+export type MergeState = "pending" | "partial" | "paid";
+/** This bill's debt moved onto a later bill ("gộp"); that bill collects it now. */
+export type MergedInto = InvoiceRef & {
+  amount: number;
+  settledAmount: number;
+  state: MergeState;
+  /** The bill whose QR pays this debt now (end of the chain). */
+  payVia: InvoiceRef & { paymentCode: string | null };
+};
+/** An earlier bill whose debt this bill took over. */
+export type MergedFrom = InvoiceRef & { amount: number; settledAmount: number; state: MergeState };
+export type MergeSource = InvoiceRef & { amount: number };
+
 export type Invoice = {
   payment?: InvoicePayment | null;
+  /** Set when `payment` (QR) belongs to the bill this one was merged into. */
+  paymentInvoice?: (InvoiceRef & { paymentCode: string | null }) | null;
+  mergedInto?: MergedInto | null;
+  mergedFrom?: MergedFrom[];
+  mergeCandidate?: InvoiceRef | null;
+  unmerge?: { allowed: boolean; reason: string | null } | null;
   id: string;
   room_id: string;
   contract_id: string;
@@ -440,7 +460,7 @@ export const toContractView = (room: RentalRoom): ContractView | null => {
     tenant_name: room.tenant_name || "Khách thuê",
     tenant_phone: room.tenant_phone || "",
     tenant_id_card: room.tenant_id_card || "",
-    tenant_email: room.tenant_address || "",
+    tenant_email: (room as any).tenant_email || "",
     start_date: room.start_date || null,
     end_date: room.end_date || null,
     rent_amount: Number(room.rent_amount || room.price || 0),
@@ -631,7 +651,7 @@ export async function createOwnerRoom(buildingId: string, input: { name: string;
 }
 
 export async function loadRentalRooms(buildingId?: string) {
-  const url = buildingId ? `/rental/rooms?buildingId=${buildingId}` : "/rental/rooms";
+  const url = buildingId ? `/rental/rooms?buildingId=${encodeURIComponent(buildingId)}` : "/rental/rooms";
   const res = await apiGet<any>(url);
   return (res?.data ?? []) as RentalRoom[];
 }
@@ -685,7 +705,9 @@ export type CheckoutPreview = {
 };
 
 export async function loadCheckoutPreview(contractId: string, moveOutDate: string) {
-  const res = await apiGet<any>(`/rental/contracts/${contractId}/settlement-preview?endDate=${moveOutDate}`);
+  const res = await apiGet<any>(
+    `/rental/contracts/${encodeURIComponent(contractId)}/settlement-preview?endDate=${encodeURIComponent(moveOutDate)}`,
+  );
   return (res?.data ?? res) as CheckoutPreview;
 }
 
@@ -711,7 +733,7 @@ export async function loadDepositRefund(contractId: string) {
 }
 
 export async function loadInvoices(buildingId?: string) {
-  const url = buildingId ? `/invoices?buildingId=${buildingId}` : "/invoices";
+  const url = buildingId ? `/invoices?buildingId=${encodeURIComponent(buildingId)}` : "/invoices";
   const res = await apiGet<any>(url);
   return (res?.data ?? []) as Invoice[];
 }
@@ -853,11 +875,35 @@ export async function createContract(input: {
   return res?.data;
 }
 
-/** Unpaid balance carried from the previous period for a room, for previewing before a bill is created. */
+/** Unpaid balance of earlier bills a new bill for this room would merge, for previewing before it is created. */
 export async function loadPreviousDebt(roomId: string, month: number, year: number) {
-  const res = await apiGet<any>(`/invoices/previous-debt?roomId=${roomId}&month=${month}&year=${year}`);
-  return Number(res?.data || 0);
+  return (await loadMergeableDebts(roomId, month, year)).amount;
 }
+
+/** The earlier unpaid bills a new bill would merge, oldest first. */
+export async function loadMergeableDebts(roomId: string, month: number, year: number) {
+  const res = await apiGet<any>(`/invoices/previous-debt?roomId=${roomId}&month=${month}&year=${year}`);
+  return { amount: Number(res?.data || 0), sources: (res?.sources || []) as MergeSource[] };
+}
+
+/** Gộp: moves an unpaid bill's remainder onto a later bill (the latest, unless one is given). */
+export async function mergeInvoice(invoiceId: string, targetInvoiceId?: string) {
+  const res = await apiPost<any>(`/invoices/${invoiceId}/merge`, { targetInvoiceId: targetInvoiceId ?? null });
+  return res?.data as { sourceId: string; target: InvoiceRef; amount: number };
+}
+
+/** Tách: gives a merged bill its remainder back. */
+export async function unmergeInvoice(invoiceId: string) {
+  const res = await apiPost<any>(`/invoices/${invoiceId}/unmerge`, {});
+  return res?.data as { sourceId: string; target: InvoiceRef; amount: number };
+}
+
+export const mergeStateLabel = (merged: Pick<MergedInto, "state" | "month" | "year">) =>
+  merged.state === "paid"
+    ? `Đã thanh toán (gộp HĐ T${merged.month}/${merged.year})`
+    : merged.state === "partial"
+      ? `Đã gộp vào HĐ T${merged.month}/${merged.year} · trả một phần`
+      : `Đã gộp vào HĐ T${merged.month}/${merged.year} · chờ thanh toán`;
 
 
 // ── Server-priced invoices ──────────────────────────────────────────────────
@@ -893,6 +939,9 @@ export type InvoiceDraft = {
   previousCredit: number;
   creditLeftover: number;
   total: number;
+  /** Earlier unpaid bills this bill merges (when the owner keeps the merge on). */
+  mergeSources?: MergeSource[];
+  mergeApplied?: boolean;
   readings: { elecOld: number; elecNew: number | null; waterOld: number; waterNew: number | null };
   electricity: { configured: boolean; metered: boolean };
   water: { configured: boolean; metered: boolean };

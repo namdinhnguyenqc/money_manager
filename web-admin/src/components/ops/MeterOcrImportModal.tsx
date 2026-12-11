@@ -115,25 +115,31 @@ export default function MeterOcrImportModal({ isOpen, onClose, rooms, onApply }:
               Ảnh không có số phòng — hệ thống gán tạm theo thứ tự upload, bạn cần kiểm tra lại trước khi lưu.
             </p>
           </div>
-          <button onClick={onClose} className="p-2 hover:bg-slate-200 rounded-full transition-colors">
+          <Button type="button" variant="ghost" size="sm" aria-label="Đóng" onClick={onClose} className="w-8 px-0 rounded-full">
             <X size={20} className="text-slate-500" />
-          </button>
+          </Button>
         </div>
 
         <div className="px-6 py-4 border-b border-slate-100 flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-1 rounded-lg border border-slate-200 bg-white p-1">
-            <button
+            <Button
+              type="button"
+              size="sm"
+              variant={meterType === "elec" ? "warning" : "ghost"}
+              icon={<Zap size={14} />}
               onClick={() => setMeterType("elec")}
-              className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-bold transition-colors ${meterType === "elec" ? "bg-amber-100 text-amber-700" : "text-slate-500 hover:bg-slate-50"}`}
             >
-              <Zap size={14} /> Điện
-            </button>
-            <button
+              Điện
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant={meterType === "water" ? "primary" : "ghost"}
+              icon={<Droplets size={14} />}
               onClick={() => setMeterType("water")}
-              className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-bold transition-colors ${meterType === "water" ? "bg-blue-100 text-blue-700" : "text-slate-500 hover:bg-slate-50"}`}
             >
-              <Droplets size={14} /> Nước
-            </button>
+              Nước
+            </Button>
           </div>
 
           <label className="inline-flex items-center gap-2 rounded-lg border border-dashed border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer transition-colors">

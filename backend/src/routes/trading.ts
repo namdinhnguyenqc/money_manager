@@ -5,6 +5,7 @@ import { requireAuth } from "../middleware/auth.js";
 import type { AppEnv } from "../types.js";
 import { parseJson, toId } from "../utils/validation.js";
 import { supabaseAdmin } from "../lib/supabase.js";
+import { updateWalletBalance } from "../utils/wallet.js";
 
 const tradingRoutes = new Hono<AppEnv>();
 
@@ -178,10 +179,17 @@ tradingRoutes.post("/items", async (c) => {
   if (!parsed.ok) return parsed.response;
 
   const quantity = parsed.data.quantity ?? 1;
+  if (!Number.isInteger(quantity) || quantity < 1 || quantity > 200) {
+    return c.json({ error: "Số lượng sản phẩm phải nằm trong khoảng 1 đến 200." }, 400);
+  }
 
   const subItems = parsed.data.subItems ?? [];
 
   const db = c.get("supabase");
+  const walletCheck = await db.from("wallets").select("id").eq("id", parsed.data.walletId).eq("user_id", user.id).maybeSingle();
+  if (walletCheck.error || !walletCheck.data) {
+    return c.json({ error: "Ví không tồn tại hoặc không thuộc quyền sở hữu." }, 404);
+  }
   const txRes = await db
     .from("transactions")
     .insert({
@@ -237,8 +245,12 @@ tradingRoutes.post("/items", async (c) => {
     }));
     insertRes = await db.from("trading_items").insert(legacyRows).select("*");
   }
-  if (insertRes.error) return c.json({ error: insertRes.error.message }, 400);
+  if (insertRes.error) {
+    await db.from("transactions").delete().eq("id", txRes.data.id).eq("user_id", user.id);
+    return c.json({ error: insertRes.error.message }, 400);
+  }
 
+  await updateWalletBalance(db, parsed.data.walletId, parsed.data.importPrice, "expense", user.id);
   return c.json({ data: (insertRes.data ?? []).map(normalizeTradingItem) }, 201);
 });
 

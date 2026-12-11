@@ -217,68 +217,6 @@ type SupabaseLike = {
   from: (table: string) => any;
 };
 
-export type CarryoverResult = {
-  previousDebt: number;
-  previousCredit: number;
-  sourceInvoiceId: string | null;
-};
-
-/**
- * Computes how much of a contract's prior-period balance should roll into a
- * new invoice, and how much of any credit (from an overpayment) should offset
- * it. Only the immediately preceding period is read — each invoice already
- * carries forward whatever came before it, so this naturally chains across
- * many unpaid months without needing to sum a whole ledger.
- *
- * `previousCredit` returned here is only the portion of the contract's credit
- * balance actually available after covering the prior debt; consuming it
- * against this invoice's own charges (and writing the leftover back to
- * `contracts.credit_balance`) is the caller's job once the current-period
- * total is known, since that total isn't computed yet at this point.
- */
-export async function computeCarryover(
-  db: SupabaseLike,
-  input: { userId: string; contractId: string; month: number; year: number },
-): Promise<CarryoverResult & { availableCreditAfterDebt: number; creditBalance: number }> {
-  let prevMonth = input.month - 1;
-  let prevYear = input.year;
-  if (prevMonth === 0) {
-    prevMonth = 12;
-    prevYear -= 1;
-  }
-
-  const [priorRes, contractRes] = await Promise.all([
-    db
-      .from("invoices")
-      .select("id,total_amount,paid_amount")
-      .eq("contract_id", input.contractId)
-      .eq("user_id", input.userId)
-      .eq("month", prevMonth)
-      .eq("year", prevYear)
-      .maybeSingle(),
-    db.from("contracts").select("credit_balance").eq("id", input.contractId).eq("user_id", input.userId).maybeSingle(),
-  ]);
-
-  const prior = priorRes.data;
-  const priorRemaining = prior ? Math.max(0, Number(prior.total_amount || 0) - Number(prior.paid_amount || 0)) : 0;
-  const creditBalance = Math.max(0, Number(contractRes.data?.credit_balance || 0));
-
-  const appliedCredit = Math.min(priorRemaining, creditBalance);
-  const previousDebt = priorRemaining - appliedCredit;
-  const availableCreditAfterDebt = creditBalance - appliedCredit;
-
-  return {
-    previousDebt,
-    previousCredit: 0,
-    sourceInvoiceId: prior?.id ?? null,
-    availableCreditAfterDebt,
-    // The untouched balance, for when the owner declines the carry-over: if last
-    // period's debt is not being settled here, the credit that would have
-    // offset it must stay on the contract rather than being silently spent.
-    creditBalance,
-  };
-}
-
 /**
  * Given remaining credit after prior debt was offset (see computeCarryover)
  * and the current period's own charges (before carryover), decides how much
@@ -310,7 +248,7 @@ type CarryInvoiceRow = {
   carried_forward_amount?: number | string | null;
 };
 
-const money = (value: unknown) => Math.round(Number(value || 0) * 100) / 100;
+export const money = (value: unknown) => Math.round(Number(value || 0) * 100) / 100;
 
 export function invoiceStatusFor(total: number, paid: number): "paid" | "partial" | "unpaid" {
   if (paid >= total) return "paid";
@@ -339,71 +277,27 @@ export function reopenCarriedUpdate(src: CarryInvoiceRow) {
   return { total_amount: total, carried_forward_amount: 0, status: invoiceStatusFor(total, paid) };
 }
 
-const isMissingColumn = (error: any) =>
-  error?.code === "42703" || error?.code === "PGRST204" || /carried_forward_amount/.test(String(error?.message || ""));
-
-/** Closes the earlier invoice after a later one took over its remainder. Safe before the migration runs. */
-export async function closeCarriedSourceInvoice(db: SupabaseLike, userId: string, sourceInvoiceId: string | null | undefined) {
-  if (!sourceInvoiceId) return;
-  const srcRes = await db
-    .from("invoices")
-    .select("id,total_amount,paid_amount,carried_forward_amount")
-    .eq("id", sourceInvoiceId)
-    .eq("user_id", userId)
-    .maybeSingle();
-  if (srcRes.error) {
-    if (!isMissingColumn(srcRes.error)) console.error("[carry-forward] read source failed:", srcRes.error.message);
-    return;
-  }
-  const update = srcRes.data ? carryForwardUpdate(srcRes.data) : null;
-  if (!update) return;
-  const res = await db
-    .from("invoices")
-    .update({ ...update, updated_at: new Date().toISOString() })
-    .eq("id", sourceInvoiceId)
-    .eq("user_id", userId);
-  if (res.error) console.error("[carry-forward] close source failed:", res.error.message);
-}
-
-/** Gives the earlier invoice its remainder back when the invoice that carried it is deleted. */
-export async function reopenCarriedSourceInvoice(db: SupabaseLike, userId: string, sourceInvoiceId: string | null | undefined) {
-  if (!sourceInvoiceId) return;
-  const srcRes = await db
-    .from("invoices")
-    .select("id,total_amount,paid_amount,carried_forward_amount")
-    .eq("id", sourceInvoiceId)
-    .eq("user_id", userId)
-    .maybeSingle();
-  if (srcRes.error || !srcRes.data) return;
-  const update = reopenCarriedUpdate(srcRes.data);
-  if (!update) return;
-  const res = await db
-    .from("invoices")
-    .update({ ...update, updated_at: new Date().toISOString() })
-    .eq("id", sourceInvoiceId)
-    .eq("user_id", userId);
-  if (res.error) console.error("[carry-forward] reopen source failed:", res.error.message);
-}
-
 /**
  * A payment aimed at an invoice whose remainder moved on (e.g. the tenant paid
  * last month's QR code) belongs to the invoice that now holds that debt.
  * Follows the chain to the latest one.
  */
-export async function resolveCarryingInvoice<T extends { id: string; user_id: string; carried_forward_amount?: unknown }>(
+export async function resolveCarryingInvoice<T extends { id: string; user_id: string; carried_forward_amount?: unknown; merged_into_invoice_id?: unknown }>(
   db: SupabaseLike,
   invoice: T,
 ): Promise<T> {
   let current = invoice;
   for (let hop = 0; hop < 24 && money(current.carried_forward_amount) > 0; hop += 1) {
-    const nextRes = await db
-      .from("invoices")
-      .select("*")
-      .eq("user_id", current.user_id)
-      .eq("previous_debt_source_invoice_id", current.id)
-      .order("created_at", { ascending: false })
-      .limit(1)
-      .maybeSingle();
+    const nextRes = current.merged_into_invoice_id
+      ? await db.from("invoices").select("*").eq("user_id", current.user_id).eq("id", current.merged_into_invoice_id).maybeSingle()
+      : await db
+          .from("invoices")
+          .select("*")
+          .eq("user_id", current.user_id)
+          .eq("previous_debt_source_invoice_id", current.id)
+          .order("created_at", { ascending: false })
+          .limit(1)
+          .maybeSingle();
     if (nextRes.error || !nextRes.data) break;
     current = nextRes.data as T;
   }

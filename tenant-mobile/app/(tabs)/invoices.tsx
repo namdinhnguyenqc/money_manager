@@ -3,7 +3,7 @@
  * Shows full monthly invoice history with item breakdown
  */
 
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import {
   View, Text, StyleSheet, FlatList, ActivityIndicator,
   TouchableOpacity, RefreshControl, LayoutAnimation
@@ -25,30 +25,37 @@ export default function InvoiceListTab() {
   const [error, setError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'all' | 'unpaid' | 'paid'>('all');
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const hasLoadedRef = useRef(false);
 
-  const fetchInvoices = async (silent = false) => {
+  const fetchInvoices = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
     setError(null);
     try {
-      console.log('[Invoices] Fetching /tenant/invoices...');
+      if (__DEV__) console.log('[Invoices] Fetching /tenant/invoices...');
       const res = await apiGet<any>('/tenant/invoices');
-      console.log('[Invoices] Response:', JSON.stringify(res)?.slice(0, 200));
+      if (__DEV__) console.log('[Invoices] Response:', JSON.stringify(res)?.slice(0, 200));
       const data = res?.data ?? res ?? [];
-      setInvoices(Array.isArray(data) ? data : []);
+      // A bill merged into a later one is paid once that bill collects its
+      // debt; until then it reads "merged" (its money is owed on the later bill).
+      const list = (Array.isArray(data) ? data : []).map((inv: any) =>
+        inv.mergedInto ? { ...inv, status: inv.mergedInto.state === 'paid' ? 'paid' : 'merged' } : inv,
+      );
+      setInvoices(list);
+      hasLoadedRef.current = true;
     } catch (err: any) {
-      console.error('[Invoices] Error fetching invoices:', err?.message, err?.status);
+      if (__DEV__) console.error('[Invoices] Error fetching invoices:', err?.message, err?.status);
       setError(err?.message || 'Không thể tải hóa đơn. Vui lòng thử lại.');
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  };
+  }, []);
 
-  // Refetch every time the tab is focused
+  // Refetch every time the tab is focused (silently after initial load to avoid spinner flash)
   useFocusEffect(
     useCallback(() => {
-      fetchInvoices();
-    }, [])
+      fetchInvoices(hasLoadedRef.current);
+    }, [fetchInvoices])
   );
 
   const onRefresh = () => {
@@ -64,7 +71,7 @@ export default function InvoiceListTab() {
   };
 
   const filteredInvoices = invoices.filter((inv) => {
-    if (activeTab === 'unpaid') return inv.status !== 'paid';
+    if (activeTab === 'unpaid') return inv.status !== 'paid' && inv.status !== 'merged';
     if (activeTab === 'paid') return inv.status === 'paid';
     return true;
   });
@@ -75,7 +82,8 @@ export default function InvoiceListTab() {
   };
 
   const renderInvoiceItem = ({ item }: { item: any }) => {
-    const isUnpaid = item.status !== 'paid';
+    const isMerged = item.status === 'merged';
+    const isUnpaid = item.status !== 'paid' && !isMerged;
     const remaining = Math.max(0, Number(item.total_amount) - Number(item.paid_amount ?? 0));
     const isExpanded = expandedId === item.id;
     const items: any[] = item.invoice_items ?? [];
@@ -114,7 +122,12 @@ export default function InvoiceListTab() {
             <Text style={styles.priceValue}>{formatMoney(item.total_amount)}</Text>
           </View>
 
-          {isUnpaid ? (
+          {isMerged ? (
+            <View style={styles.unpaidBox}>
+              <Text style={styles.unpaidLabel}>Đã gộp vào</Text>
+              <Text style={styles.unpaidValue}>HĐ T{item.mergedInto?.month}/{item.mergedInto?.year}</Text>
+            </View>
+          ) : isUnpaid ? (
             <View style={styles.unpaidBox}>
               <Text style={styles.unpaidLabel}>Còn thiếu</Text>
               <Text style={styles.unpaidValue}>{formatMoney(remaining)}</Text>
@@ -222,9 +235,10 @@ export default function InvoiceListTab() {
   };
 
   // Summary stats
-  const unpaidCount = invoices.filter(i => i.status !== 'paid').length;
+  // Merged bills are owed on the bill they went into, so they are not counted again.
+  const unpaidCount = invoices.filter(i => i.status !== 'paid' && i.status !== 'merged').length;
   const unpaidTotal = invoices
-    .filter(i => i.status !== 'paid')
+    .filter(i => i.status !== 'paid' && i.status !== 'merged')
     .reduce((sum, i) => sum + Math.max(0, Number(i.total_amount) - Number(i.paid_amount ?? 0)), 0);
 
   return (

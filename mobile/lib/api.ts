@@ -96,6 +96,7 @@ function getUrlCandidates(url: string): string[] {
 }
 
 function logUrlEvent(event: string, fields: Record<string, unknown>) {
+  if (!__DEV__) return;
   console.log(JSON.stringify({
     event,
     configuredBaseUrl: API_URL,
@@ -125,7 +126,12 @@ async function fetchSingleUrlWithTimeout(url: string, init: RequestInit, timeout
       throw new ApiClientError(getTimeoutMessage(url, timeoutMs), 0, { code: 'NETWORK_TIMEOUT' });
     }
     logUrlEvent("URL_FAILED", { url, baseUrl, message: String(err?.message || err), durationMs: Date.now() - startedAt });
-    throw err;
+    if (err instanceof ApiClientError) throw err;
+    throw new ApiClientError(
+      String(err?.message || 'Không thể kết nối mạng. Vui lòng kiểm tra kết nối.'),
+      0,
+      { code: 'NETWORK_ERROR' },
+    );
   } finally {
     clearTimeout(timeout);
   }
@@ -356,10 +362,10 @@ function getCacheKey(path: string, method: HttpMethod, options: RequestOptions) 
   return options.cacheKey || `${method}:${path}`;
 }
 
-export function clearApiCache() {
+export async function clearApiCache(): Promise<void> {
   responseCache.clear();
   inFlightRequests.clear();
-  void clearPersistentApiCache();
+  await clearPersistentApiCache();
   logPerfEvent("CACHE_CLEAR", { scope: "api" });
 }
 
@@ -380,6 +386,8 @@ function invalidateApiCacheAfterMutation(path: string, method: HttpMethod) {
   const entriesCleared = responseCache.size;
   responseCache.clear();
   inFlightRequests.clear();
+  // Also drop persistent cold-start cache so app restart never flashes stale financial totals.
+  void clearPersistentApiCache();
   logPerfEvent("CACHE_INVALIDATE", {
     scope: "api",
     path,

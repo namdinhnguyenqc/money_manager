@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useState } from 'react';
+import React, { createContext, useCallback, useContext, useMemo, useState } from 'react';
 import Toast from './Toast';
 
 type ToastType = 'success' | 'error' | 'warning' | 'info';
@@ -23,16 +23,21 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   const showError = useCallback((message: string, title?: string) => showToast(message, 'error', title), [showToast]);
   const showInfo = useCallback((message: string, title?: string) => showToast(message, 'info', title), [showToast]);
   const showWarning = useCallback((message: string, title?: string) => showToast(message, 'warning', title), [showToast]);
+  const handleDismiss = useCallback(() => setToast(null), []);
+  const value = useMemo(
+    () => ({ showToast, showSuccess, showError, showInfo, showWarning }),
+    [showToast, showSuccess, showError, showInfo, showWarning],
+  );
 
   return (
-    <ToastContext.Provider value={{ showToast, showSuccess, showError, showInfo, showWarning }}>
+    <ToastContext.Provider value={value}>
       {children}
       <Toast
         visible={Boolean(toast)}
         message={toast?.message || ''}
         title={toast?.title}
         type={toast?.type}
-        onDismiss={() => setToast(null)}
+        onDismiss={handleDismiss}
       />
     </ToastContext.Provider>
   );

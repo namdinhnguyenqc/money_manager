@@ -43,33 +43,66 @@ sepayWebhookRoutes.post("/", async (c) => {
   }
  
   const paymentCode = extractPaymentCodeFromPayload(payload);
+  const transferType = String(payload.transferType || payload.transfer_type || "").toLowerCase();
+  const transferAmount = Number(payload.transferAmount ?? payload.transfer_amount ?? payload.amount ?? 0);
+  const accountNumber = String(payload.accountNumber || payload.account_number || "").trim();
   let userWebhookSecret: string | null = null;
   let userApiKey: string | null = null;
   let resolvedUserId: string | null = urlUserId || null;
- 
+
   if (!resolvedUserId && paymentCode) {
     const invoiceRes = await supabaseAdmin
       .from("invoices")
       .select("user_id")
       .eq("payment_code", paymentCode)
       .maybeSingle();
- 
+
     if (invoiceRes.data?.user_id) {
-      resolvedUserId = invoiceRes.data.user_id;
+      resolvedUserId = String(invoiceRes.data.user_id);
     }
   }
- 
+
+  // Resolve owner from configured bank account BEFORE auth verification so a
+  // payload omitting paymentCode / user_id cannot bypass the owner's SePay secret.
+  if (!resolvedUserId && accountNumber) {
+    const normalizedAcc = accountNumber.replace(/[^0-9A-Za-z]/g, "").toUpperCase();
+    const channelOwnerRes = await supabaseAdmin
+      .from("payment_channels")
+      .select("user_id,account_no")
+      .eq("provider", "sepay")
+      .eq("enabled", true)
+      .eq("account_no", accountNumber)
+      .limit(1)
+      .maybeSingle();
+
+    if (channelOwnerRes.data?.user_id) {
+      resolvedUserId = String(channelOwnerRes.data.user_id);
+    } else if (normalizedAcc) {
+      const allChannelsRes = await supabaseAdmin
+        .from("payment_channels")
+        .select("user_id,account_no")
+        .eq("provider", "sepay")
+        .eq("enabled", true);
+      const matched = (allChannelsRes.data ?? []).find(
+        (ch: any) => String(ch.account_no || "").replace(/[^0-9A-Za-z]/g, "").toUpperCase() === normalizedAcc,
+      );
+      if (matched?.user_id) {
+        resolvedUserId = String(matched.user_id);
+      }
+    }
+  }
+
   if (resolvedUserId) {
     const settingsRes = await supabaseAdmin
       .from("system_settings")
       .select("*")
       .eq("user_id", resolvedUserId)
       .in("key", ["sepay_webhook_secret", "sepay_api_key"]);
- 
+
     if (settingsRes.data) {
       const secretSetting = settingsRes.data.find((s) => s.key === "sepay_webhook_secret");
       const apiKeySetting = settingsRes.data.find((s) => s.key === "sepay_api_key");
- 
+
       if (secretSetting?.value !== undefined && secretSetting?.value !== null) {
         userWebhookSecret = String(secretSetting.value);
       }
@@ -79,10 +112,6 @@ sepayWebhookRoutes.post("/", async (c) => {
     }
   }
 
-  // Verify auth ONLY when a secret/api-key is actually configured (env or owner
-  // settings). If nothing is configured we accept the webhook rather than 401 a
-  // real payment away — a missing server-side secret must never lose money. When
-  // a secret IS configured, it is enforced strictly below.
   const authValid = verifySepayWebhookAuth({
     rawBody,
     signature,
@@ -108,28 +137,6 @@ sepayWebhookRoutes.post("/", async (c) => {
     .maybeSingle();
   if (existing.data && ["paid", "partial", "overpaid", "ignored"].includes(existing.data.status)) {
     return jsonOk();
-  }
-
-  const transferType = String(payload.transferType || payload.transfer_type || "").toLowerCase();
-  const transferAmount = Number(payload.transferAmount ?? payload.transfer_amount ?? payload.amount ?? 0);
-  const accountNumber = String(payload.accountNumber || payload.account_number || "");
-
-  // A transfer with a mistyped/missing payment code still belongs in the
-  // owner's reconciliation inbox. Resolve ownership from the configured bank
-  // account before persisting it as unmatched. Existing code-based matching
-  // remains the primary path and is unchanged.
-  if (!resolvedUserId && accountNumber) {
-    const channelOwnerRes = await supabaseAdmin
-      .from("payment_channels")
-      .select("user_id")
-      .eq("provider", "sepay")
-      .eq("account_no", accountNumber)
-      .eq("enabled", true)
-      .limit(1)
-      .maybeSingle();
-    if (channelOwnerRes.data?.user_id) {
-      resolvedUserId = String(channelOwnerRes.data.user_id);
-    }
   }
 
   if (!Number.isFinite(transferAmount) || transferAmount <= 0) {

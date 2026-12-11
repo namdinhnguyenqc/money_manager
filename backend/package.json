@@ -15,7 +15,6 @@
   "dependencies": {
     "@hono/node-server": "^1.19.14",
     "@supabase/supabase-js": "^2.49.1",
-    "@types/bcryptjs": "^2.4.6",
     "@vercel/functions": "^3.9.7",
     "bcryptjs": "^3.0.3",
     "date-fns": "^4.1.0",
@@ -25,7 +24,6 @@
     "google-auth-library": "^10.5.0",
     "hono": "^4.12.25",
     "jose": "^5.9.6",
-    "jsonwebtoken": "^9.0.0",
     "pg": "^8.13.1",
     "sharp": "^0.35.3",
     "tesseract.js": "^7.0.0",
@@ -35,7 +33,7 @@
     "zod": "^4.3.6"
   },
   "devDependencies": {
-    "@types/jsonwebtoken": "^9.0.7",
+    "@types/bcryptjs": "^2.4.6",
     "@types/node": "^25.9.2",
     "@types/pg": "^8.20.0",
     "@types/supertest": "^7.2.0",

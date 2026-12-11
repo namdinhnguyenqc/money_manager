@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { refreshActiveContractSnapshot } from "../utils/billing.js";
+import { loadMergeInfo } from "../utils/invoiceMerge.js";
 import { buildInvoicePayment, publicAccountFields, resolvePaymentAccount } from "../utils/paymentAccount.js";
 import { z } from "zod";
 import { supabaseAdmin } from "../lib/supabase.js";
@@ -245,9 +246,8 @@ tenantApiRoutes.get("/dashboard", async (c) => {
     }
 
     // 2. Fetch current month personal expenses (excluding auto room-invoice payments)
-    const startOfMonth = new Date();
-    startOfMonth.setDate(1);
-    const startOfMonthStr = startOfMonth.toISOString().split("T")[0];
+    const now = new Date();
+    const startOfMonthStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-01`;
 
     const { data: txs } = await supabaseAdmin
       .from("tenant_transactions")
@@ -291,7 +291,7 @@ tenantApiRoutes.get("/invoices", async (c) => {
     const { data: invoices, error } = await supabaseAdmin
       .from("invoices")
       .select(`
-        id, month, year, status, total_amount, paid_amount,
+        id, user_id, month, year, status, total_amount, paid_amount,
         room_fee, previous_debt,
         payment_code, payment_channel_id, due_date,
         elec_old, elec_new, water_old, water_new,
@@ -306,7 +306,18 @@ tenantApiRoutes.get("/invoices", async (c) => {
 
     if (error) return c.json({ error: error.message }, 500);
 
-    return c.json({ data: invoices || [] });
+    // Merged bills: which bill each one went into and whether it is paid yet.
+    const list = invoices || [];
+    const owners = [...new Set(list.map((inv: any) => String(inv.user_id)))];
+    const infos = await Promise.all(owners.map((owner) => loadMergeInfo(supabaseAdmin, owner, list.filter((inv: any) => String(inv.user_id) === owner))));
+    const info = new Map(infos.flatMap((result) => [...result.info.entries()]));
+    return c.json({
+      data: list.map((inv: any) => ({
+        ...inv,
+        mergedInto: info.get(String(inv.id))?.mergedInto ?? null,
+        mergedFrom: info.get(String(inv.id))?.mergedFrom ?? [],
+      })),
+    });
   } catch (err: any) {
     return c.json({ error: err.message }, 500);
   }
@@ -335,7 +346,7 @@ tenantApiRoutes.get("/invoices/:id", async (c) => {
     if (error || !invoice) return c.json({ error: "Không tìm thấy hóa đơn." }, 404);
 
     // Verify tenant owns this contract
-    if (invoice.contracts.tenant_id !== tenantAccount.tenant_id) {
+    if (!invoice.contracts || invoice.contracts.tenant_id !== tenantAccount.tenant_id) {
       return c.json({ error: "Unauthorized access to invoice" }, 403);
     }
 
@@ -347,9 +358,15 @@ tenantApiRoutes.get("/invoices/:id", async (c) => {
 
     // Same account and QR as the owner sees. Only public account fields are
     // returned: the channel row also holds the owner's wallet and settings.
-    const account = await resolvePaymentAccount(supabaseAdmin, String(invoice.user_id), invoice.payment_channel_id);
-    const payment = buildInvoicePayment(invoice, account);
+    // A merged bill shows the QR of the bill that collects its debt now.
+    const merge = await loadMergeInfo(supabaseAdmin, String(invoice.user_id), [invoice], { all: true });
+    const mergeInfo = merge.info.get(String(invoice.id)) ?? null;
+    const viaId = mergeInfo?.mergedInto?.payVia.id;
+    const payer: any = (viaId && merge.rows.find((row) => String(row.id) === viaId)) || invoice;
+    const account = await resolvePaymentAccount(supabaseAdmin, String(invoice.user_id), payer.payment_channel_id);
+    const payment = buildInvoicePayment(payer, account);
     const paymentChannel = publicAccountFields(account);
+    const paymentInvoice = payer === invoice ? null : { id: String(payer.id), month: Number(payer.month), year: Number(payer.year), paymentCode: payer.payment_code ?? null };
 
     return c.json({
       data: {
@@ -358,6 +375,9 @@ tenantApiRoutes.get("/invoices/:id", async (c) => {
         paymentChannel,
         payment_channel: paymentChannel,
         payment,
+        paymentInvoice,
+        mergedInto: mergeInfo?.mergedInto ?? null,
+        mergedFrom: mergeInfo?.mergedFrom ?? [],
       },
     });
   } catch (err: any) {
@@ -409,7 +429,7 @@ tenantApiRoutes.get("/utilities", async (c) => {
 // ─────────────────────────────────────────────────────────
 tenantApiRoutes.get("/transactions", async (c) => {
   const user = c.get("user");
-  const limit = Number(c.req.query("limit") || 50);
+  const limit = Math.min(200, Math.max(1, Number(c.req.query("limit") || 50) || 50));
 
   try {
     const { data, error } = await supabaseAdmin
@@ -433,6 +453,16 @@ tenantApiRoutes.post("/transactions", async (c) => {
   if (!parsed.ok) return parsed.response;
 
   try {
+    if (parsed.data.categoryId) {
+      const { data: cat } = await supabaseAdmin
+        .from("tenant_categories")
+        .select("id,user_id")
+        .eq("id", parsed.data.categoryId)
+        .maybeSingle();
+      if (!cat || (cat.user_id && String(cat.user_id) !== String(user.id))) {
+        return c.json({ error: "Danh mục không tồn tại hoặc không thuộc quyền sở hữu." }, 404);
+      }
+    }
     const { data, error } = await supabaseAdmin
       .from("tenant_transactions")
       .insert({
@@ -463,6 +493,16 @@ tenantApiRoutes.patch("/transactions/:id", async (c) => {
   if (!parsed.ok) return parsed.response;
 
   try {
+    if (parsed.data.categoryId) {
+      const { data: cat } = await supabaseAdmin
+        .from("tenant_categories")
+        .select("id,user_id")
+        .eq("id", parsed.data.categoryId)
+        .maybeSingle();
+      if (!cat || (cat.user_id && String(cat.user_id) !== String(user.id))) {
+        return c.json({ error: "Danh mục không tồn tại hoặc không thuộc quyền sở hữu." }, 404);
+      }
+    }
     const { data, error } = await supabaseAdmin
       .from("tenant_transactions")
       .update({

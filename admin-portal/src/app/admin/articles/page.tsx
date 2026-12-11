@@ -722,7 +722,7 @@ function Field({ label, required, children }: { label: string; required?: boolea
 
 function ToolBtn({ onClick, title, children }: { onClick: () => void; title: string; children: React.ReactNode }) {
   return (
-    <button type="button" onClick={onClick} title={title}
+    <button type="button" onClick={onClick} title={title} aria-label={title}
       className="p-1.5 rounded hover:bg-slate-200 text-slate-600">{children}</button>
   );
 }

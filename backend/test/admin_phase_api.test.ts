@@ -10,6 +10,7 @@ const seed = () => ({
     { id: "owner-2", email: "locked@trocare.test", name: "Locked Owner", role: "OWNER", status: "BLOCKED", created_at: "2026-05-03T00:00:00Z", last_login_at: null },
   ],
   login_logs: [],
+  refresh_tokens: [],
   roles: [{ id: "role-1", code: "super_admin", name: "Super Admin" }],
   permissions: [{ id: "perm-1", key: "account.view", module: "account", action: "view" }],
   role_permissions: [{ role_id: "role-1", permission_key: "account.view" }],
@@ -33,6 +34,7 @@ let db: Record<string, Row[]> = seed();
 
 const applyFilter = (rows: Row[], filter: any) => {
   if (filter.op === "eq") return rows.filter((x) => x[filter.col] === filter.value);
+  if (filter.op === "is") return rows.filter((x) => (filter.value === null ? x[filter.col] == null : x[filter.col] === filter.value));
   if (filter.op === "neq") return rows.filter((x) => x[filter.col] !== filter.value);
   if (filter.op === "lt") return rows.filter((x) => x[filter.col] < filter.value);
   if (filter.op === "lte") return rows.filter((x) => x[filter.col] <= filter.value);
@@ -66,6 +68,7 @@ class Query {
   }
   select(_cols?: string, opts?: { count?: string }) { this.countRequested = Boolean(opts?.count); return this; }
   eq(col: string, value: any) { this.filters.push({ op: "eq", col, value }); return this; }
+  is(col: string, value: any) { this.filters.push({ op: "is", col, value }); return this; }
   neq(col: string, value: any) { this.filters.push({ op: "neq", col, value }); return this; }
   lt(col: string, value: any) { this.filters.push({ op: "lt", col, value }); return this; }
   lte(col: string, value: any) { this.filters.push({ op: "lte", col, value }); return this; }
@@ -167,6 +170,8 @@ vi.mock("../src/middleware/auth.js", () => ({
     }, 403);
     await next();
   },
+  clearAuthCacheForUser: () => {},
+  clearAuthCacheForRole: () => {},
 }));
 
 vi.mock("../src/lib/supabase.js", () => ({

@@ -10,12 +10,12 @@ import {
   View,
   Text,
   StyleSheet,
-  SafeAreaView,
   ScrollView,
   Alert,
   TouchableOpacity,
   Image,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import Colors from '@/constants/Colors';
@@ -38,19 +38,53 @@ export default function CompleteProfileScreen() {
   const [districtCode, setDistrictCode] = useState('');
   const [provinces, setProvinces] = useState<Province[]>([]);
   const [districts, setDistricts] = useState<District[]>([]);
+  const [manualProvince, setManualProvince] = useState('');
+  const [manualDistrict, setManualDistrict] = useState('');
+  const [loadingProvinces, setLoadingProvinces] = useState(false);
+  const [provinceLoadError, setProvinceLoadError] = useState(false);
+  const [districtLoadError, setDistrictLoadError] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
 
+  const fetchProvinces = () => {
+    setLoadingProvinces(true);
+    setProvinceLoadError(false);
+    loadProvinces()
+      .then((list) => {
+        setProvinces(list);
+        if (!list.length) setProvinceLoadError(true);
+      })
+      .catch(() => {
+        setProvinceLoadError(true);
+      })
+      .finally(() => setLoadingProvinces(false));
+  };
+
   useEffect(() => {
-    loadProvinces().then(setProvinces).catch(() => {});
+    fetchProvinces();
   }, []);
+
+  const fetchDistricts = (code: string) => {
+    setDistrictLoadError(false);
+    loadDistricts(code)
+      .then((list) => {
+        setDistricts(list);
+        if (!list.length) setDistrictLoadError(true);
+      })
+      .catch(() => {
+        setDistricts([]);
+        setDistrictLoadError(true);
+      });
+  };
 
   useEffect(() => {
     if (provinceCode) {
       setDistrictCode('');
-      loadDistricts(provinceCode).then(setDistricts).catch(() => {});
+      setManualDistrict('');
+      fetchDistricts(provinceCode);
     } else {
       setDistricts([]);
+      setDistrictLoadError(false);
     }
   }, [provinceCode]);
 
@@ -65,8 +99,18 @@ export default function CompleteProfileScreen() {
     const cleanIdCard = onlyDigits(idCard, 12);
     if (cleanIdCard && cleanIdCard.length !== 12) errs.idCard = 'CCCD phải có đúng 12 số.';
     if (!address.trim() || address.trim().length < 5) errs.address = 'Vui lòng nhập địa chỉ chi tiết.';
-    if (!provinceCode) errs.provinceCode = 'Vui lòng chọn tỉnh/thành phố.';
-    if (!districtCode) errs.districtCode = 'Vui lòng chọn quận/huyện.';
+    const useManualProvince = provinces.length === 0;
+    const useManualDistrict = useManualProvince || districts.length === 0;
+    if (useManualProvince) {
+      if (!manualProvince.trim()) errs.provinceCode = 'Vui lòng nhập tỉnh/thành phố.';
+    } else if (!provinceCode) {
+      errs.provinceCode = 'Vui lòng chọn tỉnh/thành phố.';
+    }
+    if (useManualDistrict) {
+      if (!manualDistrict.trim()) errs.districtCode = 'Vui lòng nhập quận/huyện.';
+    } else if (!districtCode) {
+      errs.districtCode = 'Vui lòng chọn quận/huyện.';
+    }
     setErrors(errs);
     return Object.keys(errs).length === 0;
   };
@@ -77,16 +121,18 @@ export default function CompleteProfileScreen() {
     try {
       const province = provinces.find((item) => item.code === provinceCode);
       const district = districts.find((item) => item.code === districtCode);
+      const resolvedProvinceName = province?.name || manualProvince.trim();
+      const resolvedDistrictName = district?.name || manualDistrict.trim();
       const res = await completeProfile({
         fullName: fullName.trim(),
         phone: onlyDigits(phone, 10),
         idCard: onlyDigits(idCard, 12),
         addressLine: address.trim(),
         address: address.trim(),
-        provinceCode,
-        provinceName: province?.name || '',
-        districtCode,
-        districtName: district?.name || '',
+        provinceCode: provinceCode || 'manual',
+        provinceName: resolvedProvinceName,
+        districtCode: districtCode || 'manual',
+        districtName: resolvedDistrictName,
       });
       // Platform admin can toggle auto-approve ON — in that case the backend
       // already activates the account and returns nextStep "DASHBOARD".
@@ -184,8 +230,8 @@ export default function CompleteProfileScreen() {
             icon={<Ionicons name="location-outline" size={18} color={Colors.textMuted} />}
           />
 
-          {/* Province/District pickers */}
-          {provinces.length > 0 && (
+          {/* Province/District pickers with retry & manual fallback */}
+          {provinces.length > 0 ? (
             <View style={styles.pickerRow}>
               <View style={{ flex: 1 }}>
                 <Text style={styles.pickerLabel}>Tỉnh/Thành phố <Text style={styles.required}>*</Text></Text>
@@ -205,9 +251,35 @@ export default function CompleteProfileScreen() {
                 {errors.provinceCode ? <Text style={styles.errorText}>{errors.provinceCode}</Text> : null}
               </View>
             </View>
+          ) : (
+            <View style={styles.pickerRow}>
+              <View style={styles.retryRow}>
+                <Text style={styles.retryHint}>
+                  {loadingProvinces
+                    ? 'Đang tải danh sách tỉnh/thành...'
+                    : provinceLoadError
+                    ? 'Không tải được danh sách tỉnh/thành. Bạn có thể thử lại hoặc nhập thủ công.'
+                    : 'Nhập tỉnh/thành phố'}
+                </Text>
+                {!loadingProvinces && (
+                  <TouchableOpacity onPress={fetchProvinces} style={styles.retryBtn}>
+                    <Text style={styles.retryBtnText}>Tải lại</Text>
+                  </TouchableOpacity>
+                )}
+              </View>
+              <Input
+                label="Tỉnh/Thành phố"
+                value={manualProvince}
+                onChangeText={setManualProvince}
+                placeholder="Ví dụ: TP. Hồ Chí Minh"
+                error={errors.provinceCode}
+                required
+                icon={<Ionicons name="map-outline" size={18} color={Colors.textMuted} />}
+              />
+            </View>
           )}
 
-          {provinceCode && (
+          {provinces.length > 0 && provinceCode && districts.length > 0 ? (
             <View style={styles.pickerRow}>
               <View style={{ flex: 1 }}>
                 <Text style={styles.pickerLabel}>Quận/Huyện <Text style={styles.required}>*</Text></Text>
@@ -227,7 +299,27 @@ export default function CompleteProfileScreen() {
                 {errors.districtCode ? <Text style={styles.errorText}>{errors.districtCode}</Text> : null}
               </View>
             </View>
-          )}
+          ) : (provinces.length === 0 || (provinceCode && districtLoadError)) ? (
+            <View style={styles.pickerRow}>
+              {provinceCode && districtLoadError && (
+                <View style={styles.retryRow}>
+                  <Text style={styles.retryHint}>Không tải được quận/huyện. Bạn có thể thử lại hoặc nhập thủ công.</Text>
+                  <TouchableOpacity onPress={() => fetchDistricts(provinceCode)} style={styles.retryBtn}>
+                    <Text style={styles.retryBtnText}>Tải lại</Text>
+                  </TouchableOpacity>
+                </View>
+              )}
+              <Input
+                label="Quận/Huyện"
+                value={manualDistrict}
+                onChangeText={setManualDistrict}
+                placeholder="Ví dụ: Quận 1"
+                error={errors.districtCode}
+                required
+                icon={<Ionicons name="navigate-outline" size={18} color={Colors.textMuted} />}
+              />
+            </View>
+          ) : null}
 
           <Button
             title="Hoàn tất hồ sơ"
@@ -323,6 +415,30 @@ const styles = StyleSheet.create({
     color: Colors.textSecondary,
   },
   chipTextActive: {
+    color: Colors.primary,
+  },
+  retryRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    marginBottom: 8,
+  },
+  retryHint: {
+    flex: 1,
+    fontSize: 12,
+    fontFamily: Typography.fontFamily.regular,
+    color: Colors.textMuted,
+  },
+  retryBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+    backgroundColor: Colors.primaryLight,
+  },
+  retryBtnText: {
+    fontSize: 12,
+    fontFamily: Typography.fontFamily.semibold,
     color: Colors.primary,
   },
 });

@@ -14,10 +14,8 @@ import { getTenantUserIdByContractId, notifyInvoiceCreated } from "../services/n
 import { readMeterNumber } from "../services/meterOcr.js";
 import {
   resolveInvoiceRoomFee,
-  computeCarryover,
   applyCreditToCurrentCharges,
-  closeCarriedSourceInvoice,
-  reopenCarriedSourceInvoice,
+  resolveCarryingInvoice,
   applyDuePriceChanges,
   buildItemsFromRoomServices,
   buildItemsFromRoomAdjustments,
@@ -28,6 +26,17 @@ import { invalidateCache } from "../middleware/cache.js";
 import { applyAddedItem, isCheckViolation, NEGATIVE_ITEMS_NEED_MIGRATION } from "../utils/invoiceAdjustments.js";
 import { draftItemsForInsert } from "../utils/invoiceDraft.js";
 import { loadInvoiceDraft, type DraftRequest } from "../services/invoiceDraftLoader.js";
+import {
+  closeMergedSources,
+  computeCarryover,
+  findMergedSourceIds,
+  loadMergeInfo,
+  mergeInvoiceInto,
+  MergeError,
+  reopenMergedSources,
+  unmergeInvoice,
+  type MergeInfo,
+} from "../utils/invoiceMerge.js";
 
 
 const invoicesRoutes = new Hono<AppEnv>();
@@ -249,6 +258,47 @@ const enrichPaymentFields = (invoice: any, channel?: any | null, payment?: Invoi
   };
 };
 
+/**
+ * Merge fields every invoice response carries. carriedForward / carriedTo are
+ * kept for app builds that predate merged bills.
+ */
+function mergeFields(info: MergeInfo | null | undefined, rows: Array<{ id: string; previous_debt_source_invoice_id?: string | null; month: number; year: number }>, id: string) {
+  const legacyTarget = info?.mergedInto ? null : rows.find((row) => String(row.previous_debt_source_invoice_id ?? "") === id);
+  const carriedTo = info?.mergedInto
+    ? { id: info.mergedInto.id, month: info.mergedInto.month, year: info.mergedInto.year }
+    : legacyTarget
+      ? { id: String(legacyTarget.id), month: Number(legacyTarget.month), year: Number(legacyTarget.year) }
+      : null;
+  return {
+    mergedInto: info?.mergedInto ?? null,
+    mergedFrom: info?.mergedFrom ?? [],
+    mergeCandidate: info?.mergeCandidate ?? null,
+    unmerge: info?.unmerge ?? null,
+    carriedForward: Boolean(carriedTo),
+    carriedTo,
+  };
+}
+
+/**
+ * The QR shown on a bill. A merged bill shows the QR of the bill that collects
+ * its debt now, so one transfer pays both — scanning either bill gives the same
+ * code and amount.
+ */
+async function mergedPayment(db: any, userId: string, invoice: any, account: Awaited<ReturnType<typeof resolvePaymentAccount>>, info: MergeInfo | null, rows: any[]) {
+  const via = info?.mergedInto?.payVia;
+  if (!via || via.id === String(invoice.id)) return { payment: buildInvoicePayment(invoice, account), paymentInvoice: null };
+  const carrierRow = rows.find((row) => String(row.id) === via.id);
+  if (!carrierRow) return { payment: buildInvoicePayment(invoice, account), paymentInvoice: null };
+  const carrier = await ensureInvoicePaymentFields(db, carrierRow, userId);
+  const carrierAccount = String(carrier.payment_channel_id ?? "") === String(invoice.payment_channel_id ?? "")
+    ? account
+    : await resolvePaymentAccount(db, userId, carrier.payment_channel_id);
+  return {
+    payment: buildInvoicePayment(carrier, carrierAccount),
+    paymentInvoice: { id: String(carrier.id), month: Number(carrier.month), year: Number(carrier.year), paymentCode: carrier.payment_code ?? null },
+  };
+}
+
 invoicesRoutes.get("/", async (c) => {
   const user = c.get("user");
   const monthRaw = c.req.query("month");
@@ -340,11 +390,14 @@ invoicesRoutes.get("/", async (c) => {
   // Which of these invoices had their unpaid remainder already carried into a
   // later bill (see computeCarryover) — used to swap the "còn thiếu" badge for
   // a neutral "đã chuyển sang kỳ sau" one instead of flagging it as owed twice.
-  const carriedRes = await db
-    .from("invoices")
-    .select("previous_debt_source_invoice_id")
-    .eq("user_id", user.id)
-    .in("previous_debt_source_invoice_id", invIds);
+  const [carriedRes, merge] = await Promise.all([
+    db
+      .from("invoices")
+      .select("previous_debt_source_invoice_id")
+      .eq("user_id", user.id)
+      .in("previous_debt_source_invoice_id", invIds),
+    loadMergeInfo(db, user.id, invoices),
+  ]);
 
   if (contractsRes.error) return c.json({ error: contractsRes.error.message }, 500);
   if (roomsRes.error) return c.json({ error: roomsRes.error.message }, 500);
@@ -399,7 +452,9 @@ invoicesRoutes.get("/", async (c) => {
         tenant_name: tenant?.name ?? "",
         tenantPhone: tenant?.phone ?? "",
         tenant_phone: tenant?.phone ?? "",
-        carriedForward: carriedForwardIds.has(String(inv.id)),
+        carriedForward: carriedForwardIds.has(String(inv.id)) || Boolean(merge.info.get(String(inv.id))?.mergedInto),
+        mergedInto: merge.info.get(String(inv.id))?.mergedInto ?? null,
+        mergedFrom: merge.info.get(String(inv.id))?.mergedFrom ?? [],
       }, inv.payment_channel_id ? channelsById.get(String(inv.payment_channel_id)) : null);
 
       if (includeItems) {
@@ -674,9 +729,13 @@ invoicesRoutes.get("/export-excel", async (c) => {
 
       const statusRaw = String(inv.status || "").toLowerCase();
       const statusText = statusRaw === "paid" ? "Đã thanh toán" : "Chưa thanh toán";
+      const safeExcelCell = (val: unknown) => {
+        const str = String(val ?? "");
+        return /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+      };
 
       const dataRow = worksheet.addRow([
-        inv.roomName || "",
+        safeExcelCell(inv.roomName || ""),
         dienOld,
         dienNew,
         Math.max(0, dienNew - dienOld),
@@ -691,7 +750,7 @@ invoicesRoutes.get("/export-excel", async (c) => {
         tienKhac,
         inv.previous_debt ?? 0,
         inv.total_amount ?? 0,
-        inv.tenantName || "",
+        safeExcelCell(inv.tenantName || ""),
         statusText
       ]);
 
@@ -967,7 +1026,8 @@ async function insertInvoiceRecord(db: any, rec: InvoiceRecord): Promise<InsertR
   }
 
   // Last period's remainder now lives on this invoice; close it there.
-  if (rec.applyDebt) await closeCarriedSourceInvoice(db, rec.userId, rec.carryover.sourceInvoiceId);
+  // The earlier bills' remainders now live on this invoice; close them there.
+  if (rec.applyDebt) await closeMergedSources(db, rec.userId, invoiceId, rec.carryover.sources.map((s) => s.id));
   if (rec.previousCredit > 0 || rec.creditBalanceLeftover !== rec.carryover.creditBalance) {
     await db.from("contracts").update({ credit_balance: rec.creditBalanceLeftover }).eq("id", rec.contractId).eq("user_id", rec.userId);
   }
@@ -1007,7 +1067,7 @@ invoicesRoutes.post("/preview", async (c) => {
   await applyDuePriceChanges(db, user.id);
   const result = await loadInvoiceDraft(db, user.id, draftRequestFrom(parsed.data));
   if (!result.ok) return c.json({ error: result.error, code: result.code }, result.status);
-  return c.json({ data: result.draft });
+  return c.json({ data: { ...result.draft, mergeSources: result.context.carryover.sources, mergeApplied: result.context.applyDebt } });
 });
 
 const previewBulkSchema = z.object({ invoices: z.array(previewInvoiceSchema).min(1).max(200) });
@@ -1027,7 +1087,11 @@ invoicesRoutes.post("/preview-bulk", async (c) => {
       const request = parsed.data.invoices[index];
       const result = await loadInvoiceDraft(db, user.id, draftRequestFrom(request));
       results[index] = result.ok
-        ? { contractId: result.context.contractId, roomId: result.context.roomId, draft: result.draft }
+        ? {
+            contractId: result.context.contractId,
+            roomId: result.context.roomId,
+            draft: { ...result.draft, mergeSources: result.context.carryover.sources, mergeApplied: result.context.applyDebt },
+          }
         : { contractId: request.contractId ?? null, roomId: request.roomId ?? null, error: result.error, code: result.code };
     }
   };
@@ -1098,6 +1162,9 @@ invoicesRoutes.post("/", async (c) => {
       code: "SERVICES_NOT_CONFIGURED",
       error: "Hợp đồng chưa có bảng giá dịch vụ. Hãy cấu hình dịch vụ và cập nhật hợp đồng trước khi tạo hóa đơn.",
     }, 409);
+  }
+  if (parsed.data.roomId && contract.room_id && String(parsed.data.roomId) !== String(contract.room_id)) {
+    return c.json({ error: "Phòng không khớp với hợp đồng đã chọn." }, 400);
   }
   const roomId = parsed.data.roomId ?? contract.room_id;
   if (!roomId) return c.json({ error: "Missing roomId" }, 400);
@@ -1275,18 +1342,8 @@ invoicesRoutes.get("/previous-debt", async (c) => {
   if (!Number.isInteger(month) || month < 1 || month > 12) return c.json({ error: "Invalid month" }, 400);
   if (!Number.isInteger(year) || year < 2000) return c.json({ error: "Invalid year" }, 400);
 
-  let prevMonth = month - 1;
-  let prevYear = year;
-  if (prevMonth === 0) {
-    prevMonth = 12;
-    prevYear -= 1;
-  }
-
-
-
   const db = c.get("supabase");
-  
-  // Try to find the active contract for this room to ensure we only get debt for the current tenant
+  // Only debt of the tenant living there now (the active contract).
   const { data: activeContract } = await db
     .from("contracts")
     .select("id")
@@ -1294,26 +1351,12 @@ invoicesRoutes.get("/previous-debt", async (c) => {
     .eq("status", "active")
     .eq("user_id", user.id)
     .maybeSingle();
+  if (!activeContract) return c.json({ data: 0, sources: [] });
 
-  if (!activeContract) return c.json({ data: 0 });
-
-  const { data, error } = await db
-    .from("invoices")
-    .select("total_amount,paid_amount")
-    .eq("room_id", roomId)
-    .eq("contract_id", activeContract.id) // Only debt for the SAME contract
-    .eq("month", prevMonth)
-    .eq("year", prevYear)
-    .eq("user_id", user.id)
-    .neq("status", "paid")
-    .limit(1)
-    .maybeSingle();
-
-  if (error) return c.json({ error: error.message }, 500);
-  if (!data) return c.json({ data: 0 });
-
-  const debt = Number(data.total_amount || 0) - Number(data.paid_amount || 0);
-  return c.json({ data: debt > 0 ? debt : 0 });
+  // Every earlier unpaid bill a new bill would merge (see computeCarryover).
+  const carryover = await computeCarryover(db, { userId: user.id, contractId: String(activeContract.id), month, year });
+  const owed = carryover.sources.reduce((sum, source) => sum + source.amount, 0);
+  return c.json({ data: owed, sources: carryover.sources });
 });
 
 // ── POST /ocr-meter-readings — free, self-hosted OCR for meter-photo batches ──
@@ -1431,30 +1474,23 @@ invoicesRoutes.get("/:id", async (c) => {
     const tenantRes = await db.from("tenants").select("*").eq("id", contractRes.data.tenant_id).eq("user_id", user.id).maybeSingle();
     return { contractRes, tenantRes };
   })();
-  const [itemsRes, roomRes, { contractRes, tenantRes }, paymentAccount, carriedRes] = await Promise.all([
+  const [itemsRes, roomRes, { contractRes, tenantRes }, paymentAccount, merge] = await Promise.all([
     db.from("invoice_items").select("*").eq("invoice_id", id).eq("user_id", user.id),
     db.from("rooms").select("*").eq("id", invoice.room_id).eq("user_id", user.id).maybeSingle(),
     contractAndTenant,
     resolvePaymentAccount(db, user.id, invoice.payment_channel_id),
-    // Was this invoice's unpaid remainder already carried into a later bill?
-    // If so, its own "còn thiếu" is redundant — the amount now lives on that
-    // later invoice's previous_debt.
-    db
-      .from("invoices")
-      .select("id,month,year")
-      .eq("user_id", user.id)
-      .eq("previous_debt_source_invoice_id", id)
-      .limit(1)
-      .maybeSingle(),
+    // Every bill of the contract: which bills this one merged, which bill it
+    // was merged into, and which later bill it could still be merged into.
+    loadMergeInfo(db, user.id, [invoice], { all: true }),
   ]);
 
   if (itemsRes.error) return c.json({ error: itemsRes.error.message }, 500);
   if (roomRes.error) return c.json({ error: roomRes.error.message }, 500);
   if (contractRes.error) return c.json({ error: contractRes.error.message }, 500);
   if (tenantRes.error) return c.json({ error: tenantRes.error.message }, 500);
-  if (carriedRes.error) return c.json({ error: carriedRes.error.message }, 500);
   const tenant = tenantRes.data;
-  const payment = buildInvoicePayment(invoice, paymentAccount);
+  const mergeInfo = merge.info.get(String(id)) ?? null;
+  const { payment, paymentInvoice } = await mergedPayment(db, user.id, invoice, paymentAccount, mergeInfo, merge.rows);
 
   const formattedItems = (itemsRes.data ?? []).map(item => ({
     ...item,
@@ -1470,8 +1506,8 @@ invoicesRoutes.get("/:id", async (c) => {
   return c.json({
     data: enrichPaymentFields({
       ...invoice,
-      carriedForward: Boolean(carriedRes.data),
-      carriedTo: carriedRes.data ? { id: carriedRes.data.id, month: carriedRes.data.month, year: carriedRes.data.year } : null,
+      ...mergeFields(mergeInfo, merge.rows, String(id)),
+      paymentInvoice,
       roomId: invoice.room_id,
       contractId: invoice.contract_id,
       roomFee: invoice.room_fee,
@@ -1619,7 +1655,8 @@ invoicesRoutes.post("/:id/collect-payment", async (c) => {
     .single();
   if (invRes.error || !invRes.data) return c.json({ error: "Invoice not found" }, 404);
 
-  const invoice = invRes.data;
+  // Money for a merged bill is collected on the bill it was merged into.
+  const invoice = await resolveCarryingInvoice(db, invRes.data);
   const dueAmount = Math.max(0, Number(invoice.total_amount || 0) - Number(invoice.paid_amount || 0));
   const collectAmount = Number(parsed.data.amount ?? dueAmount);
   const roomRes = await db.from("rooms").select("name").eq("id", invoice.room_id).eq("user_id", user.id).maybeSingle();
@@ -1733,6 +1770,43 @@ invoicesRoutes.post("/bulk-collect-payment", async (c) => {
   return c.json({ data: results, totalCollected });
 });
 
+const mergeSchema = z.object({ targetInvoiceId: z.string().min(1).optional().nullable() });
+
+// Gộp: moves an unpaid bill's remainder onto a later bill of the same contract,
+// so one QR pays both. Without a target, the latest later bill is used.
+invoicesRoutes.post("/:id/merge", async (c) => {
+  const user = c.get("user");
+  const id = toId(c.req.param("id"));
+  if (!id) return c.json({ error: "Invalid invoice id" }, 400);
+  const parsed = await parseJson(c, mergeSchema);
+  if (!parsed.ok) return parsed.response;
+  const db = c.get("supabase");
+  try {
+    const result = await mergeInvoiceInto(db, user.id, String(id), parsed.data.targetInvoiceId ?? null);
+    invalidateCache("/owner/dashboard-init", user.id);
+    return c.json({ data: result });
+  } catch (error) {
+    if (error instanceof MergeError) return c.json({ error: error.message }, error.status);
+    throw error;
+  }
+});
+
+// Tách: gives a merged bill its remainder back, while nothing was collected for it yet.
+invoicesRoutes.post("/:id/unmerge", async (c) => {
+  const user = c.get("user");
+  const id = toId(c.req.param("id"));
+  if (!id) return c.json({ error: "Invalid invoice id" }, 400);
+  const db = c.get("supabase");
+  try {
+    const result = await unmergeInvoice(db, user.id, String(id));
+    invalidateCache("/owner/dashboard-init", user.id);
+    return c.json({ data: result });
+  } catch (error) {
+    if (error instanceof MergeError) return c.json({ error: error.message }, error.status);
+    throw error;
+  }
+});
+
 invoicesRoutes.delete("/:id", async (c) => {
   const user = c.get("user");
   const id = toId(c.req.param("id"));
@@ -1755,16 +1829,31 @@ invoicesRoutes.delete("/:id", async (c) => {
     return c.json({ error: "Hóa đơn đã thu tiền, không thể xóa. Nếu lập sai, hãy dùng phí phát sinh / giảm trừ để điều chỉnh." }, 409);
   }
   if (Number(invRes.data.carried_forward_amount || 0) > 0) {
-    return c.json({ error: "Khoản còn thiếu của hóa đơn này đã chuyển sang hóa đơn kỳ sau. Hãy xóa hóa đơn kỳ sau trước." }, 409);
+    return c.json({ error: "Hóa đơn này đã được gộp vào hóa đơn kỳ sau. Hãy tách ra (hoặc xóa hóa đơn kỳ sau) trước." }, 409);
   }
 
   const transactionId = invRes.data.transaction_id;
-  await db.from("invoice_items").delete().eq("invoice_id", id).eq("user_id", user.id);
-  const delInv = await db.from("invoices").delete().eq("id", id).eq("user_id", user.id);
-  if (delInv.error) return c.json({ error: delInv.error.message }, 400);
+  // IMPORTANT: Resolve all source invoices merged into this target BEFORE deleting
+  // the target row — the FK `merged_into_invoice_id` is `ON DELETE SET NULL`, so
+  // querying after DELETE would return 0 rows and permanently erase earlier debts.
+  const mergedSourceIds = await findMergedSourceIds(db, user.id, invRes.data);
 
-  // The remainder this invoice took over goes back to the invoice it came from.
-  await reopenCarriedSourceInvoice(db, user.id, invRes.data.previous_debt_source_invoice_id);
+  // Atomically guard deletion against concurrent payments (TOCTOU protection).
+  const delInv = await db
+    .from("invoices")
+    .delete()
+    .eq("id", id)
+    .eq("user_id", user.id)
+    .lte("paid_amount", 0)
+    .select("id");
+  if (delInv.error) return c.json({ error: delInv.error.message }, 400);
+  if (!delInv.data || delInv.data.length === 0) {
+    return c.json({ error: "Hóa đơn vừa có thanh toán hoặc không còn tồn tại, không thể xóa." }, 409);
+  }
+  await db.from("invoice_items").delete().eq("invoice_id", id).eq("user_id", user.id);
+
+  // The remainder this invoice took over goes back to every earlier invoice it came from.
+  await reopenMergedSources(db, user.id, invRes.data, mergedSourceIds);
   // Credit this invoice consumed returns to the contract.
   const consumedCredit = Number(invRes.data.previous_credit || 0);
   if (consumedCredit > 0 && invRes.data.contract_id) {
@@ -1955,7 +2044,7 @@ invoicesRoutes.post("/auto-generate", async (c) => {
         .single();
 
       if (!invRes.error && invRes.data) {
-        await closeCarriedSourceInvoice(db, user.id, carryover.sourceInvoiceId);
+        await closeMergedSources(db, user.id, invRes.data.id, carryover.sources.map((s) => s.id));
         if (previousCredit > 0 || creditBalanceLeftover !== carryover.creditBalance) {
           await db.from("contracts").update({ credit_balance: creditBalanceLeftover }).eq("id", contractId).eq("user_id", user.id);
         }
@@ -2021,6 +2110,7 @@ invoicesRoutes.post("/bulk-create", async (c) => {
   const user = c.get("user");
   const invoices = await c.req.json();
   if (!Array.isArray(invoices)) return c.json({ error: "Invalid data format" }, 400);
+  if (invoices.length > 200) return c.json({ error: "Tối đa 200 hóa đơn mỗi lần lập hàng loạt." }, 400);
 
   const db = c.get("supabase");
   const defaultPaymentChannel = await loadDefaultPaymentChannel(db, user.id);
@@ -2088,7 +2178,7 @@ invoicesRoutes.post("/bulk-create", async (c) => {
           .maybeSingle(),
         db
           .from("contracts")
-          .select("rent_amount,start_date,applied_services_snapshot")
+          .select("room_id,rent_amount,start_date,applied_services_snapshot")
           .eq("id", invData.contractId)
           .eq("user_id", user.id)
           .maybeSingle(),
@@ -2102,6 +2192,9 @@ invoicesRoutes.post("/bulk-create", async (c) => {
       }
       if (contractRes.error || !contractRes.data) {
         return { roomId: invData.roomId, error: contractRes.error?.message || "Không tìm thấy hợp đồng." };
+      }
+      if (invData.roomId && contractRes.data.room_id && String(contractRes.data.room_id) !== String(invData.roomId)) {
+        return { roomId: invData.roomId, error: "Phòng không khớp với hợp đồng." };
       }
 
       const requestedRoomFee = Number(invData.roomFee || 0);
@@ -2163,7 +2256,7 @@ invoicesRoutes.post("/bulk-create", async (c) => {
       }
 
       const invoiceId = res.data.id;
-      await closeCarriedSourceInvoice(db, user.id, carryover.sourceInvoiceId);
+      await closeMergedSources(db, user.id, invoiceId, carryover.sources.map((s) => s.id));
       if (previousCredit > 0 || creditBalanceLeftover !== carryover.creditBalance) {
         await db.from("contracts").update({ credit_balance: creditBalanceLeftover }).eq("id", invData.contractId).eq("user_id", user.id);
       }

@@ -2,8 +2,21 @@
  * TrọCare Tenant Mobile — Personal Finance Tab
  */
 
-import React, { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, FlatList, ActivityIndicator, TouchableOpacity, RefreshControl, Alert, Modal, TextInput, ScrollView } from 'react-native';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  FlatList,
+  ActivityIndicator,
+  TouchableOpacity,
+  RefreshControl,
+  Alert,
+  Modal,
+  ScrollView,
+  KeyboardAvoidingView,
+  Platform,
+} from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Colors from '@/constants/Colors';
 import Typography from '@/constants/Typography';
@@ -12,9 +25,27 @@ import Input from '@/components/ui/Input';
 import Button from '@/components/ui/Button';
 import { apiGet, apiPost, apiDelete } from '@/lib/api';
 
+function getLocalYmd(now = new Date()): string {
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function isValidYmd(value: string): boolean {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const dt = new Date(year, month - 1, day);
+  return dt.getFullYear() === year && dt.getMonth() === month - 1 && dt.getDate() === day;
+}
+
 export default function FinanceTab() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   
   const [transactions, setTransactions] = useState<any[]>([]);
   const [categories, setCategories] = useState<any[]>([]);
@@ -25,10 +56,11 @@ export default function FinanceTab() {
   const [amount, setAmount] = useState('');
   const [description, setDescription] = useState('');
   const [categoryId, setCategoryId] = useState<string | null>(null);
-  const [date, setDate] = useState(new Date().toISOString().split('T')[0]);
+  const [date, setDate] = useState(() => getLocalYmd());
   const [submitting, setSubmitting] = useState(false);
 
   const fetchData = async () => {
+    setError(null);
     try {
       const [txsRes, catsRes] = await Promise.all([
         apiGet<any>('/tenant/transactions'),
@@ -41,8 +73,9 @@ export default function FinanceTab() {
       // Select first category as default
       const defaultCat = cats.find((c: any) => c.type === 'expense');
       if (defaultCat) setCategoryId(defaultCat.id);
-    } catch (err) {
-      console.error('Error fetching finance data:', err);
+    } catch (err: any) {
+      if (__DEV__) console.error('Error fetching finance data:', err);
+      setError(err?.message || 'Không thể tải sổ chi tiêu. Vui lòng thử lại.');
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -59,8 +92,13 @@ export default function FinanceTab() {
   };
 
   const handleAddTransaction = async () => {
-    if (!amount.trim() || isNaN(Number(amount)) || Number(amount) <= 0) {
+    const numericAmount = Number(amount.replace(/[^\d.]/g, ''));
+    if (!amount.trim() || !Number.isFinite(numericAmount) || numericAmount <= 0) {
       Alert.alert('Số tiền không hợp lệ', 'Vui lòng nhập số tiền chính xác.');
+      return;
+    }
+    if (!isValidYmd(date)) {
+      Alert.alert('Ngày không hợp lệ', 'Vui lòng nhập ngày đúng định dạng YYYY-MM-DD (ví dụ: 2026-05-31).');
       return;
     }
 
@@ -69,9 +107,9 @@ export default function FinanceTab() {
       await apiPost('/tenant/transactions', {
         categoryId,
         type,
-        amount: Number(amount),
+        amount: numericAmount,
         description: description.trim() || undefined,
-        date,
+        date: date.trim(),
         source: 'manual',
       });
       
@@ -81,7 +119,7 @@ export default function FinanceTab() {
       // Reset form
       setAmount('');
       setDescription('');
-      setDate(new Date().toISOString().split('T')[0]);
+      setDate(getLocalYmd());
       
       onRefresh();
     } catch (err: any) {
@@ -116,14 +154,18 @@ export default function FinanceTab() {
       .replace(/\s/g, '');
   };
 
-  // Calculate monthly stats
-  const totalIncome = transactions
-    .filter((t) => t.type === 'income')
-    .reduce((sum, t) => sum + Number(t.amount || 0), 0);
-  const totalExpense = transactions
-    .filter((t) => t.type === 'expense')
-    .reduce((sum, t) => sum + Number(t.amount || 0), 0);
-  const netBalance = totalIncome - totalExpense;
+  // Calculate current-month stats (matches dashboard & monthly summary labels)
+  const currentMonthPrefix = getLocalYmd().slice(0, 7);
+  const { totalIncome, totalExpense, netBalance } = useMemo(() => {
+    const monthly = transactions.filter((t) => String(t.date || '').startsWith(currentMonthPrefix));
+    const income = monthly
+      .filter((t) => t.type === 'income')
+      .reduce((sum, t) => sum + Number(t.amount || 0), 0);
+    const expense = monthly
+      .filter((t) => t.type === 'expense')
+      .reduce((sum, t) => sum + Number(t.amount || 0), 0);
+    return { totalIncome: income, totalExpense: expense, netBalance: income - expense };
+  }, [transactions, currentMonthPrefix]);
 
   const renderTransactionItem = ({ item }: { item: any }) => {
     const isExpense = item.type === 'expense';
@@ -202,6 +244,14 @@ export default function FinanceTab() {
           <View style={styles.centerContainer}>
             <ActivityIndicator size="large" color={Colors.primary} />
           </View>
+        ) : error ? (
+          <View style={styles.centerContainer}>
+            <Ionicons name="cloud-offline-outline" size={48} color={Colors.textMuted} />
+            <Text style={[styles.emptyText, { color: Colors.danger }]}>{error}</Text>
+            <TouchableOpacity style={styles.btnAdd} onPress={() => { setLoading(true); fetchData(); }}>
+              <Text style={styles.btnAddText}>Thử lại</Text>
+            </TouchableOpacity>
+          </View>
         ) : transactions.length > 0 ? (
           <FlatList
             data={transactions}
@@ -225,7 +275,10 @@ export default function FinanceTab() {
         visible={modalVisible}
         onRequestClose={() => setModalVisible(false)}
       >
-        <View style={styles.modalOverlay}>
+        <KeyboardAvoidingView
+          style={styles.modalOverlay}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        >
           <View style={styles.modalContent}>
             
             <View style={styles.modalHeader}>
@@ -328,7 +381,7 @@ export default function FinanceTab() {
 
             </ScrollView>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
     </View>

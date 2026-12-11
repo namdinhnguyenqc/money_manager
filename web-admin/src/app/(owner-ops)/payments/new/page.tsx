@@ -39,7 +39,7 @@ export default function NewPaymentPage() {
   const invoiceQuery = useQuery({ queryKey: ["invoices", invoiceId], queryFn: () => loadInvoice(String(invoiceId)), enabled: Boolean(invoiceId), staleTime: 60_000 });
   const walletsQuery = useQuery({ queryKey: ["wallets"], queryFn: loadWallets, staleTime: 60_000 });
   const invoice = invoiceQuery.data;
-  const wallets = walletsQuery.data || [];
+  const wallets = useMemo(() => walletsQuery.data || [], [walletsQuery.data]);
 
   const dueAmount = useMemo(() => invoice ? Math.max(0, Number(invoice.total_amount || 0) - Number(invoice.paid_amount || 0)) : 0, [invoice]);
   const amountPaid = Number(form.amount || 0);

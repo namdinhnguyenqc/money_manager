@@ -9,7 +9,7 @@ const seed = () => ({
     { id: "owner-1", email: "owner@trocare.test", name: "Owner A", role: "OWNER", status: "ACTIVE", created_at: "2026-05-02T00:00:00Z" },
   ],
   tenants: [
-    { id: "tenant-1", user_id: "owner-1", name: "Tenant A", phone: "0901234567", status: "active", invite_code: "INVITE12", invite_status: "pending", invite_code_expires_at: "2026-06-30T00:00:00Z", password_hash: "password123" }
+    { id: "tenant-1", user_id: "owner-1", name: "Tenant A", phone: "0901234567", status: "active", invite_code: "INVITE12", invite_status: "pending", invite_code_expires_at: new Date(Date.now() + 7 * 24 * 3600 * 1000).toISOString(), password_hash: "password123" }
   ],
   tenant_accounts: [
     { id: "account-1", user_id: "tenant-user-1", tenant_id: "tenant-1", linked_by: "owner-1", linked_at: "2026-05-05T00:00:00Z", status: "active" }
@@ -180,7 +180,10 @@ vi.mock("../src/middleware/auth.js", () => ({
     await next();
   },
   getClientIp: () => "127.0.0.1",
-  getDeviceInfo: () => "Mock Device"
+  getDeviceInfo: () => "Mock Device",
+  publicAuthRateLimit: () => async (_c: any, next: any) => { await next(); },
+  revokeAccessToken: () => {},
+  clearAuthCacheForUser: () => {},
 }));
 
 vi.mock("../src/lib/supabase.js", () => ({
@@ -191,8 +194,9 @@ vi.mock("../src/lib/supabase.js", () => ({
 
 vi.mock("bcryptjs", () => ({
   default: {
-    compare: async () => true,
-    hash: async () => "hashed_password",
+    compare: async (plain: string, hash: string) =>
+      hash === plain || hash === `hash:${plain}`,
+    hash: async (plain: string) => `hash:${plain}`,
   }
 }));
 
@@ -318,16 +322,27 @@ describe("Tenant Mobile App APIs", () => {
       expect(body.message).toContain("thanh lý");
     });
 
-    it("POST /tenant-auth/forgot-password resets password to contract email", async () => {
+    it("POST /tenant-auth/login rejects phone-as-password bypass when password_hash is set", async () => {
       const app = await buildApp();
-      // Setup a tenant with an active contract and an email
+      const res = await app.request("/tenant-auth/login", {
+        method: "POST",
+        body: JSON.stringify({ phone: "0901234567", password: "0901234567" }),
+        headers: { "content-type": "application/json" }
+      });
+      expect(res.status).toBe(401);
+    });
+
+    it("POST /tenant-auth/forgot-password notifies landlord safely without leaking or overwriting password", async () => {
+      const app = await buildApp();
+      db.notifications = [];
       db.tenants.push({
         id: "tenant-forgot",
         user_id: "owner-1",
         name: "Forgot Tenant",
         phone: "0999999999",
         status: "active",
-        email: "forgot@trocare.test"
+        email: "forgot@trocare.test",
+        password_hash: "hash:secret-custom-pw"
       });
       db.contracts.push({
         id: "contract-forgot",
@@ -337,7 +352,6 @@ describe("Tenant Mobile App APIs", () => {
         status: "active"
       });
 
-      // Request forgot password
       const res = await app.request("/tenant-auth/forgot-password", {
         method: "POST",
         body: JSON.stringify({ phone: "0999999999", email: "forgot@trocare.test" }),
@@ -347,11 +361,12 @@ describe("Tenant Mobile App APIs", () => {
       expect(res.status).toBe(200);
       const body = await res.json();
       expect(body.success).toBe(true);
-      expect(body.message).toContain("forgot@trocare.test");
-
-      // Verify that the user was automatically created
-      const createdUser = db.users.find(u => u.phone === "0999999999");
-      expect(createdUser).toBeDefined();
+      // Must never leak contract email as plaintext password or overwrite existing hash
+      expect(body.message).not.toContain("forgot@trocare.test");
+      expect(db.tenants.find(t => t.id === "tenant-forgot")?.password_hash).toBe("hash:secret-custom-pw");
+      // Must notify the landlord so they can verify and re-invite the tenant
+      expect(db.notifications.length).toBe(1);
+      expect(db.notifications[0].user_id).toBe("owner-1");
     });
   });
 

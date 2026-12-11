@@ -2,10 +2,10 @@
  * TrọCare Tenant Mobile — Dashboard / Home Tab
  */
 
-import React, { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, ActivityIndicator, Alert, TouchableOpacity, RefreshControl } from 'react-native';
+import React, { useCallback, useRef, useState } from 'react';
+import { View, Text, StyleSheet, ScrollView, ActivityIndicator, TouchableOpacity, RefreshControl } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import Colors from '@/constants/Colors';
 import Typography from '@/constants/Typography';
 import Card from '@/components/ui/Card';
@@ -19,10 +19,14 @@ export default function TenantDashboard() {
 
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [profileData, setProfileData] = useState<any>(null);
   const [dashboardData, setDashboardData] = useState<any>(null);
+  const hasLoadedRef = useRef(false);
 
-  const fetchData = async () => {
+  const fetchData = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
+    setError(null);
     try {
       const [profileRes, dashboardRes] = await Promise.all([
         apiGet<any>('/tenant/me'),
@@ -30,21 +34,25 @@ export default function TenantDashboard() {
       ]);
       setProfileData(profileRes?.data ?? profileRes);
       setDashboardData(dashboardRes?.data ?? dashboardRes);
+      hasLoadedRef.current = true;
     } catch (err: any) {
-      console.error('Error fetching dashboard data:', err);
+      if (__DEV__) console.error('Error fetching dashboard data:', err);
+      setError(err?.message || 'Không thể tải dữ liệu tổng quan. Kéo xuống để thử lại.');
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  };
-
-  useEffect(() => {
-    fetchData();
   }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      fetchData(hasLoadedRef.current);
+    }, [fetchData])
+  );
 
   const onRefresh = () => {
     setRefreshing(true);
-    fetchData();
+    fetchData(true);
   };
 
   const formatMoney = (amount?: number) => {
@@ -64,8 +72,18 @@ export default function TenantDashboard() {
 
   const roomInfo = profileData?.contract?.room;
   const houseInfo = roomInfo?.boardingHouse;
-  const contractInfo = profileData?.contract;
-  const latestInvoice = dashboardData?.latestInvoice;
+  const rawLatestInvoice = dashboardData?.latestInvoice;
+  const latestInvoice = rawLatestInvoice
+    ? rawLatestInvoice.mergedInto
+      ? {
+          ...rawLatestInvoice,
+          status: rawLatestInvoice.mergedInto.state === 'paid' ? 'paid' : 'merged',
+        }
+      : rawLatestInvoice
+    : null;
+  const latestRemaining = latestInvoice
+    ? Math.max(0, Number(latestInvoice.total_amount ?? 0) - Number(latestInvoice.paid_amount ?? 0))
+    : 0;
 
   const hasElecReadings = latestInvoice?.elec_new !== undefined && latestInvoice?.elec_new !== null && latestInvoice?.elec_old !== undefined && latestInvoice?.elec_old !== null;
   const elecConsumption = hasElecReadings
@@ -85,6 +103,15 @@ export default function TenantDashboard() {
     >
       
       {/* 🏡 Welcome Greeting Banner */}
+      {error && (
+        <View style={styles.errorBanner}>
+          <Ionicons name="alert-circle-outline" size={18} color={Colors.danger} />
+          <Text style={styles.errorBannerText}>{error}</Text>
+          <TouchableOpacity onPress={() => fetchData(false)} style={styles.errorRetryBtn}>
+            <Text style={styles.errorRetryText}>Thử lại</Text>
+          </TouchableOpacity>
+        </View>
+      )}
       <View style={styles.welcomeBanner}>
         <View>
           <Text style={styles.greeting}>Xin chào, 👋</Text>
@@ -224,10 +251,23 @@ export default function TenantDashboard() {
                 <Text style={styles.invoicePrice}>{formatMoney(latestInvoice.total_amount)}</Text>
               </View>
 
-              {latestInvoice.status !== 'paid' && (
+              {latestInvoice.status === 'merged' ? (
+                <View style={styles.actionRow}>
+                  <Text style={styles.mergedInfoText}>
+                    Đã gộp vào HĐ T{latestInvoice.mergedInto?.month}/{latestInvoice.mergedInto?.year}
+                  </Text>
+                  <TouchableOpacity
+                    style={styles.payBtn}
+                    onPress={() => router.push(`/invoice/${latestInvoice.mergedInto?.payVia?.id ?? latestInvoice.mergedInto?.id ?? latestInvoice.id}`)}
+                  >
+                    <Text style={styles.payBtnText}>Xem HĐ gộp</Text>
+                    <Ionicons name="arrow-forward" size={14} color="#FFFFFF" style={{ marginLeft: 4 }} />
+                  </TouchableOpacity>
+                </View>
+              ) : latestInvoice.status !== 'paid' && latestRemaining > 0 && (
                 <View style={styles.actionRow}>
                   <Text style={styles.dueText}>
-                    Còn thiếu: {formatMoney(Number(latestInvoice.total_amount) - Number(latestInvoice.paid_amount))}
+                    Còn thiếu: {formatMoney(latestRemaining)}
                   </Text>
                   <TouchableOpacity
                     style={styles.payBtn}
@@ -484,6 +524,42 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontFamily: Typography.fontFamily.medium,
     color: Colors.danger,
+  },
+  mergedInfoText: {
+    fontSize: 12,
+    fontFamily: Typography.fontFamily.medium,
+    color: Colors.primary,
+    flex: 1,
+    marginRight: 8,
+  },
+  errorBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginBottom: 14,
+  },
+  errorBannerText: {
+    flex: 1,
+    fontSize: 12,
+    fontFamily: Typography.fontFamily.medium,
+    color: '#B91C1C',
+  },
+  errorRetryBtn: {
+    backgroundColor: Colors.danger,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+  },
+  errorRetryText: {
+    fontSize: 11.5,
+    fontFamily: Typography.fontFamily.bold,
+    color: '#FFFFFF',
   },
   payBtn: {
     paddingVertical: 6,

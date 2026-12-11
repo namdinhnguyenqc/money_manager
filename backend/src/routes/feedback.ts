@@ -82,23 +82,29 @@ ownerFeedbackRoutes.post("/", async (c) => {
     return handleDbError(c, reportErr, "Không thể tạo báo cáo lỗi");
   }
 
-  // 2. Upload Attachments to Supabase Storage if any
+  // 2. Upload Attachments to Supabase Storage if any (strict image MIME allowlist & 10MB cap)
   if (attachments && attachments.length > 0) {
-    const uploadPromises = attachments.map(async (att, index) => {
+    const ALLOWED_ATT_MIME: Record<string, string> = {
+      "image/jpeg": "jpg",
+      "image/jpg": "jpg",
+      "image/png": "png",
+      "image/webp": "webp",
+      "image/gif": "gif",
+    };
+    const MAX_ATT_BYTES = 10 * 1024 * 1024;
+    const uploadPromises = attachments.slice(0, 10).map(async (att, index) => {
       try {
         const fileUrl = att.fileUrl;
         if (fileUrl.startsWith("data:")) {
           const match = fileUrl.match(/^data:([^;]+);base64,(.+)$/);
           if (match) {
-            const mimeType = match[1];
+            const mimeType = match[1].toLowerCase().trim();
+            const ext = ALLOWED_ATT_MIME[mimeType];
+            if (!ext) return null;
+
             const base64Data = match[2];
             const buffer = Buffer.from(base64Data, "base64");
-            
-            // Determine file extension
-            let ext = "png";
-            if (mimeType.includes("jpeg") || mimeType.includes("jpg")) ext = "jpg";
-            else if (mimeType.includes("gif")) ext = "gif";
-            else if (mimeType.includes("webp")) ext = "webp";
+            if (buffer.length === 0 || buffer.length > MAX_ATT_BYTES) return null;
 
             const fileName = `${report.id}/${Date.now()}_${index}.${ext}`;
 
@@ -112,13 +118,7 @@ ownerFeedbackRoutes.post("/", async (c) => {
 
             if (uploadErr) {
               console.error("Supabase Storage upload error:", uploadErr.message);
-              // Fallback to storing base64 if upload fails
-              return {
-                report_id: report.id,
-                file_url: fileUrl,
-                file_name: att.fileName || `attachment_${index}`,
-                file_type: mimeType,
-              };
+              return null;
             }
 
             // Get public URL
@@ -129,28 +129,34 @@ ownerFeedbackRoutes.post("/", async (c) => {
             return {
               report_id: report.id,
               file_url: publicUrl,
-              file_name: att.fileName || `attachment_${index}`,
+              file_name: att.fileName || `attachment_${index}.${ext}`,
               file_type: mimeType,
             };
           }
+          return null;
         }
+        // Allow only HTTPS URLs for external attachment links (block javascript:, data:, etc.)
+        if (/^https:\/\//i.test(fileUrl)) {
+          return {
+            report_id: report.id,
+            file_url: fileUrl,
+            file_name: att.fileName || `attachment_${index}`,
+            file_type: ALLOWED_ATT_MIME[String(att.fileType || "").toLowerCase()] ? att.fileType : "image/png",
+          };
+        }
+        return null;
       } catch (err: any) {
         console.error("Attachment processing error:", err.message);
+        return null;
       }
-
-      // Default fallback
-      return {
-        report_id: report.id,
-        file_url: att.fileUrl,
-        file_name: att.fileName || `attachment_${index}`,
-        file_type: att.fileType || "image/png",
-      };
     });
 
-    const payload = await Promise.all(uploadPromises);
-    const { error: attErr } = await db.from("feedback_attachments").insert(payload);
-    if (attErr) {
-      console.error("Failed to insert attachments to db:", attErr.message);
+    const payload = (await Promise.all(uploadPromises)).filter((item): item is NonNullable<typeof item> => item !== null);
+    if (payload.length > 0) {
+      const { error: attErr } = await db.from("feedback_attachments").insert(payload);
+      if (attErr) {
+        console.error("Failed to insert attachments to db:", attErr.message);
+      }
     }
   }
 
@@ -621,10 +627,11 @@ adminFeedbackRoutes.patch("/:id/status", async (c) => {
     return handleDbError(c, updateErr, "Không thể cập nhật trạng thái");
   }
 
-  // Log status change
+  // Log status change (guard UUID FK for built-in admin)
+  const isActorUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(user.id));
   await db.from("feedback_status_logs").insert({
     report_id: reportId,
-    changed_by: user.id,
+    changed_by: isActorUuid ? user.id : null,
     old_status: report.status,
     new_status: status,
     note: note || `Admin thay đổi trạng thái từ ${report.status} sang ${status}`,
@@ -680,11 +687,12 @@ adminFeedbackRoutes.post("/:id/comments", async (c) => {
     return c.json({ error: "Không tìm thấy báo cáo lỗi" }, 404);
   }
 
+  const isActorUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(user.id));
   const { data: comment, error: cmtErr } = await db
     .from("feedback_comments")
     .insert({
       report_id: reportId,
-      user_id: user.id,
+      user_id: isActorUuid ? user.id : null,
       role: "admin",
       message,
       is_internal: isInternal,

@@ -439,6 +439,9 @@ export default function OwnerPermissionsPage() {
                             return (
                               <button
                                 key={p.key}
+                                type="button"
+                                role="checkbox"
+                                aria-checked={isChecked}
                                 onClick={() => togglePermission(p.key)}
                                 className={`flex items-start text-left gap-3 p-3 rounded-lg border transition duration-150 ${
                                   isChecked

@@ -247,8 +247,16 @@ const writeAudit = async (
 
 const applyUserSearch = (query: any, keyword?: string) => {
   if (!keyword) return query;
-  const cleanKeyword = keyword.replace(/[\\,():.]/g, "");
+  // Preserve dots ('.') so email addresses can be searched; only strip PostgREST filter syntax chars.
+  const cleanKeyword = keyword.replace(/[\\,()]/g, "");
   return query.or(`email.ilike.%${cleanKeyword}%,name.ilike.%${cleanKeyword}%,full_name.ilike.%${cleanKeyword}%,phone.ilike.%${cleanKeyword}%`);
+};
+
+const ALLOWED_USER_SORT_FIELDS = new Set(["created_at", "updated_at", "last_login_at", "email", "name", "role", "status"]);
+const sanitizeTenantRow = (t: any) => {
+  if (!t || typeof t !== "object") return t;
+  const { password_hash: _ph, ...safe } = t;
+  return safe;
 };
 
 const normalizeRole = (role: string) => role.toUpperCase();
@@ -278,8 +286,9 @@ adminRoutes.get("/users", requireAuth, requireAdmin, async (c) => {
     query = query.eq("status", status);
   }
 
+  const safeSortBy = ALLOWED_USER_SORT_FIELDS.has(sortBy) ? sortBy : "created_at";
   query = query
-    .order(sortBy || "created_at", { ascending: sortOrder === "asc" })
+    .order(safeSortBy, { ascending: sortOrder === "asc" })
     .range(offset, offset + limitNum - 1);
 
   const { data, error, count } = await query;
@@ -478,12 +487,19 @@ adminRoutes.get("/users/:id/permissions", requireAuth, requireAdmin, async (c) =
 });
 
 // PATCH /admin/users/:id/permissions - Grant specific permissions directly to a user
-adminRoutes.patch("/users/:id/permissions", requireAuth, requireAdmin, async (c) => {
+adminRoutes.patch("/users/:id/permissions", ...adminWithPermission("role.update"), async (c) => {
   const userId = c.req.param("id");
+  const actor = getActor(c);
   const { permissions } = await c.req.json().catch(() => ({}));
 
   if (!Array.isArray(permissions)) {
     return c.json({ error: "Quyền hạn phải là một mảng chuỗi." }, 400);
+  }
+
+  const { data: targetUser } = await supabaseAdmin.from("users").select("id,role").eq("id", userId).maybeSingle();
+  if (!targetUser) return c.json({ error: "Người dùng không tồn tại." }, 404);
+  if (targetUser.role === "SUPER_ADMIN" && actor.role !== "SUPER_ADMIN") {
+    return c.json({ code: "INSUFFICIENT_PERMISSION", error: "Không thể chỉnh sửa quyền của SUPER_ADMIN." }, 403);
   }
 
   // Delete all existing user-specific permissions
@@ -512,106 +528,19 @@ adminRoutes.patch("/users/:id/permissions", requireAuth, requireAdmin, async (c)
   }
 
   clearAuthCacheForUser(userId);
+  await writeAudit(c, {
+    action: "user.permissions.update",
+    resourceType: "user",
+    resourceId: userId,
+    afterValue: permissions,
+    riskLevel: "critical",
+  });
 
   return c.json({ success: true, permissions });
 });
 
-// ─────────────────────────────────────────────────
-// ROLES & PERMISSIONS management endpoints
-// ─────────────────────────────────────────────────
-
-// GET /admin/roles - List all roles (for owner-permissions admin page)
-adminRoutes.get("/roles", requireAuth, requireAdmin, async (c) => {
-  const { data, error } = await supabaseAdmin
-    .from("roles")
-    .select("id, name, description, created_at, max_boarding_houses, max_rooms_per_house")
-    .order("name", { ascending: true });
-
-  if (error) return jsonDbError(c, error, "Failed to fetch roles");
-  return c.json({ data: data || [] });
-});
-
-// GET /admin/roles/:id - Get a single role with its current permissions
-adminRoutes.get("/roles/:id", requireAuth, requireAdmin, async (c) => {
-  const roleId = c.req.param("id");
-
-  const { data: role, error: roleError } = await supabaseAdmin
-    .from("roles")
-    .select("id, name, description, created_at, max_boarding_houses, max_rooms_per_house")
-    .eq("id", roleId)
-    .single();
-
-  if (roleError || !role) {
-    return c.json({ error: "Vai trò không tồn tại." }, 404);
-  }
-
-  const { data: perms, error: permError } = await supabaseAdmin
-    .from("role_permissions")
-    .select("permission_key")
-    .eq("role_id", roleId);
-
-  if (permError) return jsonDbError(c, permError, "Failed to fetch role permissions");
-
-  return c.json({
-    data: {
-      ...role,
-      permissions: (perms || []).map((p: any) => p.permission_key),
-    },
-  });
-});
-
-// PATCH /admin/roles/:id/permissions - Replace the permission set for a role
-adminRoutes.patch("/roles/:id/permissions", requireAuth, requireAdmin, async (c) => {
-  const roleId = c.req.param("id");
-  const body = await c.req.json().catch(() => ({}));
-  const { permissions } = body as { permissions?: string[] };
-
-  if (!Array.isArray(permissions)) {
-    return c.json({ error: "permissions phải là mảng chuỗi." }, 400);
-  }
-
-  // Verify role exists
-  const { data: role, error: roleError } = await supabaseAdmin
-    .from("roles")
-    .select("id, name")
-    .eq("id", roleId)
-    .single();
-
-  if (roleError || !role) {
-    return c.json({ error: "Vai trò không tồn tại." }, 404);
-  }
-
-  // Delete existing permissions for this role, then insert new ones
-  const { error: deleteError } = await supabaseAdmin
-    .from("role_permissions")
-    .delete()
-    .eq("role_id", roleId);
-
-  if (deleteError) return jsonDbError(c, deleteError, "Failed to clear role permissions");
-
-  if (permissions.length > 0) {
-    const rows = permissions.map((key: string) => ({
-      role_id: roleId,
-      permission_key: key,
-    }));
-
-    const { error: insertError } = await supabaseAdmin
-      .from("role_permissions")
-      .insert(rows);
-
-    if (insertError) return jsonDbError(c, insertError, "Failed to insert permissions");
-  }
-
-  return c.json({
-    success: true,
-    role_id: roleId,
-    role_name: role.name,
-    permissions_count: permissions.length,
-  });
-});
-
-// PATCH /admin/roles/:id/limits - Update resource limits for a role
-adminRoutes.patch("/roles/:id/limits", requireAuth, requireAdmin, async (c) => {
+// PATCH /admin/roles/:id/limits - Update resource limits for a role (RBAC-protected)
+adminRoutes.patch("/roles/:id/limits", ...adminWithPermission("role.update"), async (c) => {
   const roleId = c.req.param("id");
   const body = await c.req.json().catch(() => ({}));
   const { max_boarding_houses, max_rooms_per_house } = body as {
@@ -800,9 +729,10 @@ adminRoutes.patch("/owner-approvals/:id", requireAuth, requireAdmin, async (c) =
   });
 });
 
-// PATCH /admin/users/:id/role - Update user role
-adminRoutes.patch("/users/:id/role", requireAuth, requireAdmin, async (c) => {
+// PATCH /admin/users/:id/role - Update user role (requires role.update; only SUPER_ADMIN can assign ADMIN)
+adminRoutes.patch("/users/:id/role", ...adminWithPermission("role.update"), async (c) => {
   const userId = c.req.param("id");
+  const actor = getActor(c);
 
   const parsed = await c.req.json();
   const validation = userRoleSchema.safeParse(parsed);
@@ -811,8 +741,9 @@ adminRoutes.patch("/users/:id/role", requireAuth, requireAdmin, async (c) => {
   }
 
   const { role } = validation.data;
-
-
+  if (role === "ADMIN" && actor.role !== "SUPER_ADMIN") {
+    return c.json({ code: "INSUFFICIENT_PERMISSION", message: "Chỉ SUPER_ADMIN mới được cấp quyền ADMIN." }, 403);
+  }
 
   const { data: targetUser, error: findError } = await supabaseAdmin
     .from("users")
@@ -832,14 +763,22 @@ adminRoutes.patch("/users/:id/role", requireAuth, requireAdmin, async (c) => {
 
   await supabaseAdmin
     .from("users")
-    .update({ 
-      role, 
+    .update({
+      role,
       role_id: targetRoleId,
-      updated_at: new Date().toISOString() 
+      updated_at: new Date().toISOString()
     })
     .eq("id", userId);
 
   clearAuthCacheForUser(userId);
+  await writeAudit(c, {
+    action: "user.role.update",
+    resourceType: "user",
+    resourceId: userId,
+    beforeValue: { role: targetUser.role },
+    afterValue: { role },
+    riskLevel: "critical",
+  });
 
   return c.json({ success: true, user: { id: userId, role } });
 });
@@ -1430,16 +1369,27 @@ adminRoutes.post("/accounts/:id/lock", ...adminWithPermission("account.lock"), a
 
   const before = await supabaseAdmin.from("users").select("*").eq("id", id).single();
   if (before.error || !before.data) return c.json({ error: "Account not found" }, 404);
+  if (before.data.role === "SUPER_ADMIN" && actor.role !== "SUPER_ADMIN") {
+    return c.json({ code: "INSUFFICIENT_PERMISSION", error: "Cannot lock SUPER_ADMIN account" }, 403);
+  }
 
+  const nowIso = new Date().toISOString();
   const payload = {
     status: "BLOCKED",
-    locked_at: new Date().toISOString(),
+    locked_at: nowIso,
     locked_by: actorIdForFk(actor),
     locked_reason: parsed.data.reason,
-    updated_at: new Date().toISOString(),
+    updated_at: nowIso,
   };
   const { data, error } = await supabaseAdmin.from("users").update(payload).eq("id", id).select("*").single();
   if (error) return jsonDbError(c, error, "Failed to lock account", 400);
+
+  await supabaseAdmin
+    .from("refresh_tokens")
+    .update({ revoked_at: nowIso })
+    .eq("user_id", id)
+    .is("revoked_at", null);
+  clearAuthCacheForUser(id);
 
   await writeAudit(c, {
     action: "account.lock",
@@ -1562,7 +1512,7 @@ adminRoutes.patch("/roles/:id/permissions", ...adminWithPermission("role.update"
   const body = await c.req.json().catch(() => ({}));
   const parsed = z.object({
     permissions: z.array(z.string()),
-    reason: z.string().trim().min(1),
+    reason: z.string().trim().min(1).optional().default("Cập nhật quyền vai trò từ cổng quản trị"),
   }).safeParse(body);
   if (!parsed.success) return c.json({ code: "INVALID_ROLE_PERMISSION_UPDATE", error: parsed.error.flatten() }, 400);
 
@@ -1638,13 +1588,28 @@ const lockableUserAction = async (c: any, role: "OWNER" | "USER", action: "lock"
   if (!parsed.success) return c.json({ code: "REASON_REQUIRED", error: "Reason is required" }, 400);
   const status = action === "lock" ? "BLOCKED" : "ACTIVE";
   const actor = getActor(c);
+  if (action === "lock" && actor.id === id) {
+    return c.json({ code: "CANNOT_LOCK_SELF", error: "Cannot lock your own account" }, 400);
+  }
   const before = await supabaseAdmin.from("users").select("*").eq("id", id).single();
   if (before.error || !before.data) return c.json({ error: `${role} not found` }, 404);
-  const payload: Record<string, unknown> = { status, updated_at: new Date().toISOString() };
-  if (action === "lock") Object.assign(payload, { locked_at: new Date().toISOString(), locked_by: actorIdForFk(actor), locked_reason: parsed.data.reason });
-  else Object.assign(payload, { unlocked_at: new Date().toISOString(), unlocked_by: actorIdForFk(actor), unlocked_reason: parsed.data.reason });
+  if (action === "lock" && before.data.role === "SUPER_ADMIN" && actor.role !== "SUPER_ADMIN") {
+    return c.json({ code: "INSUFFICIENT_PERMISSION", error: "Cannot lock SUPER_ADMIN account" }, 403);
+  }
+  const nowIso = new Date().toISOString();
+  const payload: Record<string, unknown> = { status, updated_at: nowIso };
+  if (action === "lock") Object.assign(payload, { locked_at: nowIso, locked_by: actorIdForFk(actor), locked_reason: parsed.data.reason });
+  else Object.assign(payload, { unlocked_at: nowIso, unlocked_by: actorIdForFk(actor), unlocked_reason: parsed.data.reason });
   const { data, error } = await supabaseAdmin.from("users").update(payload).eq("id", id).select("*").single();
   if (error) return jsonDbError(c, error, `Failed to ${action} ${role}`, 400);
+  if (action === "lock") {
+    await supabaseAdmin
+      .from("refresh_tokens")
+      .update({ revoked_at: nowIso })
+      .eq("user_id", id)
+      .is("revoked_at", null);
+  }
+  clearAuthCacheForUser(id);
   await writeAudit(c, {
     action: `${role.toLowerCase()}.${action}`,
     resourceType: role.toLowerCase(),
@@ -1672,7 +1637,7 @@ adminRoutes.get("/tenants", ...adminWithPermission("tenant.view"), async (c) => 
   if (status) query = query.eq("status", status);
   const { data, error, count } = await query.order("created_at", { ascending: false }).range(offset, offset + limit - 1);
   if (error) return jsonDbError(c, error, "Failed to fetch tenants");
-  return c.json({ data: data ?? [], pagination: toPagination(page, limit, count || 0) });
+  return c.json({ data: (data ?? []).map(sanitizeTenantRow), pagination: toPagination(page, limit, count || 0) });
 });
 
 adminRoutes.get("/tenants/:id", ...adminWithPermission("tenant.view"), async (c) => {
@@ -1704,7 +1669,7 @@ adminRoutes.get("/tenants/:id", ...adminWithPermission("tenant.view"), async (c)
     room_name: roomsMap[c.room_id] || null,
   }));
 
-  return c.json({ data: tenant.data, contracts: contractsWithRoomNames });
+  return c.json({ data: sanitizeTenantRow(tenant.data), contracts: contractsWithRoomNames });
 });
 
 const lockTableRow = async (c: any, table: string, resourceType: string, action: "lock" | "unlock", status?: string) => {
@@ -1814,7 +1779,7 @@ adminRoutes.post("/contracts/:id/cancel", ...adminWithPermission("contract.cance
   let payload: Record<string, unknown> = {
     status: "cancelled",
     cancelled_at: new Date().toISOString(),
-    cancelled_by: getActor(c).id,
+    cancelled_by: actorIdForFk(getActor(c)),
     cancel_reason: parsed.data.reason,
     updated_at: new Date().toISOString(),
   };
@@ -1872,7 +1837,7 @@ adminRoutes.post("/invoices/:id/mark-paid", ...adminWithPermission("invoice.mark
     paid_amount: parsed.data.amount,
     status,
     paid_at: parsed.data.paidAt || new Date().toISOString(),
-    paid_by: getActor(c).id,
+    paid_by: actorIdForFk(getActor(c)),
     payment_method: parsed.data.paymentMethod || null,
     updated_at: new Date().toISOString(),
   };
@@ -1898,7 +1863,7 @@ adminRoutes.post("/invoices/:id/cancel", ...adminWithPermission("invoice.cancel"
   const payload = {
     status: "cancelled",
     cancelled_at: new Date().toISOString(),
-    cancelled_by: getActor(c).id,
+    cancelled_by: actorIdForFk(getActor(c)),
     cancel_reason: parsed.data.reason,
     updated_at: new Date().toISOString(),
   };
@@ -2001,7 +1966,8 @@ adminRoutes.get("/reports/owners", ...adminWithPermission("report.view"), async 
 adminRoutes.get("/reports/tenants", ...adminWithPermission("report.view"), async (c) => {
   const { data, error } = await supabaseAdmin.from("tenants").select("*");
   if (error) return jsonDbError(c, error, "Failed to fetch tenant report");
-  return c.json({ data: data ?? [], total: data?.length || 0 });
+  const safeRows = (data ?? []).map(sanitizeTenantRow);
+  return c.json({ data: safeRows, total: safeRows.length });
 });
 
 adminRoutes.get("/reports/rooms", ...adminWithPermission("report.view"), async (c) => {
@@ -2153,7 +2119,7 @@ adminRoutes.post("/notifications", ...adminWithPermission("notification.create")
     channels: parsed.data.channels,
     status: parsed.data.scheduledAt ? "scheduled" : "draft",
     scheduled_at: parsed.data.scheduledAt || null,
-    created_by: getActor(c).id,
+    created_by: actorIdForFk(getActor(c)),
   }).select("*").single();
   if (error) return jsonDbError(c, error, "Failed to create notification", 400);
   await writeAudit(c, { action: "notification.create", resourceType: "notification", resourceId: data.id, afterValue: data, riskLevel: "medium" });
@@ -2221,7 +2187,7 @@ adminRoutes.post("/notifications/:id/cancel", ...adminWithPermission("notificati
   const { data, error } = await supabaseAdmin.from("admin_notifications").update({
     status: "cancelled",
     cancelled_at: new Date().toISOString(),
-    cancelled_by: getActor(c).id,
+    cancelled_by: actorIdForFk(getActor(c)),
     cancel_reason: parsed.data.reason,
     updated_at: new Date().toISOString(),
   }).eq("id", id).select("*").single();

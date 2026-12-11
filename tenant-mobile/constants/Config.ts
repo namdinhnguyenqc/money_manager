@@ -57,6 +57,9 @@ const Config = {
   /** App display name */
   APP_NAME: 'TrọCare Tenant',
 
+  /** Public website and store-policy pages */
+  WEB_URL: process.env.EXPO_PUBLIC_WEB_URL || 'https://trocare-production.vercel.app',
+
   /** Phone number length (Vietnamese) */
   PHONE_LENGTH: 10,
 

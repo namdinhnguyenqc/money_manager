@@ -21,6 +21,21 @@ type VerifySepayAuthInput = {
   configuredSecret?: string | null;
   configuredApiKey?: string | null;
   requireAuth?: boolean;
+  nowMs?: number;
+  maxTimestampSkewMs?: number;
+};
+
+const parseTimestampMs = (raw?: string): number | null => {
+  if (!raw?.trim()) return null;
+  const trimmed = raw.trim();
+  if (/^\d+$/.test(trimmed)) {
+    const num = Number(trimmed);
+    if (!Number.isFinite(num)) return null;
+    // 10-digit unix seconds vs 13-digit unix ms
+    return trimmed.length <= 10 ? num * 1000 : num;
+  }
+  const parsed = Date.parse(trimmed);
+  return Number.isNaN(parsed) ? null : parsed;
 };
 
 /**
@@ -42,12 +57,28 @@ export const verifySepayWebhookAuth = (input: VerifySepayAuthInput) => {
 
   let signatureValid = false;
   if (secret && input.signature) {
-    const cleaned = input.signature.replace(/^sha256=/i, "");
-    const candidates = [
-      crypto.createHmac("sha256", secret).update(`${input.timestamp || ""}.${input.rawBody}`).digest("hex"),
-      crypto.createHmac("sha256", secret).update(input.rawBody).digest("hex"),
-    ];
-    signatureValid = candidates.some((candidate) => timingSafeEqualText(candidate, cleaned));
+    const nowMs = input.nowMs ?? Date.now();
+    const maxSkewMs = input.maxTimestampSkewMs ?? 5 * 60 * 1000;
+    let timestampFresh = true;
+
+    if (input.timestamp !== undefined && input.timestamp.trim() !== "") {
+      const tsMs = parseTimestampMs(input.timestamp);
+      if (tsMs === null || Math.abs(nowMs - tsMs) > maxSkewMs) {
+        timestampFresh = false;
+      }
+    }
+
+    if (timestampFresh) {
+      const cleaned = input.signature.replace(/^sha256=/i, "");
+      const candidates = input.timestamp?.trim()
+        ? [
+            crypto.createHmac("sha256", secret).update(`${input.timestamp}.${input.rawBody}`).digest("hex"),
+          ]
+        : [
+            crypto.createHmac("sha256", secret).update(input.rawBody).digest("hex"),
+          ];
+      signatureValid = candidates.some((candidate) => timingSafeEqualText(candidate, cleaned));
+    }
   }
 
   return apiKeyValid || signatureValid;

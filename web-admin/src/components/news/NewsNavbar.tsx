@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Search } from "lucide-react";
 import Logo from "@/components/ui/Logo";
+import Button from "@/components/ui/Button";
 import { NewsCategory } from "@/lib/news";
 
 // Server component: news-portal header — top bar (logo/search/CTA) + a
@@ -34,9 +35,15 @@ export default function NewsNavbar({
               placeholder="Tìm kiếm bài viết…"
               className="w-full bg-slate-100 border border-transparent focus:border-blue-300 focus:bg-white rounded-full pl-4 pr-10 py-2 text-sm outline-none transition-colors"
             />
-            <button type="submit" aria-label="Tìm kiếm" className="absolute right-1 top-1/2 -translate-y-1/2 w-8 h-8 flex items-center justify-center rounded-full text-slate-400 hover:text-blue-600 hover:bg-blue-50 transition-colors">
+            <Button
+              type="submit"
+              variant="ghost"
+              size="sm"
+              aria-label="Tìm kiếm"
+              className="absolute right-1 top-1/2 -translate-y-1/2 w-8 px-0 rounded-full text-slate-400 hover:text-blue-600 hover:bg-blue-50"
+            >
               <Search size={16} />
-            </button>
+            </Button>
           </form>
 
           <Link

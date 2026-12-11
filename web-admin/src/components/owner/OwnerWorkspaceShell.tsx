@@ -27,11 +27,9 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  ChevronUp,
   Layers,
   Zap,
   Clock,
-  Sparkles,
 } from "lucide-react";
 import { API_URL } from "@/lib/api";
 import { clearClientSession, getStoredAccessToken, getStoredSessionUser } from "@/utils/session";
@@ -39,6 +37,7 @@ import { isDemoMode, exitDemoSession } from "@/utils/demoSession";
 import { authFetch, logAuthEvent } from "@/utils/authFetch";
 import { apiGet } from "@/utils/apiClient";
 import Logo from "@/components/ui/Logo";
+import Button from "@/components/ui/Button";
 import OwnerBottomNav from "@/components/owner/OwnerBottomNav";
 import { usePWAInstall } from "@/components/PWAProvider";
 import { usePushNotifications } from "@/hooks/usePushNotifications";
@@ -76,7 +75,7 @@ const navSections: NavSection[] = [
   {
     title: "Tài chính & Hóa đơn",
     items: [
-      { href: "/invoices", label: "Hóa đơn", icon: Receipt, badge: "!" },
+      { href: "/invoices", label: "Hóa đơn", icon: Receipt },
       { href: "/deposits", label: "Tiền cọc", icon: Wallet },
       { href: "/payments", label: "Thu tiền", icon: Wallet },
       { href: "/owner/transactions", label: "Sổ thu chi", icon: Repeat },
@@ -159,10 +158,6 @@ export default function OwnerWorkspaceShell({ children }: { children: React.Reac
     }
   }, []);
 
-  useEffect(() => {
-    fetchHeaderNotifications();
-  }, [fetchHeaderNotifications]);
-
   const [currentSearchParams, setCurrentSearchParams] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [authorized, setAuthorized] = useState(false);
@@ -171,12 +166,25 @@ export default function OwnerWorkspaceShell({ children }: { children: React.Reac
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [demo, setDemo] = useState(false);
   const [dropdownOpen, setDropdownOpen] = useState(false);
-  const [isCollapsed, setIsCollapsed] = useState(() => {
-    if (typeof window !== "undefined") {
-      return localStorage.getItem("sidebar_collapsed") === "true";
-    }
-    return false;
-  });
+  const [isCollapsed, setIsCollapsed] = useState(false);
+  const [userPermissions, setUserPermissions] = useState<string[]>([]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    setIsCollapsed(localStorage.getItem("sidebar_collapsed") === "true");
+    try {
+      const storedPerms = localStorage.getItem("userPermissions");
+      if (storedPerms) {
+        const parsed = JSON.parse(storedPerms);
+        if (Array.isArray(parsed)) setUserPermissions(parsed);
+      }
+    } catch {}
+  }, []);
+
+  useEffect(() => {
+    if (!authorized) return;
+    fetchHeaderNotifications();
+  }, [authorized, fetchHeaderNotifications]);
 
   const toggleCollapse = () => {
     setIsCollapsed((prev) => {
@@ -235,7 +243,9 @@ export default function OwnerWorkspaceShell({ children }: { children: React.Reac
           const permRes = await authFetch(`${API_URL}/owner/permissions`, { cache: "no-store" });
           if (permRes.ok) {
             const permData = await permRes.json();
-            localStorage.setItem("userPermissions", JSON.stringify(permData.permissions || []));
+            const perms = Array.isArray(permData.permissions) ? permData.permissions : [];
+            localStorage.setItem("userPermissions", JSON.stringify(perms));
+            setUserPermissions(perms);
           }
         } catch (err) {
           console.error("Failed to fetch user permissions:", err);
@@ -280,13 +290,15 @@ export default function OwnerWorkspaceShell({ children }: { children: React.Reac
             return;
           }
           logAuthEvent("AUTH_OWNER_ME_NON_AUTH_ERROR", { status: res.status });
-          if (!isOwnerStored && token) setAuthorized(true);
+          if (!isOwnerStored) {
+            router.replace("/login");
+          }
           setLoading(false);
           return;
         }
         const data = await res.json();
         if (data?.role === "OWNER" || data?.role === "SUPER_ADMIN") {
-          localStorage.setItem("userRole", "OWNER");
+          localStorage.setItem("userRole", data.role);
           if (data?.name) localStorage.setItem("userName", data.name);
           if (data?.email) localStorage.setItem("userEmail", data.email);
           if (data?.status) localStorage.setItem("userStatus", data.status);
@@ -314,10 +326,11 @@ export default function OwnerWorkspaceShell({ children }: { children: React.Reac
           router.replace("/not-authorized");
         }
       } catch {
-        // Network error / timeout — most likely a cold backend. Keep the cached
-        // session (already authorized above) rather than kicking the user out.
+        // Network error / timeout — keep only an already-verified cached owner session (fail-closed otherwise).
         logAuthEvent("AUTH_OWNER_ME_NETWORK_ERROR");
-        if (!isOwnerStored && token) setAuthorized(true);
+        if (!isOwnerStored) {
+          router.replace("/login");
+        }
       } finally {
         setLoading(false);
       }
@@ -360,6 +373,12 @@ export default function OwnerWorkspaceShell({ children }: { children: React.Reac
   if (loading) {
     return (
     <div className="flex min-h-screen bg-slate-50">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-blue-600 focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white focus:shadow-lg"
+      >
+        Bỏ qua đến nội dung chính
+      </a>
       <Suspense fallback={null}>
         <SearchParamsHelper onChange={setCurrentSearchParams} />
       </Suspense>
@@ -393,6 +412,15 @@ export default function OwnerWorkspaceShell({ children }: { children: React.Reac
 
   return (
     <div className="flex min-h-screen bg-slate-50">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-blue-600 focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white focus:shadow-lg"
+      >
+        Bỏ qua đến nội dung chính
+      </a>
+      <Suspense fallback={null}>
+        <SearchParamsHelper onChange={setCurrentSearchParams} />
+      </Suspense>
       {sidebarOpen && (
         <div
           className="fixed inset-0 z-20 bg-slate-950/40 backdrop-blur-sm transition-opacity duration-300 animate-in fade-in lg:hidden"
@@ -408,13 +436,17 @@ export default function OwnerWorkspaceShell({ children }: { children: React.Reac
         <div className="flex flex-col border-b border-slate-200 shrink-0">
           <div className="flex items-center justify-between px-5 py-4">
             <Logo collapsed={isCollapsed} />
-            <button
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
               onClick={toggleCollapse}
-              className="hidden lg:flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-500 transition-all shadow-sm"
+              aria-label={isCollapsed ? "Mở rộng menu" : "Thu hẹp menu"}
               title={isCollapsed ? "Mở rộng menu" : "Thu hẹp menu"}
+              className="hidden lg:inline-flex h-7 w-7 px-0 bg-slate-50 text-slate-500"
             >
               {isCollapsed ? <ChevronRight size={14} /> : <ChevronLeft size={14} />}
-            </button>
+            </Button>
           </div>
           <div className={`flex items-center gap-3 px-5 pb-4 transition-all duration-300 ${isCollapsed ? "lg:hidden" : ""}`}>
             <div className="min-w-0 flex-1">
@@ -431,17 +463,7 @@ export default function OwnerWorkspaceShell({ children }: { children: React.Reac
             const filteredItems = section.items.filter((item) => {
               // If item doesn't specify a permission constraint, show it.
               if (!("permission" in item)) return true;
-              
-              // Get current user permissions from localStorage
-              const permsStr = typeof window !== "undefined" ? localStorage.getItem("userPermissions") : null;
-              if (!permsStr) return false;
-              
-              try {
-                const perms = JSON.parse(permsStr) as string[];
-                return perms.includes(item.permission as string);
-              } catch {
-                return false;
-              }
+              return userPermissions.includes(item.permission as string);
             });
 
             if (filteredItems.length === 0) return null;
@@ -547,51 +569,78 @@ export default function OwnerWorkspaceShell({ children }: { children: React.Reac
 
         <div className="border-t border-slate-100 p-3 space-y-1">
           {pushSupported && (
-            <button
+            <Button
+              type="button"
+              variant="ghost"
+              size="md"
               onClick={subscribed ? unsubscribePush : subscribePush}
               disabled={pushLoading}
-              className={`flex lg:hidden w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-bold transition-colors ${subscribed ? "text-emerald-600 hover:bg-emerald-50" : "text-slate-600 hover:bg-slate-100"}`}
+              className={`flex lg:hidden w-full justify-start gap-3 ${subscribed ? "text-emerald-600 hover:bg-emerald-50 hover:text-emerald-700" : ""}`}
             >
               {subscribed ? <Bell size={18} className="shrink-0" /> : <BellOff size={18} className="shrink-0" />}
               <span className="truncate">{subscribed ? "Thông báo đang bật" : "Bật thông báo"}</span>
               {subscribed && <span className="ml-auto h-2 w-2 rounded-full bg-emerald-500 shrink-0" />}
-            </button>
+            </Button>
           )}
           {canInstall && (
-            <button onClick={install} className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-bold text-blue-600 transition-colors hover:bg-blue-50">
+            <Button
+              type="button"
+              variant="ghost"
+              size="md"
+              onClick={install}
+              className="w-full justify-start gap-3 text-blue-600 hover:bg-blue-50 hover:text-blue-700"
+            >
               <svg className="shrink-0" width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
                 <path d="M12 2a5 5 0 0 1 5 5v2h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2h2V7a5 5 0 0 1 5-5z"/>
                 <line x1="12" y1="11" x2="12" y2="17"/>
                 <line x1="9" y1="14" x2="15" y2="14"/>
               </svg>
               <span className="truncate">Cài ứng dụng</span>
-            </button>
+            </Button>
           )}
-          <button onClick={handleLogout} className="flex lg:hidden w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-bold text-red-600 transition-colors hover:bg-red-50">
+          <Button
+            type="button"
+            variant="danger-ghost"
+            size="md"
+            onClick={handleLogout}
+            className="flex lg:hidden w-full justify-start gap-3"
+          >
             <LogOut size={18} className="shrink-0" />
             <span className="truncate">Đăng xuất</span>
-          </button>
+          </Button>
         </div>
       </aside>
 
       <div className={`flex min-w-0 flex-1 flex-col transition-all duration-300 ${isCollapsed ? "lg:pl-20" : "lg:pl-72"}`}>
         <header className="pwa-safe-top sticky top-0 z-20 flex items-center justify-between border-b border-slate-100 bg-white/80 px-4 py-3 backdrop-blur-xl lg:hidden">
           <div className="flex items-center gap-3">
-            <button className="flex h-9 w-9 items-center justify-center rounded-xl bg-slate-100 text-slate-700 transition active:scale-95 hover:bg-slate-200" onClick={() => setSidebarOpen(true)} aria-label="Mở menu">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-9 w-9 px-0 rounded-xl bg-slate-100 text-slate-700 hover:bg-slate-200"
+              onClick={() => setSidebarOpen(true)}
+              aria-label="Mở menu"
+            >
               <Menu size={20} />
-            </button>
+            </Button>
             <Logo />
           </div>
           <div className="flex items-center gap-2">
             {/* Mobile Notification Bell */}
             <div className="relative">
-              <button
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
                 onClick={() => {
                   const next = !notificationsOpen;
                   setNotificationsOpen(next);
                   if (next) fetchHeaderNotifications();
                 }}
-                className="relative flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-500 hover:bg-slate-100 transition-all active:scale-95"
+                className="relative h-9 w-9 px-0 rounded-xl bg-slate-50 text-slate-500"
+                aria-label="Thông báo hệ thống"
+                aria-expanded={notificationsOpen}
                 title="Thông báo hệ thống"
               >
                 <Bell size={18} />
@@ -600,17 +649,58 @@ export default function OwnerWorkspaceShell({ children }: { children: React.Reac
                     {unreadCount}
                   </span>
                 )}
-              </button>
+              </Button>
+              {notificationsOpen && (
+                <>
+                  <div className="fixed inset-0 z-30" onClick={() => setNotificationsOpen(false)} />
+                  <div className="absolute right-0 mt-2.5 w-80 max-w-[calc(100vw-2rem)] rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xl z-40">
+                    <div className="flex items-center justify-between border-b border-slate-100 pb-2 mb-2">
+                      <span className="text-xs font-bold text-slate-900">Thông báo</span>
+                      <Link
+                        href="/owner/notifications"
+                        onClick={() => setNotificationsOpen(false)}
+                        className="text-[11px] font-bold text-blue-600 hover:underline"
+                      >
+                        Xem tất cả
+                      </Link>
+                    </div>
+                    <div className="space-y-2 max-h-64 overflow-y-auto">
+                      {notificationItems.length > 0 ? (
+                        notificationItems.map((item, idx) => (
+                          <Link
+                            key={item.id || idx}
+                            href={item.href || "/owner/notifications"}
+                            onClick={() => setNotificationsOpen(false)}
+                            className="flex gap-2 items-start p-2 rounded-xl hover:bg-slate-50 transition-colors"
+                          >
+                            <div className="w-2 h-2 rounded-full mt-1.5 shrink-0 bg-blue-500" />
+                            <div className="min-w-0 flex-1">
+                              <p className="text-xs font-bold text-slate-800 truncate">{item.title}</p>
+                              <p className="text-xs text-slate-600 truncate">{item.body}</p>
+                            </div>
+                          </Link>
+                        ))
+                      ) : (
+                        <div className="p-4 text-center text-xs text-slate-400">Chưa có thông báo mới</div>
+                      )}
+                    </div>
+                  </div>
+                </>
+              )}
             </div>
 
             <div className="relative">
-              <button
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
                 onClick={() => setDropdownOpen(!dropdownOpen)}
-                className="flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-br from-slate-700 to-slate-950 text-sm font-bold text-white shadow-sm shadow-blue-200 transition active:scale-95"
+                className="h-9 w-9 px-0 rounded-full bg-gradient-to-br from-slate-700 to-slate-950"
                 aria-label="Tài khoản"
+                aria-expanded={dropdownOpen}
               >
                 {(ownerName || "O").charAt(0).toUpperCase()}
-              </button>
+              </Button>
 
             {dropdownOpen && (
               <>
@@ -636,13 +726,16 @@ export default function OwnerWorkspaceShell({ children }: { children: React.Reac
                     <Settings size={15} />
                     Cài đặt hệ thống
                   </Link>
-                  <button 
+                  <Button
+                    type="button"
+                    variant="danger-ghost"
+                    size="sm"
                     onClick={() => { setDropdownOpen(false); handleLogout(); }}
-                    className="flex w-full items-center gap-2 px-3 py-2.5 rounded-xl text-xs font-bold text-red-600 hover:bg-red-50 transition-all border-t border-slate-100 mt-1"
+                    className="w-full justify-start gap-2 rounded-xl border-t border-slate-100 mt-1"
                   >
                     <LogOut size={15} />
                     Đăng xuất
-                  </button>
+                  </Button>
                 </div>
               </>
             )}
@@ -657,13 +750,18 @@ export default function OwnerWorkspaceShell({ children }: { children: React.Reac
 
             {/* Notification Bell Dropdown */}
             <div className="relative">
-              <button
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
                 onClick={() => {
                   const next = !notificationsOpen;
                   setNotificationsOpen(next);
                   if (next) fetchHeaderNotifications();
                 }}
-                className="relative flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-500 hover:bg-slate-100 transition-all active:scale-95"
+                className="relative h-9 w-9 px-0 rounded-xl bg-slate-50 text-slate-500"
+                aria-label="Thông báo hệ thống"
+                aria-expanded={notificationsOpen}
                 title="Thông báo hệ thống"
               >
                 <Bell size={18} />
@@ -672,7 +770,7 @@ export default function OwnerWorkspaceShell({ children }: { children: React.Reac
                     {unreadCount}
                   </span>
                 )}
-              </button>
+              </Button>
 
               {notificationsOpen && (
                 <>
@@ -751,18 +849,22 @@ export default function OwnerWorkspaceShell({ children }: { children: React.Reac
                 )}
               </div>
 
-{/* Profile Dropdown */}
+            {/* Profile Dropdown */}
             <div className="relative">
-              <button 
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
                 onClick={() => setDropdownOpen(!dropdownOpen)}
-                className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 px-3 py-1.5 text-xs font-bold text-slate-700 transition-all select-none"
+                aria-expanded={dropdownOpen}
+                className="h-9 rounded-xl bg-slate-50 px-3 text-xs font-bold text-slate-700"
               >
                 <div className="w-6 h-6 rounded-full bg-gradient-to-br from-slate-700 to-slate-950 text-white flex items-center justify-center font-bold text-[10px] uppercase shadow-sm">
                   {(ownerName || "O").charAt(0).toUpperCase()}
                 </div>
                 <span className="max-w-[120px] truncate">{ownerName || "Chủ trọ"}</span>
                 <ChevronDown size={14} className={`text-slate-400 transition-transform ${dropdownOpen ? "rotate-180" : ""}`} />
-              </button>
+              </Button>
 
               {dropdownOpen && (
                 <>
@@ -788,13 +890,16 @@ export default function OwnerWorkspaceShell({ children }: { children: React.Reac
                       <Settings size={15} />
                       Cài đặt hệ thống
                     </Link>
-                    <button 
+                    <Button
+                      type="button"
+                      variant="danger-ghost"
+                      size="sm"
                       onClick={() => { setDropdownOpen(false); handleLogout(); }}
-                      className="flex w-full items-center gap-2 px-3 py-2.5 rounded-xl text-xs font-bold text-red-600 hover:bg-red-50 transition-all border-t border-slate-100 mt-1"
+                      className="w-full justify-start gap-2 rounded-xl border-t border-slate-100 mt-1"
                     >
                       <LogOut size={15} />
                       Đăng xuất
-                    </button>
+                    </Button>
                   </div>
                 </>
               )}
@@ -808,12 +913,18 @@ export default function OwnerWorkspaceShell({ children }: { children: React.Reac
               <span className="hidden sm:inline">Bạn đang xem dữ liệu mẫu — mọi thay đổi không được lưu.</span>
               <span className="sm:hidden">Dữ liệu mẫu, không lưu.</span>
             </div>
-            <button onClick={handleLogout} className="shrink-0 rounded-lg border border-amber-300 bg-white px-3 py-1 text-xs font-bold text-amber-700 transition hover:bg-amber-100">
+            <Button
+              type="button"
+              variant="warning"
+              size="sm"
+              onClick={handleLogout}
+              className="shrink-0 bg-white"
+            >
               Thoát demo
-            </button>
+            </Button>
           </div>
         )}
-        <main className="has-bottom-nav flex-1 px-4 py-4 sm:px-6 sm:py-5 lg:pb-6">{children}</main>
+        <main id="main-content" className="has-bottom-nav flex-1 px-4 py-4 sm:px-6 sm:py-5 lg:pb-6">{children}</main>
       </div>
 
       <OwnerBottomNav pathname={pathname} onMore={() => setSidebarOpen(true)} />

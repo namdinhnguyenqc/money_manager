@@ -9,7 +9,6 @@ import {
   createWallet,
   deleteWallet,
   formatMoney,
-  Wallet,
 } from "@/lib/rentalOps";
 import { useToast } from "@/components/ui/Toast";
 import Button from "@/components/ui/Button";

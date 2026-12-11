@@ -262,19 +262,24 @@ adminArticlesRoutes.post("/upload-image", async (c) => {
   const match = fileUrl.match(/^data:([^;]+);base64,(.+)$/);
   if (!match) return c.json({ error: "Định dạng ảnh không hợp lệ (cần base64 data URI)" }, 400);
 
-  const mimeType = match[1];
+  const ALLOWED_IMAGE_MIME: Record<string, string> = {
+    "image/jpeg": "jpg",
+    "image/jpg": "jpg",
+    "image/png": "png",
+    "image/webp": "webp",
+    "image/gif": "gif",
+  };
+  const mimeType = match[1].toLowerCase().trim();
+  const ext = ALLOWED_IMAGE_MIME[mimeType];
+  if (!ext) {
+    return c.json({ error: "Chỉ cho phép tải lên ảnh định dạng JPEG, PNG, WebP hoặc GIF" }, 400);
+  }
   const buffer = Buffer.from(match[2], "base64");
 
   // Size guard: max 10MB
-  if (buffer.length > 10 * 1024 * 1024) {
-    return c.json({ error: "Ảnh vượt quá 10MB" }, 400);
+  if (buffer.length === 0 || buffer.length > 10 * 1024 * 1024) {
+    return c.json({ error: "Ảnh vượt quá 10MB hoặc rỗng" }, 400);
   }
-
-  let ext = "png";
-  if (mimeType.includes("jpeg") || mimeType.includes("jpg")) ext = "jpg";
-  else if (mimeType.includes("webp")) ext = "webp";
-  else if (mimeType.includes("gif")) ext = "gif";
-  else if (mimeType.includes("png")) ext = "png";
 
   const fileName = `${scope === "cover" ? "covers" : "inline"}/${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${ext}`;
 

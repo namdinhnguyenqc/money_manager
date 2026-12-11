@@ -12,12 +12,16 @@ type SessionPayload = {
 const COOKIE_MAX_AGE = 60 * 60 * 24 * 7;
 const AUTH_CHANNEL = "trocare-auth";
 
+function cookieSecuritySuffix() {
+  return typeof window !== "undefined" && window.location.protocol === "https:" ? "; secure" : "";
+}
+
 function setCookie(name: string, value: string) {
-  document.cookie = `${name}=${encodeURIComponent(value)}; path=/; max-age=${COOKIE_MAX_AGE}; samesite=lax`;
+  document.cookie = `${name}=${encodeURIComponent(value)}; path=/; max-age=${COOKIE_MAX_AGE}; samesite=lax${cookieSecuritySuffix()}`;
 }
 
 function clearCookie(name: string) {
-  document.cookie = `${name}=; path=/; max-age=0; samesite=lax`;
+  document.cookie = `${name}=; path=/; max-age=0; samesite=lax${cookieSecuritySuffix()}`;
 }
 
 export function getLoginPath(pathname?: string, role?: string | null) {

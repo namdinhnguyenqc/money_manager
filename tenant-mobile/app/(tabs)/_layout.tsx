@@ -3,11 +3,11 @@
  * 5 tabs: Dashboard, Invoices, Finance, Notifications, Profile
  */
 
-import { useState, useEffect } from 'react';
-import { Tabs } from 'expo-router';
-import { useRouter } from 'expo-router';
+import { useState, useEffect, useCallback } from 'react';
+import { Tabs, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { Platform, Image, TouchableOpacity, View, Text } from 'react-native';
+import { AppState, Platform, Image, TouchableOpacity, View, Text } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Colors from '@/constants/Colors';
 import Typography from '@/constants/Typography';
 import { apiGet } from '@/lib/api';
@@ -32,24 +32,56 @@ function HeaderBrandLogo() {
 
 export default function TabLayout() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const [unreadCount, setUnreadCount] = useState(0);
 
-  const fetchUnreadCount = async () => {
+  const fetchUnreadCount = useCallback(async () => {
     try {
       const res = await apiGet<any>('/tenant/notifications');
       const list = res?.data ?? res ?? [];
-      const count = list.filter((n: any) => !n.is_read).length;
+      const count = Array.isArray(list) ? list.filter((n: any) => !n.is_read).length : 0;
       setUnreadCount(count);
     } catch (err) {
-      console.warn('Error fetching unread notifications count:', err);
+      if (__DEV__) {
+        console.warn('Error fetching unread notifications count:', err);
+      }
     }
-  };
+  }, []);
 
   useEffect(() => {
+    let interval: ReturnType<typeof setInterval> | null = null;
+
+    const startPolling = () => {
+      if (interval) return;
+      interval = setInterval(fetchUnreadCount, 15000);
+    };
+
+    const stopPolling = () => {
+      if (interval) {
+        clearInterval(interval);
+        interval = null;
+      }
+    };
+
     fetchUnreadCount();
-    const interval = setInterval(fetchUnreadCount, 15000);
-    return () => clearInterval(interval);
-  }, []);
+    if (AppState.currentState === 'active') {
+      startPolling();
+    }
+
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        fetchUnreadCount();
+        startPolling();
+      } else {
+        stopPolling();
+      }
+    });
+
+    return () => {
+      stopPolling();
+      sub.remove();
+    };
+  }, [fetchUnreadCount]);
 
   return (
     <Tabs
@@ -99,7 +131,7 @@ export default function TabLayout() {
                   paddingHorizontal: 2,
                 }}>
                   <Text style={{ color: '#FFFFFF', fontSize: 8.5, fontFamily: Typography.fontFamily.bold, textAlign: 'center' }}>
-                    {unreadCount}
+                    {unreadCount > 99 ? '99+' : unreadCount}
                   </Text>
                 </View>
               )}
@@ -115,7 +147,7 @@ export default function TabLayout() {
         },
         tabBarStyle: {
           position: 'absolute',
-          bottom: Platform.OS === 'ios' ? 24 : 16,
+          bottom: Math.max(insets.bottom, 12),
           left: 14,
           right: 14,
           backgroundColor: Colors.surface, // Pure white porcelain dock
@@ -136,7 +168,7 @@ export default function TabLayout() {
       <Tabs.Screen
         name="index"
         options={{
-          title: 'Dashboard',
+          title: 'Tổng quan',
           // Dashboard tab: show TrọCare wordmark as the header title
           headerLeft: () => <HeaderBrandLogo />,
           headerTitle: '',

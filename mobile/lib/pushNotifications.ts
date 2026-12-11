@@ -57,6 +57,23 @@ export async function registerPushNotifications(requestPermission: boolean): Pro
   return { enabled: true, permission, token };
 }
 
+export async function getStoredPushToken(): Promise<string | null> {
+  try {
+    return await SecureStore.getItemAsync(PUSH_TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export async function unregisterPushNotifications(): Promise<void> {
+  try {
+    const token = await SecureStore.getItemAsync(PUSH_TOKEN_KEY);
+    if (token) {
+      await SecureStore.deleteItemAsync(PUSH_TOKEN_KEY).catch(() => {});
+    }
+  } catch {}
+}
+
 export async function registerPushIfAlreadyAllowed(): Promise<void> {
   const permission = await Notifications.getPermissionsAsync();
   if (permission.status === Notifications.PermissionStatus.GRANTED) {

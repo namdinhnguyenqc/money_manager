@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
-import { Loader2 } from "lucide-react";
+import Button from "@/components/ui/Button";
 import {
   emptyProfileForm,
   getDistricts,
@@ -236,23 +236,23 @@ export default function ProfileFormCard({
 
       <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
         {onCancel && (
-          <button
+          <Button
             type="button"
+            variant="outline"
             onClick={onCancel}
             disabled={submitting}
-            className="rounded-[8px] border border-slate-300 px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
           >
             Hủy
-          </button>
+          </Button>
         )}
-        <button
+        <Button
           type="submit"
+          variant="primary"
+          loading={submitting}
           disabled={submitting}
-          className="inline-flex items-center justify-center gap-2 rounded-[8px] bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-60"
         >
-          {submitting && <Loader2 size={16} className="animate-spin" />}
           {submitting ? "Đang lưu..." : submitLabel}
-        </button>
+        </Button>
       </div>
     </form>
   );

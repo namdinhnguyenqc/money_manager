@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import { Facebook, Link2, Share2, Check } from "lucide-react";
+import Button from "@/components/ui/Button";
 
 export default function ShareButtons({ url, title }: { url: string; title: string }) {
   const [copied, setCopied] = useState(false);
@@ -35,14 +36,26 @@ export default function ShareButtons({ url, title }: { url: string; title: strin
         className="p-2 rounded-full bg-slate-100 hover:bg-blue-100 text-slate-600 hover:text-blue-600 transition-colors text-xs font-bold w-8 h-8 flex items-center justify-center">
         Zalo
       </a>
-      <button onClick={copy} aria-label="Sao chép liên kết"
-        className="p-2 rounded-full bg-slate-100 hover:bg-emerald-100 text-slate-600 hover:text-emerald-600 transition-colors">
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        onClick={copy}
+        aria-label="Sao chép liên kết"
+        className="w-8 px-0 rounded-full bg-slate-100 hover:bg-emerald-100 text-slate-600 hover:text-emerald-600"
+      >
         {copied ? <Check size={16} /> : <Link2 size={16} />}
-      </button>
-      <button onClick={nativeShare} aria-label="Chia sẻ"
-        className="p-2 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 transition-colors sm:hidden">
+      </Button>
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        onClick={nativeShare}
+        aria-label="Chia sẻ"
+        className="w-8 px-0 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 sm:hidden"
+      >
         <Share2 size={16} />
-      </button>
+      </Button>
     </div>
   );
 }

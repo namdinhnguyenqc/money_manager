@@ -6,7 +6,7 @@
     "description": "TroCare Owner giúp chủ trọ quản lý dãy trọ, phòng, khách thuê, hợp đồng, hóa đơn, thu chi và thanh toán.",
     "privacyPolicyUrl": "https://trocare-production.vercel.app/privacy",
     "orientation": "portrait",
-    "icon": "./assets/brand/transparent/trocare-launcher-foreground-1024.png",
+    "icon": "./assets/icon-ios-1024.png",
     "userInterfaceStyle": "light",
     "newArchEnabled": true,
     "scheme": "trocare",
@@ -20,6 +20,7 @@
       "bundleIdentifier": "com.trocare.mobile",
       "buildNumber": "1",
       "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false,
         "NSPhotoLibraryUsageDescription": "TroCare cần quyền chọn ảnh để chủ trọ gửi ảnh phản hồi hoặc tài liệu hỗ trợ.",
         "NSPhotoLibraryAddUsageDescription": "TroCare cần quyền lưu ảnh khi chủ trọ chia sẻ hóa đơn hoặc biên nhận.",
         "NSCameraUsageDescription": "TroCare cần quyền sử dụng camera để chụp ảnh tài liệu, hóa đơn hoặc gửi ảnh phản hồi."
@@ -33,14 +34,16 @@
         "android.permission.VIBRATE"
       ],
       "blockedPermissions": [
+        "android.permission.RECORD_AUDIO",
         "android.permission.SYSTEM_ALERT_WINDOW",
-        "android.permission.WRITE_EXTERNAL_STORAGE"
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.READ_EXTERNAL_STORAGE"
       ],
       "adaptiveIcon": {
         "foregroundImage": "./assets/brand/transparent/trocare-launcher-foreground-1024.png",
         "backgroundColor": "#FFFFFF"
       },
-      "edgeToEdgeEnabled": false,
+      "edgeToEdgeEnabled": true,
       "package": "com.trocare.mobile"
     },
     "web": {
@@ -60,6 +63,12 @@
       ],
       "expo-secure-store",
       "expo-notifications",
+      [
+        "expo-image-picker",
+        {
+          "microphonePermission": false
+        }
+      ],
       "expo-web-browser"
     ],
     "experiments": {

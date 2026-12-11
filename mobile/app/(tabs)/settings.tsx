@@ -13,6 +13,7 @@ import { Ionicons } from '@expo/vector-icons';
 import Colors from '@/constants/Colors';
 import Typography from '@/constants/Typography';
 import { useAuthStore } from '@/store/authStore';
+import { deleteMyAccount } from '@/lib/auth';
 import { loadProfile, type OwnerProfile } from '@/lib/profile';
 
 type RoutePath = Parameters<ReturnType<typeof useRouter>['push']>[0];
@@ -25,7 +26,7 @@ const sections: Array<{
     detail?: string;
     route?: RoutePath;
     tone?: 'default' | 'success' | 'warning' | 'danger';
-    action?: 'logout';
+    action?: 'logout' | 'delete_account';
   }>;
 }> = [
   {
@@ -53,6 +54,7 @@ const sections: Array<{
       { icon: 'chatbubble-ellipses-outline', label: 'Kết nối Zalo', detail: 'Quét QR để gửi hóa đơn và nhắc nợ', route: '/zalo' as any },
       { icon: 'time-outline', label: 'Nhật ký thao tác', detail: 'Ai đã tạo, sửa, xóa dữ liệu', route: '/audit-logs' as any },
       { icon: 'help-circle-outline', label: 'Báo cáo lỗi / Góp ý', detail: 'Gửi góp ý và báo lỗi hệ thống', route: '/feedback' as any },
+      { icon: 'trash-outline', label: 'Xóa tài khoản', detail: 'Vô hiệu hóa và xóa vĩnh viễn quyền truy cập tài khoản', action: 'delete_account', tone: 'danger' },
       { icon: 'log-out-outline', label: 'Đăng xuất', detail: 'Thoát khỏi tài khoản hiện tại', action: 'logout', tone: 'danger' },
     ],
   },
@@ -100,6 +102,42 @@ export default function SettingsScreen() {
     ]);
   };
 
+  const handleDeleteAccount = () => {
+    Alert.alert(
+      'Xóa tài khoản vĩnh viễn',
+      'Bạn có chắc chắn muốn xóa tài khoản? Mọi phiên đăng nhập sẽ bị thu hồi ngay lập tức và bạn sẽ không thể truy cập lại tài khoản này.',
+      [
+        { text: 'Hủy', style: 'cancel' },
+        {
+          text: 'Tiếp tục xóa',
+          style: 'destructive',
+          onPress: () => {
+            Alert.alert(
+              'Xác nhận lần cuối',
+              'Thao tác này không thể hoàn tác. Bạn xác nhận muốn xóa tài khoản TrọCare?',
+              [
+                { text: 'Không', style: 'cancel' },
+                {
+                  text: 'Xóa tài khoản',
+                  style: 'destructive',
+                  onPress: async () => {
+                    try {
+                      await deleteMyAccount();
+                      await logout();
+                      router.replace('/(auth)/login');
+                    } catch (err: any) {
+                      Alert.alert('Không thể xóa tài khoản', err?.message || 'Vui lòng thử lại sau.');
+                    }
+                  },
+                },
+              ],
+            );
+          },
+        },
+      ],
+    );
+  };
+
   const handleItemPress = (item: (typeof sections)[number]['items'][number]) => {
     if (item.route) {
       router.push(item.route);
@@ -107,6 +145,10 @@ export default function SettingsScreen() {
     }
     if (item.action === 'logout') {
       handleLogout();
+      return;
+    }
+    if (item.action === 'delete_account') {
+      handleDeleteAccount();
     }
   };
 

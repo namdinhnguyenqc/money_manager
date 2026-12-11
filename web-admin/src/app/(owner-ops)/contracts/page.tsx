@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
-import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import EmptyState from "@/components/ops/EmptyState";
 import LoadingSkeleton from "@/components/ops/LoadingSkeleton";
@@ -30,7 +29,7 @@ export default function ContractsPage() {
   const [page, setPage] = useState(1);
   const contractsQuery = useQuery({ queryKey: ["contracts"], queryFn: loadContracts, staleTime: 30_000 });
   const housesQuery = useQuery({ queryKey: ["boardinghouses"], queryFn: loadBoardingHouses, staleTime: 60_000 });
-  const contracts = contractsQuery.data || [];
+  const contracts = useMemo(() => contractsQuery.data || [], [contractsQuery.data]);
   const houses = housesQuery.data || [];
   const filtered = useMemo(
     () =>

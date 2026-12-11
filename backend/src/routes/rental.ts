@@ -554,17 +554,24 @@ rentalRoutes.post("/deposits", async (c) => {
   return c.json({ data: deposit }, 201);
 });
 
+const patchDepositSchema = z.object({
+  status: z.enum(["active", "holding", "refunded", "forfeited", "cancelled", "converted"]).optional(),
+  note: z.string().max(1000).optional(),
+});
+
 rentalRoutes.patch("/deposits/:id", async (c) => {
   const user = c.get("user");
-  const id = c.req.param("id");
+  const id = toId(c.req.param("id"));
+  if (!id) return c.json({ error: "Invalid deposit id" }, 400);
   const db = c.get("supabase");
 
-  const body = await c.req.json();
-  const { status, note } = body;
+  const parsed = await parseJson(c, patchDepositSchema);
+  if (!parsed.ok) return parsed.response;
+  const { status, note } = parsed.data;
 
   const payload: any = { updated_at: new Date().toISOString() };
   if (status) payload.status = status === "holding" ? "active" : status;
-  if (note) payload.note = note;
+  if (note !== undefined) payload.note = note;
 
   const { data, error } = await db
     .from("deposits")
@@ -577,7 +584,7 @@ rentalRoutes.patch("/deposits/:id", async (c) => {
   if (error) return c.json({ error: error.message }, 400);
 
   // If cancelled or refunded, and there's no active contract, set room back to vacant
-  if (["cancelled", "refunded"].includes(status)) {
+  if (status && ["cancelled", "refunded"].includes(status)) {
     const roomId = data.room_id;
     const { data: activeContract } = await db
       .from("contracts")
@@ -594,9 +601,10 @@ rentalRoutes.patch("/deposits/:id", async (c) => {
       .from("deposits")
       .select("id")
       .eq("room_id", roomId)
+      .eq("user_id", user.id)
       .eq("status", "active")
       .neq("id", id);
-    
+
     if (!others || others.length === 0) {
       await db.from("rooms").update({ status: "vacant" }).eq("id", roomId).eq("user_id", user.id);
     }
@@ -837,13 +845,16 @@ rentalRoutes.get("/tenants", async (c) => {
 
   if (error) return c.json({ error: error.message }, 500);
 
-  const formatted = (data ?? []).map(t => ({
-    ...t,
-    idCard: t.id_card,
-    inviteCode: t.invite_code,
-    inviteStatus: t.invite_status,
-    inviteCodeExpiresAt: t.invite_code_expires_at
-  }));
+  const formatted = (data ?? []).map((t) => {
+    const { password_hash: _passwordHash, ...safeTenant } = t as any;
+    return {
+      ...safeTenant,
+      idCard: t.id_card,
+      inviteCode: t.invite_code,
+      inviteStatus: t.invite_status,
+      inviteCodeExpiresAt: t.invite_code_expires_at,
+    };
+  });
   return c.json({ data: formatted });
 });
 
@@ -1183,6 +1194,9 @@ rentalRoutes.post("/rooms/:roomId/services", async (c) => {
   const roomRes = await db.from("rooms").select("id").eq("id", roomId).eq("user_id", user.id).maybeSingle();
   if (roomRes.error) return c.json({ error: roomRes.error.message }, 500);
   if (!roomRes.data) return c.json({ error: "Room not found" }, 404);
+
+  const svcRes = await db.from("services").select("id").eq("id", parsed.data.serviceId).eq("user_id", user.id).maybeSingle();
+  if (svcRes.error || !svcRes.data) return c.json({ error: "Dịch vụ không tồn tại hoặc không thuộc quyền sở hữu." }, 404);
 
   const { data, error } = await db
     .from("room_services")
@@ -1606,13 +1620,22 @@ rentalRoutes.post("/contracts", async (c) => {
     .from("deposits")
     .select("*")
     .eq("room_id", parsed.data.roomId)
+    .eq("user_id", user.id)
     .eq("status", "active")
     .eq("type", "reservation")
     .maybeSingle();
 
-  // 2. Get room to check for AC
-  const { data: room, error: roomErr } = await db.from("rooms").select("*").eq("id", parsed.data.roomId).eq("user_id", user.id).single();
+  // 2. Verify room and tenant belong to current owner
+  const [roomRes, tenantRes] = await Promise.all([
+    db.from("rooms").select("*").eq("id", parsed.data.roomId).eq("user_id", user.id).single(),
+    db.from("tenants").select("id, name, phone").eq("id", parsed.data.tenantId).eq("user_id", user.id).maybeSingle(),
+  ]);
+  const { data: room, error: roomErr } = roomRes;
   if (roomErr || !room) return c.json({ error: roomErr?.message || "Room not found" }, 404);
+  if (tenantRes.error || !tenantRes.data) {
+    return c.json({ error: "Khách thuê không tồn tại hoặc không thuộc quyền sở hữu." }, 404);
+  }
+  const ownedTenant = tenantRes.data;
 
   // Validate deposit and wallet requirement before any mutations
   const reservationAmount = reservation ? Number(reservation.amount || 0) : 0;
@@ -1669,17 +1692,14 @@ rentalRoutes.post("/contracts", async (c) => {
   }
 
 
-  // 3. Get services to create snapshot
+  // 3. Get services owned by this user to create snapshot
   const serviceIds = parsed.data.serviceIds ?? [];
+  let validServiceIds: string[] = [];
   let appliedServicesSnapshot: any[] = [];
   if (serviceIds.length > 0) {
     const { data: services, error: sErr } = await db.from("services").select("*").eq("user_id", user.id).in("id", serviceIds);
     if (!sErr && services) {
-      // Shared with the renewal path so the code paths cannot drift. The
-      // inline copy this replaces treated any "metered" service as electricity —
-      // and metered *water* has type "metered", so water was labelled
-      // electricity. The invoice screen then looked for a service with category
-      // "water", found none, and billed water at 0.
+      validServiceIds = services.map((s: any) => String(s.id));
       appliedServicesSnapshot = buildAppliedServicesSnapshot(services, {
         occupantCount: Number(parsed.data.occupantCount || room.num_people || 1),
         roomHasAc: Boolean(room.has_ac),
@@ -1707,9 +1727,9 @@ rentalRoutes.post("/contracts", async (c) => {
 
   if (contractErr) return c.json({ error: contractErr.message }, 400);
 
-  // 2. Link services to contract
-  if (serviceIds.length > 0) {
-    const csRows = serviceIds.map((sid) => ({ user_id: user.id, contract_id: contract.id, service_id: sid }));
+  // 2. Link verified owner services to contract
+  if (validServiceIds.length > 0) {
+    const csRows = validServiceIds.map((sid) => ({ user_id: user.id, contract_id: contract.id, service_id: sid }));
     await db.from("contract_services").insert(csRows);
   }
 
@@ -1718,14 +1738,12 @@ rentalRoutes.post("/contracts", async (c) => {
 
   // 4. Record Deposit in Deposits Management
   if (parsed.data.deposit > 0) {
-    const { data: tenant } = await db.from("tenants").select("name, phone").eq("id", parsed.data.tenantId).single();
-    
     const { error: depErr } = await insertDeposit(db, {
       user_id: user.id,
       room_id: parsed.data.roomId,
       contract_id: contract.id,
-      tenant_name: tenant?.name || "Khách thuê",
-      tenant_phone: tenant?.phone || "",
+      tenant_name: ownedTenant.name || "Khách thuê",
+      tenant_phone: ownedTenant.phone || "",
       amount: parsed.data.deposit,
       type: "contract",
       status: "active",
@@ -2302,8 +2320,17 @@ rentalRoutes.delete("/contracts/:id", async (c) => {
   const { error: deleteError } = await db.from("contracts").delete().eq("id", id).eq("user_id", user.id);
   if (deleteError) return c.json({ error: deleteError.message }, 400);
 
-  // Update room status to vacant
-  await db.from("rooms").update({ status: "vacant" }).eq("id", contract.room_id).eq("user_id", user.id);
+  // Only mark room vacant if no other active contract exists for that room
+  const { data: remainingActive } = await db
+    .from("contracts")
+    .select("id")
+    .eq("room_id", contract.room_id)
+    .eq("user_id", user.id)
+    .eq("status", "active")
+    .limit(1);
+  if (!remainingActive || remainingActive.length === 0) {
+    await db.from("rooms").update({ status: "vacant" }).eq("id", contract.room_id).eq("user_id", user.id);
+  }
 
   await logAuditAction(db, user.id, "contract_deleted", "contract", id, { roomId: contract.room_id });
 

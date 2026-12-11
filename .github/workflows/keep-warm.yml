@@ -29,7 +29,7 @@ jobs:
         run: |
           URL="${{ vars.BACKEND_HEALTH_URL }}"
           if [ -z "$URL" ]; then
-            URL="https://money-manager-xdem.onrender.com/health"
+            URL="https://trocare-api.vercel.app/health"
           fi
           echo "Pinging $URL"
           code=$(curl -sS -o /tmp/body.txt -w "%{http_code}" --max-time 90 "$URL" || echo "000")

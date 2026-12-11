@@ -44,9 +44,17 @@ export default function InvoiceDetailScreen() {
   const [sharingInvoice, setSharingInvoice] = useState(false);
   const [zaloSending, setZaloSending] = useState(false);
   const [reminding, setReminding] = useState(false);
+  const [merging, setMerging] = useState(false);
 
-  useEffect(() => {
+  const reloadInvoice = async () => {
+    const res = await apiGet<any>(`/invoices/${id}`);
+    setInvoice(res?.data ?? res);
+  };
+
+  const loadInvoiceDetail = React.useCallback(() => {
     if (!id) return;
+    setLoading(true);
+    setLoadError('');
     Promise.all([
       apiGet<any>(`/invoices/${id}`),
       apiGet<any>('/bank-config').catch(() => null),
@@ -58,6 +66,10 @@ export default function InvoiceDetailScreen() {
       .catch((error: any) => setLoadError(error?.message || 'Không thể tải chi tiết hóa đơn.'))
       .finally(() => setLoading(false));
   }, [id]);
+
+  useEffect(() => {
+    loadInvoiceDetail();
+  }, [loadInvoiceDetail]);
 
   const handleDelete = () => {
     Alert.alert('Xóa hóa đơn', 'Bạn có chắc chắn muốn xóa?', [
@@ -77,7 +89,7 @@ export default function InvoiceDetailScreen() {
       <DataErrorState
         title={loadError ? 'Chưa tải được hóa đơn' : 'Không tìm thấy hóa đơn'}
         message={loadError || 'Hóa đơn có thể đã bị xóa hoặc bạn không còn quyền truy cập.'}
-        onRetry={() => router.replace(`/invoice/${id}`)}
+        onRetry={loadInvoiceDetail}
       />
     </>
   );
@@ -87,7 +99,14 @@ export default function InvoiceDetailScreen() {
   const outstanding = Math.max(0, total - paid);
   // Part of this bill moved onto a later invoice: nothing left to collect here.
   const carriedAmount = Number(invoice.carried_forward_amount || 0);
-  const status = carriedAmount > 0
+  // Gộp hóa đơn: this bill went into a later one, or took over earlier ones.
+  const mergedInto = invoice.mergedInto ?? null;
+  const mergedFrom: any[] = invoice.mergedFrom ?? [];
+  const payVia = invoice.paymentInvoice ?? null;
+  const mergedTotal = mergedFrom.reduce((sum: number, m: any) => sum + Number(m.amount || 0), 0);
+  const status = mergedInto
+    ? (mergedInto.state === 'paid' ? 'paid' : 'carried_forward')
+    : carriedAmount > 0
     ? 'carried_forward'
     : paid >= total && (total > 0 || String(invoice.status || '').toLowerCase() === 'paid') ? 'paid' : paid > 0 ? 'partial' : 'sent';
   const items = invoice.items || [];
@@ -118,10 +137,60 @@ export default function InvoiceDetailScreen() {
       amount: Number(item.amount || 0),
     })),
     // Extra rows so the table adds up to its total.
-    ...(previousDebt > 0 ? [{ name: 'Nợ kỳ trước', detail: 'Cộng từ hóa đơn kỳ trước', amount: previousDebt }] : []),
+    ...(mergedFrom.length > 0
+      ? [
+          ...mergedFrom.map((m: any) => ({ name: 'Nợ cũ', detail: `Gộp từ HĐ T${m.month}/${m.year}`, amount: Number(m.amount || 0) })),
+          ...(mergedTotal > previousDebt + 0.5 ? [{ name: 'Trừ nợ cũ', detail: 'Tiền khách trả dư trước đó', amount: previousDebt - mergedTotal }] : []),
+        ]
+      : previousDebt > 0 ? [{ name: 'Nợ kỳ trước', detail: 'Cộng từ hóa đơn kỳ trước', amount: previousDebt }] : []),
     ...(previousCredit > 0 ? [{ name: 'Số dư', detail: 'Tiền trả dư kỳ trước', amount: -previousCredit }] : []),
-    ...(carriedAmount > 0 ? [{ name: 'Chuyển kỳ sau', detail: 'Cộng vào hóa đơn kỳ sau', amount: -carriedAmount }] : []),
+    ...(carriedAmount > 0
+      ? [{ name: mergedInto ? 'Đã gộp' : 'Chuyển kỳ sau', detail: mergedInto ? `Gộp vào HĐ T${mergedInto.month}/${mergedInto.year}` : 'Cộng vào hóa đơn kỳ sau', amount: -carriedAmount }]
+      : []),
   ];
+
+  const handleMerge = () => {
+    const target = invoice.mergeCandidate;
+    if (!target) return;
+    Alert.alert(
+      'Gộp hóa đơn',
+      `Gộp ${formatMoney(outstanding)} còn nợ vào hóa đơn T${target.month}/${target.year}? Khách chỉ cần quét QR của hóa đơn T${target.month}/${target.year} để trả cả hai.`,
+      [
+        { text: 'Hủy', style: 'cancel' },
+        { text: 'Gộp', onPress: async () => {
+          setMerging(true);
+          try {
+            await apiPost(`/invoices/${id}/merge`, { targetInvoiceId: target.id });
+            await reloadInvoice();
+            showSuccess(`Đã gộp vào hóa đơn T${target.month}/${target.year}.`);
+          } catch (e: any) {
+            showError(e?.message || 'Không gộp được hóa đơn.');
+          } finally {
+            setMerging(false);
+          }
+        } },
+      ],
+    );
+  };
+
+  const handleUnmerge = () => {
+    if (!mergedInto) return;
+    Alert.alert('Tách hóa đơn', `${formatMoney(mergedInto.amount)} sẽ quay về thu trên hóa đơn này.`, [
+      { text: 'Hủy', style: 'cancel' },
+      { text: 'Tách', style: 'destructive', onPress: async () => {
+        setMerging(true);
+        try {
+          await apiPost(`/invoices/${id}/unmerge`, {});
+          await reloadInvoice();
+          showSuccess('Đã tách hóa đơn.');
+        } catch (e: any) {
+          showError(e?.message || 'Không tách được hóa đơn.');
+        } finally {
+          setMerging(false);
+        }
+      } },
+    ]);
+  };
 
   const sharePaymentValue = async (label: string, value: string) => {
     if (!value) return;
@@ -211,7 +280,11 @@ export default function InvoiceDetailScreen() {
               <View style={styles.recipientCell}>
                 <Text style={styles.recipientLabel}>Trạng thái:</Text>
                 <Text style={[styles.statusText, (status === 'paid' || status === 'carried_forward') && styles.statusPaid]}>
-                  {status === 'carried_forward' ? 'Đã chuyển nợ sang kỳ sau' : status === 'paid' ? 'Đã thanh toán' : status === 'partial' ? 'Còn thiếu' : 'Chưa thanh toán'}
+                  {mergedInto
+                    ? mergedInto.state === 'paid'
+                      ? `Đã thanh toán (gộp HĐ T${mergedInto.month})`
+                      : `Đã gộp vào HĐ T${mergedInto.month}/${mergedInto.year}`
+                    : status === 'carried_forward' ? 'Đã chuyển nợ sang kỳ sau' : status === 'paid' ? 'Đã thanh toán' : status === 'partial' ? 'Còn thiếu' : 'Chưa thanh toán'}
                 </Text>
               </View>
             </View>
@@ -269,16 +342,84 @@ export default function InvoiceDetailScreen() {
                 ) : (
                   <View style={styles.receiptQrPlaceholder}>
                     <Ionicons name="qr-code-outline" size={30} color={Colors.textMuted} />
-                    <Text style={styles.qrPlaceholderText}>Chưa có QR</Text>
+                    <Text style={styles.qrPlaceholderText}>{mergedInto?.state === 'paid' ? 'Đã thanh toán' : 'Chưa có QR'}</Text>
                   </View>
                 )}
+                {payVia && pay.qrUrl ? (
+                  <Text style={styles.qrViaText}>QR của HĐ T{payVia.month}/{payVia.year} (đã gộp)</Text>
+                ) : null}
               </View>
             </View>
           </Card>
         </View>
 
+        {mergedInto && (
+          <Card style={styles.mergeCard}>
+            <View style={styles.mergeHeader}>
+              <Ionicons name="layers-outline" size={18} color={Colors.primary} />
+              <Text style={styles.mergeTitle}>Đã gộp {formatMoney(mergedInto.amount)} vào HĐ T{mergedInto.month}/{mergedInto.year}</Text>
+            </View>
+            <Text style={styles.mergeText}>
+              Khách quét QR của HĐ T{mergedInto.payVia?.month}/{mergedInto.payVia?.year} là trả luôn cả hai. Tiền về trừ nợ cũ trước, hóa đơn này tự chuyển sang "Đã thanh toán".
+            </Text>
+            <MergeProgress settled={mergedInto.settledAmount} amount={mergedInto.amount} />
+            <View style={styles.mergeLinks}>
+              <TouchableOpacity onPress={() => router.push(`/invoice/${mergedInto.id}`)}>
+                <Text style={styles.mergeLink}>Mở HĐ T{mergedInto.month}/{mergedInto.year}</Text>
+              </TouchableOpacity>
+              {invoice.unmerge?.allowed ? (
+                <TouchableOpacity onPress={handleUnmerge} disabled={merging}>
+                  <Text style={styles.mergeUnlink}>Tách ra</Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
+          </Card>
+        )}
+        {mergedFrom.length > 0 && (
+          <Card style={styles.mergeCard}>
+            <View style={styles.mergeHeader}>
+              <Ionicons name="layers-outline" size={18} color={Colors.primary} />
+              <Text style={styles.mergeTitle}>Hóa đơn đã gộp vào đây</Text>
+            </View>
+            {mergedFrom.map((m: any) => (
+              <TouchableOpacity key={m.id} style={styles.mergeRow} onPress={() => router.push(`/invoice/${m.id}`)}>
+                <Text style={styles.mergeLink}>HĐ T{m.month}/{m.year}</Text>
+                <Text style={styles.mergeAmount}>
+                  {formatMoney(m.amount)} · {m.state === 'paid' ? 'Đã trả' : m.state === 'partial' ? 'Trả một phần' : 'Chờ trả'}
+                </Text>
+              </TouchableOpacity>
+            ))}
+            <MergeProgress
+              settled={mergedFrom.reduce((sum: number, m: any) => sum + Number(m.settledAmount || 0), 0)}
+              amount={mergedTotal}
+            />
+          </Card>
+        )}
+
         {/* Actions */}
         <View style={styles.actions}>
+          {mergedInto && payVia && pay.amount > 0 && (
+            <Button
+              title={`Thu tiền trên HĐ T${payVia.month}/${payVia.year}`}
+              variant="success"
+              size="lg"
+              fullWidth
+              onPress={() => router.push(`/payment/new?invoice_id=${payVia.id}`)}
+              icon={<Ionicons name="cash-outline" size={18} color={Colors.textWhite} />}
+            />
+          )}
+          {!mergedInto && invoice.mergeCandidate && outstanding > 0 && (
+            <Button
+              title={`Gộp vào HĐ T${invoice.mergeCandidate.month}/${invoice.mergeCandidate.year}`}
+              variant="outline"
+              size="lg"
+              fullWidth
+              onPress={handleMerge}
+              loading={merging}
+              disabled={merging}
+              icon={<Ionicons name="layers-outline" size={18} color={Colors.textPrimary} />}
+            />
+          )}
           <Button
             title="Chia sẻ Zalo / Messenger"
             variant="outline"
@@ -330,6 +471,18 @@ export default function InvoiceDetailScreen() {
   );
 }
 
+function MergeProgress({ settled, amount }: { settled: number; amount: number }) {
+  const pct = amount > 0 ? Math.min(100, Math.round((Number(settled || 0) / amount) * 100)) : 100;
+  return (
+    <View style={{ marginTop: 8 }}>
+      <View style={styles.progressTrack}>
+        <View style={[styles.progressFill, { width: `${pct}%` }]} />
+      </View>
+      <Text style={styles.progressText}>Đã thu {formatMoney(settled)} / {formatMoney(amount)}</Text>
+    </View>
+  );
+}
+
 function PaymentLine({ label, value }: { label: string; value: string }) {
   return (
     <View style={styles.paymentLine}>
@@ -340,6 +493,19 @@ function PaymentLine({ label, value }: { label: string; value: string }) {
 }
 
 const styles = StyleSheet.create({
+  mergeCard: { padding: 14, borderRadius: 10, borderWidth: 1, borderColor: '#BFDBFE', backgroundColor: '#F5F9FF' },
+  mergeHeader: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  mergeTitle: { flex: 1, fontSize: 13, fontFamily: Typography.fontFamily.bold, color: '#111827' },
+  mergeText: { marginTop: 6, fontSize: 12, lineHeight: 17, fontFamily: Typography.fontFamily.medium, color: '#475569' },
+  mergeLinks: { marginTop: 10, flexDirection: 'row', justifyContent: 'space-between' },
+  mergeLink: { fontSize: 13, fontFamily: Typography.fontFamily.bold, color: Colors.primary },
+  mergeUnlink: { fontSize: 13, fontFamily: Typography.fontFamily.semibold, color: '#94A3B8' },
+  mergeRow: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#E2E8F0' },
+  mergeAmount: { fontSize: 12, fontFamily: Typography.fontFamily.semibold, color: '#334155' },
+  progressTrack: { height: 6, borderRadius: 3, backgroundColor: '#DBEAFE', overflow: 'hidden' },
+  progressFill: { height: 6, borderRadius: 3, backgroundColor: '#10B981' },
+  progressText: { marginTop: 4, fontSize: 11, fontFamily: Typography.fontFamily.medium, color: '#64748B' },
+  qrViaText: { marginTop: 4, maxWidth: 140, textAlign: 'center', fontSize: 10, fontFamily: Typography.fontFamily.semibold, color: Colors.primary },
   container: { flex: 1, backgroundColor: Colors.background },
   scroll: { padding: 12, paddingBottom: 40, gap: 12 },
   paperCard: { padding: 14, borderRadius: 8, backgroundColor: '#FFFEFB' },

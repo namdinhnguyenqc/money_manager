@@ -27,6 +27,9 @@ export async function invalidateOwnerOpsQueries(
 ) {
   const keys = uniqueKeys([
     ["owner", "dashboard-init"],
+    ["owner", "dashboard-summary"],
+    ["owner", "cashflow-summary"],
+    ["pending-billing"],
     ["owner", "boarding-houses"],
     ["owner", "rooms"],
     ["owner", "wallets"],

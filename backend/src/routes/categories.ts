@@ -61,6 +61,18 @@ categoriesRoutes.post("/", async (c) => {
   const parsed = await parseJson(c, createCategorySchema);
   if (!parsed.ok) return parsed.response;
 
+  const db = c.get("supabase");
+  const walletCheck = await db.from("wallets").select("id").eq("id", parsed.data.walletId).eq("user_id", user.id).maybeSingle();
+  if (walletCheck.error || !walletCheck.data) {
+    return c.json({ error: "Ví không tồn tại hoặc không thuộc quyền sở hữu." }, 404);
+  }
+  if (parsed.data.parentId) {
+    const parentCheck = await db.from("categories").select("id").eq("id", parsed.data.parentId).eq("user_id", user.id).maybeSingle();
+    if (parentCheck.error || !parentCheck.data) {
+      return c.json({ error: "Danh mục cha không tồn tại." }, 404);
+    }
+  }
+
   const payload = {
     user_id: user.id,
     name: parsed.data.name.trim(),
@@ -71,7 +83,6 @@ categoriesRoutes.post("/", async (c) => {
     parent_id: parsed.data.parentId ?? null,
   };
 
-  const db = c.get("supabase");
   const { data, error } = await db.from("categories").insert(payload).select("*").single();
   if (error) return c.json({ error: error.message }, 400);
   return c.json({ data }, 201);

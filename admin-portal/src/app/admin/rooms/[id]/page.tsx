@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { useParams } from "next/navigation";
 import { ArrowLeft, FileText, Receipt } from "lucide-react";
 import Badge from "@/components/ui/Badge";
 import Card from "@/components/ui/Card";
@@ -23,20 +24,23 @@ type RoomDetail = {
   invoices: Row[];
 };
 
-export default function AdminRoomDetailPage({ params }: { params: { id: string } }) {
+export default function AdminRoomDetailPage() {
+  const params = useParams<{ id: string }>();
+  const id = String(params?.id || "");
   const [detail, setDetail] = useState<RoomDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (!id) return;
     const load = async () => {
       try {
-        setDetail(await apiClient<RoomDetail>(`/admin/rooms/${params.id}`));
+        setDetail(await apiClient<RoomDetail>(`/admin/rooms/${encodeURIComponent(id)}`));
       } catch (err: any) {
         setError(err?.message || "Không thể tải phòng.");
       }
     };
     void load();
-  }, [params.id]);
+  }, [id]);
 
   if (error) return <Card className="border-red-200 bg-red-50 p-6 text-sm text-red-700">{error}</Card>;
   if (!detail) return <Card className="p-6 text-sm text-slate-500">Đang tải phòng...</Card>;

@@ -3,6 +3,8 @@
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { API_URL } from '@/lib/api'
+import { authFetch } from '@/utils/authFetch'
+import { getStoredAccessToken } from '@/utils/session'
 
 type Stats = {
   total: number
@@ -22,10 +24,9 @@ export default function SuperAdminReportsPage() {
   const [users, setUsers] = useState<User[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const token = typeof window !== 'undefined' ? localStorage.getItem('accessToken') : null
 
   const loadData = async () => {
-    if (!token) {
+    if (!getStoredAccessToken()) {
       window.location.href = '/login'
       return
     }
@@ -33,8 +34,8 @@ export default function SuperAdminReportsPage() {
     setError(null)
     try {
       const [statsRes, usersRes] = await Promise.all([
-        fetch(`${API_URL}/admin/stats`, { headers: { Authorization: `Bearer ${token}` } }),
-        fetch(`${API_URL}/admin/users?page=1&limit=100`, { headers: { Authorization: `Bearer ${token}` } }),
+        authFetch(`${API_URL}/admin/stats`),
+        authFetch(`${API_URL}/admin/users?page=1&limit=100`),
       ])
 
       if (!statsRes.ok) {

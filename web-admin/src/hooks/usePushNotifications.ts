@@ -2,7 +2,8 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { API_URL } from "@/lib/api";
-import { getStoredAccessToken } from "@/utils/session";
+import { authFetch } from "@/utils/authFetch";
+import { isDemoMode } from "@/utils/demoSession";
 
 type PermissionState = "default" | "granted" | "denied" | "unsupported";
 
@@ -21,27 +22,30 @@ export function usePushNotifications() {
     if (!isSupported) { setPermission("unsupported"); return; }
     setPermission(Notification.permission as PermissionState);
 
-    // Check if already subscribed or mock is active
-    if (typeof window !== "undefined" && (localStorage.getItem("demo_mode") === "true" || window.location.hostname.includes("vercel") || window.location.hostname.includes("localhost"))) {
+    // Only simulate push state in explicit client-only demo mode
+    if (isDemoMode()) {
       const mockSub = localStorage.getItem("push_subscribed") === "true";
       setSubscribed(mockSub);
       if (mockSub) setPermission("granted");
       return;
     }
 
-    navigator.serviceWorker.ready.then(async (reg) => {
-      const sub = await reg.pushManager.getSubscription();
-      setSubscribed(!!sub);
-    });
+    navigator.serviceWorker.ready
+      .then(async (reg) => {
+        const sub = await reg.pushManager.getSubscription();
+        setSubscribed(!!sub);
+      })
+      .catch(() => {
+        setSubscribed(false);
+      });
   }, [isSupported]);
 
   const subscribe = useCallback(async (): Promise<boolean> => {
     if (!isSupported) return false;
     setLoading(true);
     try {
-      // Mock toggle if in demo mode or vercel preview
-      if (typeof window !== "undefined" && (localStorage.getItem("demo_mode") === "true" || window.location.hostname.includes("vercel") || window.location.hostname.includes("localhost"))) {
-        await new Promise((resolve) => setTimeout(resolve, 300));
+      if (isDemoMode()) {
+        await new Promise((resolve) => setTimeout(resolve, 250));
         setPermission("granted");
         setSubscribed(true);
         localStorage.setItem("push_subscribed", "true");
@@ -65,21 +69,17 @@ export function usePushNotifications() {
         applicationServerKey: urlBase64ToUint8Array(publicKey).buffer as ArrayBuffer,
       });
 
-      // 4. Register subscription with backend
-      const token = getStoredAccessToken();
-      await fetch(`${API_URL}/push/subscribe`, {
+      // 4. Register subscription with backend via authFetch (supports token refresh)
+      const saveRes = await authFetch(`${API_URL}/push/subscribe`, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
         body: JSON.stringify(sub.toJSON()),
       });
+      if (!saveRes.ok) throw new Error("Failed to save push subscription");
 
       setSubscribed(true);
       return true;
     } catch (err: any) {
-      console.error("Push subscribe error:", err.message);
+      console.error("Push subscribe error:", err?.message || err);
       return false;
     } finally {
       setLoading(false);
@@ -87,8 +87,7 @@ export function usePushNotifications() {
   }, [isSupported]);
 
   const unsubscribe = useCallback(async (): Promise<void> => {
-    // Mock toggle if in demo mode or vercel preview
-    if (typeof window !== "undefined" && (localStorage.getItem("demo_mode") === "true" || window.location.hostname.includes("vercel") || window.location.hostname.includes("localhost"))) {
+    if (isDemoMode()) {
       setSubscribed(false);
       localStorage.removeItem("push_subscribed");
       return;
@@ -96,17 +95,15 @@ export function usePushNotifications() {
 
     const reg = await navigator.serviceWorker.ready;
     const sub = await reg.pushManager.getSubscription();
-    if (!sub) return;
+    if (!sub) {
+      setSubscribed(false);
+      return;
+    }
 
-    const token = getStoredAccessToken();
-    await fetch(`${API_URL}/push/subscribe`, {
+    await authFetch(`${API_URL}/push/subscribe`, {
       method: "DELETE",
-      headers: {
-        "Content-Type": "application/json",
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      },
       body: JSON.stringify({ endpoint: sub.endpoint }),
-    });
+    }).catch(() => {});
     await sub.unsubscribe();
     setSubscribed(false);
   }, []);

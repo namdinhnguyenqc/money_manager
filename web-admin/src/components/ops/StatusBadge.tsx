@@ -26,6 +26,8 @@ const STATUS_VARIANT: Record<string, BadgeVariant> = {
   ended: "neutral",
   disabled: "neutral",
   carried_forward: "primary",
+  merged: "warning",
+  merged_paid: "success",
 };
 
 // Keep original map exported for backwards compat
@@ -64,6 +66,8 @@ const STATUS_LABEL: Record<string, string> = {
   paid: "Đã thanh toán",
   partial: "Thanh toán một phần",
   carried_forward: "Đã chuyển sang kỳ sau",
+  merged: "Đã gộp, chờ thanh toán",
+  merged_paid: "Đã thanh toán (gộp)",
   // Deposit statuses
   holding: "Đã cọc giữ phòng",
   transferred: "Đã chuyển vào HĐ",

@@ -505,16 +505,20 @@ export default function FeedbackDetailClient({ reportId }: { reportId: string })
 
       {/* Lightbox Modal */}
       {activeImage && (
-        <div 
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Xem ảnh phóng to"
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-md cursor-zoom-out p-4 animate-in fade-in duration-200"
           onClick={() => setActiveImage(null)}
         >
-          <button 
+          <button
             type="button"
+            aria-label="Đóng xem ảnh"
             className="absolute top-6 right-6 text-white hover:text-slate-300 bg-white/10 hover:bg-white/20 p-3 rounded-full transition-all duration-200 shadow-lg cursor-pointer"
             onClick={() => setActiveImage(null)}
           >
-            <X size={24} />
+            <X size={24} aria-hidden="true" />
           </button>
           <img 
             src={activeImage} 

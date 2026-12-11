@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { X, Trash2, Plus, PauseCircle, PlayCircle } from "lucide-react";
 import {
@@ -109,15 +109,17 @@ export default function RoomEditModal({
       >
         <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
           <h2 id="room-edit-title" className="text-xl font-bold text-slate-900">Phòng {room.name}</h2>
-          <button
+          <Button
             type="button"
+            variant="ghost"
+            size="sm"
             disabled={saving}
             onClick={onClose}
             aria-label="Đóng"
-            className="rounded-lg bg-slate-100 p-2 text-slate-500 transition-colors hover:bg-slate-200"
+            className="w-8 px-0 bg-slate-100 hover:bg-slate-200"
           >
             <X size={18} />
-          </button>
+          </Button>
         </div>
 
         <div className="flex gap-1 border-b border-slate-200 px-6 pt-3">
@@ -315,13 +317,15 @@ function RoomServicesSection({ roomId }: { roomId: string }) {
                     </span>
                   </td>
                   <td className="px-4 py-3 text-right">
-                    <button
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
                       onClick={() => handleToggleService(rs)}
-                      className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-slate-500 hover:bg-slate-100"
+                      icon={rs.status === "active" ? <PauseCircle size={14} /> : <PlayCircle size={14} />}
                     >
-                      {rs.status === "active" ? <PauseCircle size={14} /> : <PlayCircle size={14} />}
                       {rs.status === "active" ? "Ngưng" : "Bật lại"}
-                    </button>
+                    </Button>
                   </td>
                 </tr>
               );
@@ -363,7 +367,7 @@ function RoomServicesSection({ roomId }: { roomId: string }) {
           <div role="dialog" aria-modal="true" className="w-full max-w-md rounded-xl bg-white p-5 shadow-xl sm:p-6">
             <div className="mb-5 flex items-start justify-between gap-4">
               <h2 className="text-xl font-bold text-slate-950">Thêm dịch vụ vào phòng</h2>
-              <button type="button" onClick={() => setAddServiceOpen(false)} aria-label="Đóng" className="rounded-lg p-2 text-slate-500 hover:bg-slate-100"><X size={18} /></button>
+              <Button type="button" variant="ghost" size="sm" onClick={() => setAddServiceOpen(false)} aria-label="Đóng" className="w-8 px-0"><X size={18} /></Button>
             </div>
             <form onSubmit={handleAddService} className="space-y-4">
               <div>
@@ -401,7 +405,7 @@ function RoomServicesSection({ roomId }: { roomId: string }) {
           <div role="dialog" aria-modal="true" className="w-full max-w-md rounded-xl bg-white p-5 shadow-xl sm:p-6">
             <div className="mb-5 flex items-start justify-between gap-4">
               <h2 className="text-xl font-bold text-slate-950">Thêm phí phát sinh</h2>
-              <button type="button" onClick={() => setAddFeeOpen(false)} aria-label="Đóng" className="rounded-lg p-2 text-slate-500 hover:bg-slate-100"><X size={18} /></button>
+              <Button type="button" variant="ghost" size="sm" onClick={() => setAddFeeOpen(false)} aria-label="Đóng" className="w-8 px-0"><X size={18} /></Button>
             </div>
             <form onSubmit={handleAddFee} className="space-y-4">
               <div>

@@ -41,10 +41,14 @@ const syncedQueryKeys = [
   ["owner", "wallets"],
   ["owner", "settings"],
   ["owner", "dashboard-init"],
+  ["owner", "dashboard-summary"],
+  ["owner", "cashflow-summary"],
+  ["pending-billing"],
 ] as const;
 
 export default function QueryProvider({ children }: { children: React.ReactNode }) {
   const [client] = useState(
+    () =>
       new QueryClient({
         defaultOptions: {
           queries: {
@@ -55,7 +59,7 @@ export default function QueryProvider({ children }: { children: React.ReactNode 
             refetchOnMount: false,
           },
         },
-      })
+      }),
   );
 
   useEffect(() => {
@@ -65,7 +69,7 @@ export default function QueryProvider({ children }: { children: React.ReactNode 
     const handleStorage = (event: StorageEvent) => {
       if (event.key !== CACHE_SYNC_KEY || !event.newValue) return;
       syncedQueryKeys.forEach((queryKey) => {
-        client.invalidateQueries({ queryKey: [...queryKey], refetchType: "all" });
+        client.invalidateQueries({ queryKey: [...queryKey], refetchType: "active" });
       });
     };
 

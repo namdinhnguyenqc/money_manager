@@ -89,7 +89,14 @@ async function fetchSingleUrlWithTimeout(url: string, init: RequestInit): Promis
     if (err?.name === 'AbortError') {
       throw new ApiClientError(getTimeoutMessage(url), 0, { code: 'NETWORK_TIMEOUT' });
     }
-    throw err;
+    if (err instanceof ApiClientError) {
+      throw err;
+    }
+    throw new ApiClientError(
+      err?.message || 'Không thể kết nối máy chủ. Vui lòng kiểm tra mạng.',
+      0,
+      { code: 'NETWORK_ERROR' }
+    );
   } finally {
     clearTimeout(timeout);
   }
@@ -110,7 +117,9 @@ async function fetchWithTimeout(url: string, init: RequestInit): Promise<Respons
         /network request failed|failed to fetch|failed to connect/i.test(String(err?.message || ''));
 
       if (!canRetry) throw err;
-      console.warn('[API] Network request failed, trying fallback URL if available:', candidateUrl, err?.message);
+      if (__DEV__) {
+        console.warn('[API] Network request failed, trying fallback URL if available:', candidateUrl, err?.message);
+      }
     }
   }
 
@@ -126,21 +135,22 @@ export function setAuthEventListener(listener: AuthEventListener) {
 }
 
 // ─── Token Refresh ───
-let refreshPromise: Promise<boolean> | null = null;
+type RefreshResult = 'ok' | 'auth_failed' | 'network_error';
+let refreshPromise: Promise<RefreshResult> | null = null;
 
-async function tryRefreshToken(): Promise<boolean> {
+async function tryRefreshToken(): Promise<RefreshResult> {
   if (refreshPromise) {
-    console.log('[Token Refresh] Reusing existing refresh promise');
+    if (__DEV__) console.log('[Token Refresh] Reusing existing refresh promise');
     return refreshPromise;
   }
 
-  refreshPromise = (async () => {
+  refreshPromise = (async (): Promise<RefreshResult> => {
     try {
-      console.log('[Token Refresh] Starting tenant token refresh flow...');
+      if (__DEV__) console.log('[Token Refresh] Starting tenant token refresh flow...');
       const rt = await getRefreshToken();
       if (!rt) {
-        console.warn('[Token Refresh] No refresh token found in SecureStore');
-        return false;
+        if (__DEV__) console.warn('[Token Refresh] No refresh token found in SecureStore');
+        return 'auth_failed';
       }
 
       // Use /tenant-auth/refresh for tenant app
@@ -153,29 +163,32 @@ async function tryRefreshToken(): Promise<boolean> {
         body: JSON.stringify({ refreshToken: rt }),
       });
 
-      console.log(`[Token Refresh] Tenant Refresh API response status: ${res.status}`);
+      if (__DEV__) console.log(`[Token Refresh] Tenant Refresh API response status: ${res.status}`);
 
       if (!res.ok) {
         const errorData = await res.json().catch(() => ({}));
-        console.error('[Token Refresh] Tenant refresh request failed:', errorData);
-        return false;
+        if (__DEV__) console.error('[Token Refresh] Tenant refresh request failed:', errorData);
+        if (res.status === 400 || res.status === 401 || res.status === 403) {
+          return 'auth_failed';
+        }
+        return 'network_error';
       }
 
       const data = await res.json();
       if (data?.accessToken) {
-        console.log('[Token Refresh] Tenant token refreshed successfully!');
+        if (__DEV__) console.log('[Token Refresh] Tenant token refreshed successfully!');
         await Promise.all([
           setAccessToken(data.accessToken),
           data?.refreshToken ? setRefreshToken(data.refreshToken) : Promise.resolve(),
         ]);
-        if (data?.refreshToken) console.log('[Token Refresh] New tenant refresh token saved.');
-        return true;
+        if (__DEV__ && data?.refreshToken) console.log('[Token Refresh] New tenant refresh token saved.');
+        return 'ok';
       }
-      console.error('[Token Refresh] Response did not contain accessToken:', data);
-      return false;
+      if (__DEV__) console.error('[Token Refresh] Response did not contain accessToken:', data);
+      return 'network_error';
     } catch (err) {
-      console.error('[Token Refresh] Exception during tenant token refresh:', err);
-      return false;
+      if (__DEV__) console.error('[Token Refresh] Exception during tenant token refresh:', err);
+      return 'network_error';
     } finally {
       refreshPromise = null;
     }
@@ -224,15 +237,20 @@ async function request<T>(path: string, method: HttpMethod, body?: any, options:
 
   // Handle 401 — try token refresh once
   if (res.status === 401 && retry) {
-    const refreshed = await tryRefreshToken();
-    if (refreshed) {
+    const refreshResult = await tryRefreshToken();
+    if (refreshResult === 'ok') {
       return request<T>(path, method, body, { ...options, retry: false });
+    }
+    if (refreshResult === 'network_error') {
+      throw new ApiClientError('Không thể kết nối máy chủ để làm mới phiên đăng nhập.', 0, {
+        code: 'NETWORK_ERROR',
+      });
     }
     authEventListener?.('logout');
     throw new ApiClientError('Unauthorized', 401);
   }
 
-  if (res.status === 401) {
+  if (res.status === 401 && options.auth !== false) {
     authEventListener?.('logout');
     throw new ApiClientError('Unauthorized', res.status);
   }
@@ -253,8 +271,8 @@ async function request<T>(path: string, method: HttpMethod, body?: any, options:
 }
 
 // ─── Public API Methods ───
-export async function apiGet<T>(path: string): Promise<T> {
-  return request<T>(path, 'GET');
+export async function apiGet<T>(path: string, options?: RequestOptions): Promise<T> {
+  return request<T>(path, 'GET', undefined, options);
 }
 
 export async function apiPost<T>(path: string, body: any, options?: RequestOptions): Promise<T> {
@@ -269,6 +287,6 @@ export async function apiPut<T>(path: string, body: any, options?: RequestOption
   return request<T>(path, 'PUT', body, options);
 }
 
-export async function apiDelete<T>(path: string): Promise<T> {
-  return request<T>(path, 'DELETE');
+export async function apiDelete<T>(path: string, options?: RequestOptions): Promise<T> {
+  return request<T>(path, 'DELETE', undefined, options);
 }

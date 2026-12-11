@@ -33,6 +33,7 @@ const LABELS: Record<string, Record<string, string>> = {
     sent: 'Chưa thanh toán',
     overdue: 'Quá hạn',
     draft: 'Bản nháp',
+    merged: 'Đã gộp HĐ sau',
   },
   contract: {
     active: 'Đang thuê',

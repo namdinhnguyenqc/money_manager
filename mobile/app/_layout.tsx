@@ -117,6 +117,13 @@ export default function RootLayout() {
   useEffect(() => {
     let active = true;
     const openNotification = async (response: Notifications.NotificationResponse) => {
+      const state = useAuthStore.getState();
+      const canOpen =
+        state.isAuthenticated &&
+        state.isProfileCompleted &&
+        state.approvalStatus === 'ACTIVE' &&
+        state.onboardingStep === 'DONE';
+      if (!canOpen) return;
       const shouldOpen = await consumeNotificationResponseOnce(response).catch(() => false);
       if (!active || !shouldOpen) return;
       const data = response.notification.request.content.data as Record<string, unknown>;

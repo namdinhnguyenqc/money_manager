@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import "./landing.css";
 import LandingPageClient from "./LandingPageClient";
 
 const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || "https://trocare-production.vercel.app";
@@ -84,7 +85,7 @@ export default function LandingPage() {
     <>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(schema) }}
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(schema).replace(/</g, "\\u003c") }}
       />
       <LandingPageClient />
     </>

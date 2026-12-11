@@ -10,6 +10,13 @@ export default function robots(): MetadataRoute.Robots {
       disallow: [
         "/admin",
         "/owner",
+        "/contracts",
+        "/invoices",
+        "/deposits",
+        "/payments",
+        "/rooms",
+        "/facilities",
+        "/settings",
         "/login",
         "/complete-profile",
         "/pending-approval",

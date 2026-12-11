@@ -2,7 +2,7 @@
  * TrọCare Tenant Mobile — Root Layout
  */
 
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Stack, useRouter, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { View, ActivityIndicator, StyleSheet } from 'react-native';
@@ -20,20 +20,28 @@ import { useAuthStore } from '@/store/authStore';
 import { setAuthEventListener } from '@/lib/api';
 import Colors from '@/constants/Colors';
 
-SplashScreen.preventAutoHideAsync();
+SplashScreen.preventAutoHideAsync().catch(() => {});
 
 export default function RootLayout() {
   const router = useRouter();
   const segments = useSegments();
-  const { isAuthenticated, isLoading, isHydrated, hydrate, logout } = useAuthStore();
+  const { isAuthenticated, isHydrated, hydrate, logout } = useAuthStore();
+  const [fontTimedOut, setFontTimedOut] = useState(false);
 
-  const [fontsLoaded] = useFonts({
+  const [fontsLoaded, fontError] = useFonts({
     Inter_400Regular,
     Inter_500Medium,
     Inter_600SemiBold,
     Inter_700Bold,
     Inter_800ExtraBold,
   });
+
+  useEffect(() => {
+    const timer = setTimeout(() => setFontTimedOut(true), 4000);
+    return () => clearTimeout(timer);
+  }, []);
+
+  const fontsReady = fontsLoaded || Boolean(fontError) || fontTimedOut;
 
   useEffect(() => {
     hydrate();
@@ -49,13 +57,13 @@ export default function RootLayout() {
   }, [router, logout]);
 
   useEffect(() => {
-    if (fontsLoaded && isHydrated) {
-      SplashScreen.hideAsync();
+    if (fontsReady && isHydrated) {
+      SplashScreen.hideAsync().catch(() => {});
     }
-  }, [fontsLoaded, isHydrated]);
+  }, [fontsReady, isHydrated]);
 
   useEffect(() => {
-    if (!fontsLoaded || !isHydrated) return;
+    if (!fontsReady || !isHydrated) return;
 
     const segs = segments as string[];
     const inAuthGroup = segs[0] === '(auth)';
@@ -65,9 +73,9 @@ export default function RootLayout() {
     } else if (isAuthenticated && inAuthGroup) {
       router.replace('/(tabs)');
     }
-  }, [isAuthenticated, segments, fontsLoaded, isHydrated, router]);
+  }, [isAuthenticated, segments, fontsReady, isHydrated, router]);
 
-  if (!fontsLoaded || !isHydrated) {
+  if (!fontsReady || !isHydrated) {
     return (
       <View style={styles.loading}>
         <ActivityIndicator size="large" color={Colors.primary} />

@@ -10,12 +10,14 @@ export function logPerfEvent(event: string, fields: PerfFields = {}) {
   const startedAt = startKey ? marks.get(startKey) : undefined;
   if (event.endsWith("_START")) marks.set(event, now);
 
-  console.log(JSON.stringify({
-    event,
-    appMs: now - appStartedAt,
-    ...(startedAt !== undefined ? { durationMs: now - startedAt } : {}),
-    ...fields,
-  }));
+  if (__DEV__) {
+    console.log(JSON.stringify({
+      event,
+      appMs: now - appStartedAt,
+      ...(startedAt !== undefined ? { durationMs: now - startedAt } : {}),
+      ...fields,
+    }));
+  }
 }
 
 export function markAppStart() {

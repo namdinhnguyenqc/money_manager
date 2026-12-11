@@ -137,9 +137,9 @@ export default function BulkInvoiceModal({ isOpen, onClose, onSuccess, pendingRo
             >
               Nhập từ ảnh đồng hồ
             </Button>
-            <button onClick={onClose} className="p-2 hover:bg-slate-200 rounded-full transition-colors">
+            <Button type="button" variant="ghost" size="sm" aria-label="Đóng" onClick={onClose} className="w-8 px-0 rounded-full">
               <X size={20} className="text-slate-500" />
-            </button>
+            </Button>
           </div>
         </div>
 
@@ -203,7 +203,7 @@ export default function BulkInvoiceModal({ isOpen, onClose, onSuccess, pendingRo
                           ))}
                           {draft.previousDebt > 0 && (
                             <div className="flex items-center justify-between gap-3 text-[11px] text-amber-700">
-                              <span>Nợ kỳ trước</span>
+                              <span>Gộp nợ {draft.mergeSources?.length ? draft.mergeSources.map((m) => `T${m.month}`).join(", ") : "kỳ trước"}</span>
                               <span className="font-semibold whitespace-nowrap">{formatMoney(draft.previousDebt)}</span>
                             </div>
                           )}

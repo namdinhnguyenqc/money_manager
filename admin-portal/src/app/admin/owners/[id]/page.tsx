@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { useParams } from "next/navigation";
 import { ArrowLeft, Building2, FileText, Home, Receipt, Users } from "lucide-react";
 import Badge from "@/components/ui/Badge";
 import Card from "@/components/ui/Card";
@@ -35,16 +36,19 @@ function SummaryCard({ label, value, icon }: { label: string; value: number; ico
   );
 }
 
-export default function AdminOwnerDetailPage({ params }: { params: { id: string } }) {
+export default function AdminOwnerDetailPage() {
+  const params = useParams<{ id: string }>();
+  const id = String(params?.id || "");
   const [detail, setDetail] = useState<OwnerDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (!id) return;
     const load = async () => {
       try {
         setLoading(true);
-        setDetail(await apiClient<OwnerDetail>(`/admin/owners/${params.id}`));
+        setDetail(await apiClient<OwnerDetail>(`/admin/owners/${encodeURIComponent(id)}`));
       } catch (err: any) {
         setError(err?.message || "Không thể tải chi tiết chủ trọ.");
       } finally {
@@ -52,7 +56,7 @@ export default function AdminOwnerDetailPage({ params }: { params: { id: string 
       }
     };
     void load();
-  }, [params.id]);
+  }, [id]);
 
   const propertyMap = useMemo(
     () => new Map((detail?.properties || []).map((property) => [property.id, property])),

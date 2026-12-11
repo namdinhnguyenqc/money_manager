@@ -4,15 +4,14 @@ import React, { useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
   Users, Home, Wallet, AlertCircle, Building2,
-  FileText, ArrowRight, Plus, Zap, Droplet, ChevronRight,
+  FileText, Plus, ChevronRight,
   CalendarDays, ChevronLeft, BarChart3, Clock, PieChart, ArrowDownLeft,
-  CheckCircle2, ArrowUpRight, ShieldCheck, Phone, Send, Sparkles
+  ArrowUpRight, Send
 } from 'lucide-react';
-import { formatMoney, normalizeRoomStatus } from '@/lib/rentalOps';
+import { formatMoney } from '@/lib/rentalOps';
 import RBACGuard from '@/components/RBACGuard';
 import { useOwnerDashboardInit, useOwnerCashflowSummary, useOwnerDashboardSummary, OwnerDashboardInit } from '@/hooks/useOwnerData';
 import OwnerOnboardingGuide from '@/components/owner/OwnerOnboardingGuide';
-import PageHeader from '@/components/ui/PageHeader';
 import Button from '@/components/ui/Button';
 import PageContainer from "@/components/ui/PageContainer";
 import { getStoredSessionUser } from '@/utils/session';
@@ -59,9 +58,8 @@ export default function OwnerDashboard() {
 
   const activeData = dashboardQuery.data ?? cachedData;
 
-  const rooms = activeData?.rooms ?? [];
-  const transactions = activeData?.transactions ?? [];
-  const invoices = activeData?.invoices ?? [];
+  const transactions = useMemo(() => activeData?.transactions ?? [], [activeData?.transactions]);
+  const invoices = useMemo(() => activeData?.invoices ?? [], [activeData?.invoices]);
 
   const now = new Date();
   const curM = now.getMonth(), curY = now.getFullYear();
@@ -76,17 +74,6 @@ export default function OwnerDashboard() {
     const t = setTimeout(() => setSlowLoad(true), 8000);
     return () => clearTimeout(t);
   }, [dashboardQuery.isLoading]);
-
-  // Keep stats for current vacancy & occupancy
-  const stats = useMemo(() => {
-    const total = rooms.length;
-    const occupied = rooms.filter(r => normalizeRoomStatus(r) === 'occupied').length;
-    const vacant = rooms.filter(r => normalizeRoomStatus(r) === 'vacant').length;
-    const reserved = rooms.filter(r => normalizeRoomStatus(r) === 'reserved').length;
-    const maintenance = rooms.filter(r => normalizeRoomStatus(r) === 'maintenance').length;
-    const occupancyRate = total > 0 ? Math.round((occupied / total) * 100) : 0;
-    return { total, occupied, vacant, reserved, maintenance, occupancyRate };
-  }, [rooms]);
 
   // Historical monthly income/expense comes from a dedicated, DB-aggregated
   // endpoint (not the `transactions` array above, which /dashboard-init
@@ -108,20 +95,6 @@ export default function OwnerDashboard() {
     [cashflowMonths]);
 
   const isCurrentPeriod = selectedPeriod.month === curM + 1 && selectedPeriod.year === curY;
-
-  // Financial details calculated dynamically based on selectedPeriod
-  const selectedPeriodFinancial = useMemo(() => {
-    const current = findBucket(selectedPeriod.month, selectedPeriod.year);
-    const income = current?.income ?? 0;
-    const expense = current?.expense ?? 0;
-
-    const prevM = selectedPeriod.month === 1 ? 12 : selectedPeriod.month - 1;
-    const prevY = selectedPeriod.month === 1 ? selectedPeriod.year - 1 : selectedPeriod.year;
-    const prevIncome = findBucket(prevM, prevY)?.income ?? 0;
-    const incomeChange = prevIncome > 0 ? Math.round(((income - prevIncome) / prevIncome) * 100) : null;
-
-    return { income, expense, profit: income - expense, incomeChange };
-  }, [findBucket, selectedPeriod]);
 
   const financial = useMemo(() => {
     const current = findBucket(selectedPeriod.month, selectedPeriod.year);
@@ -156,28 +129,6 @@ export default function OwnerDashboard() {
   const thisMonthInvoices = useMemo(() => {
     return invoices.filter(inv => inv.month === selectedPeriod.month && inv.year === selectedPeriod.year);
   }, [invoices, selectedPeriod]);
-
-  // Revenue composition and cash-flow use the same source of truth: actual
-  // transactions posted in the selected period. The API allocates an invoice
-  // payment proportionally across rent and services, including partial payments.
-  const utilities = useMemo(() => {
-    const composition = findBucket(selectedPeriod.month, selectedPeriod.year)?.composition;
-    const rent = Number(composition?.rent || 0);
-    const electricity = Number(composition?.electricity || 0);
-    const water = Number(composition?.water || 0);
-    const other = Number(composition?.other || 0);
-    const total = rent + electricity + water + other;
-    return { rent, electricity, water, other, total };
-  }, [findBucket, selectedPeriod]);
-
-  // Rent potential
-  const actualRent = useMemo(() => {
-    return utilities.rent;
-  }, [utilities.rent]);
-
-  const revParValue = useMemo(() => {
-    return rooms.length > 0 ? Math.round(actualRent / rooms.length) : 0;
-  }, [actualRent, rooms.length]);
 
   // Donut/Collection Data
   const collectionChartData = useMemo(() => {
@@ -215,11 +166,6 @@ export default function OwnerDashboard() {
   const recentTx = useMemo(() =>
     [...transactions].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 3),
     [transactions]);
-
-  // Expense ratio %
-  const expenseRatio = useMemo(() => {
-    return selectedPeriodFinancial.income > 0 ? Math.min(100, Math.round((selectedPeriodFinancial.expense / selectedPeriodFinancial.income) * 100)) : 0;
-  }, [selectedPeriodFinancial]);
 
   // Error page: Only trigger if no cached data is available to fall back to
   if (dashboardQuery.isError && !activeData) return (
@@ -376,7 +322,6 @@ export default function OwnerDashboard() {
                 months={financial.months}
                 maxVal={financial.maxVal}
                 selected={selectedPeriod}
-                onSelect={(month, year) => setSelectedPeriod({ month, year })}
               />
             ) : (
               <div className="mt-6 flex flex-1 flex-col items-center justify-center gap-1.5 py-16 text-center">
@@ -717,12 +662,11 @@ function niceAxisMax(value: number) {
 type ChartMonth = { label: string; month: number; year: number; rev: number; exp: number };
 
 function CashflowChart({
-  months, maxVal, selected, onSelect,
+  months, maxVal, selected,
 }: {
   months: ChartMonth[];
   maxVal: number;
   selected: { month: number; year: number };
-  onSelect: (month: number, year: number) => void;
 }) {
   const [hovered, setHovered] = useState<number | null>(null);
   const axisMax = niceAxisMax(maxVal);
@@ -779,8 +723,8 @@ function CashflowChart({
             <path d={lineFor("rev")} fill="none" stroke="#2563EB" strokeWidth="1.75" vectorEffect="non-scaling-stroke" strokeLinejoin="round" strokeLinecap="round" />
           </svg>
 
-          {/* dots + hit areas: one column per month, so hovering or clicking
-              anywhere in the column targets that month the way the bars did. */}
+          {/* Hover-only guide columns. The chart is informational and has no
+              drill-down action, so the plot never advertises clickability. */}
           {months.map((m, i) => {
             const rev = pointAt(i, m.rev);
             const exp = pointAt(i, m.exp);
@@ -788,14 +732,12 @@ function CashflowChart({
             return (
               <div
                 key={`${m.year}-${m.month}`}
-                className="absolute top-0 h-full cursor-pointer"
-                // Columns are spaced 100/(n-1)% apart, so they must be that wide to
-                // tile the plot edge to edge — sizing them 100/n% left gaps the
-                // pointer fell through, and the tooltip never opened there.
+                className="absolute top-0 h-full cursor-default"
+                // Columns are spaced 100/(n-1)% apart, so they must be that wide
+                // to tile the plot edge to edge for reliable hover tooltips.
                 style={{ left: `${rev.x}%`, width: `${100 / Math.max(1, months.length - 1)}%`, transform: "translateX(-50%)" }}
                 onMouseEnter={() => setHovered(i)}
                 onMouseLeave={() => setHovered(null)}
-                onClick={() => onSelect(m.month, m.year)}
                 title={`Kỳ T${m.month}/${m.year}: Thu ${formatMoney(m.rev)} | Chi ${formatMoney(m.exp)}`}
               >
                 {isActive && <span className="absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-slate-200" />}

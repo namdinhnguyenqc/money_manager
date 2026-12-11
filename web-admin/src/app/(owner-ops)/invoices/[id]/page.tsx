@@ -3,8 +3,8 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { ArrowLeft, Check, Copy, Wallet, Trash2, History, PlusCircle, X } from "lucide-react";
-import { Invoice, Transaction, invoicePaymentView, formatMoney, loadInvoice, normalizeInvoiceStatus, loadTransactionsByInvoice, addInvoiceItem } from "@/lib/rentalOps";
+import { ArrowLeft, Check, Copy, Wallet, Trash2, History, PlusCircle, X, Layers, Unlink } from "lucide-react";
+import { Invoice, Transaction, invoicePaymentView, formatMoney, loadInvoice, normalizeInvoiceStatus, loadTransactionsByInvoice, addInvoiceItem, mergeInvoice, unmergeInvoice, mergeStateLabel, type MergeState } from "@/lib/rentalOps";
 import { apiDelete } from "@/utils/apiClient";
 import { useToast } from "@/components/ui/Toast";
 import Button from "@/components/ui/Button";
@@ -33,6 +33,7 @@ export default function InvoiceDetailPage() {
   const [addFeeOpen, setAddFeeOpen] = useState(false);
   const [feeForm, setFeeForm] = useState<{ name: string; amount: string; note: string; sign: FeeSign }>({ name: "", amount: "", note: "", sign: "charge" });
   const [savingFee, setSavingFee] = useState(false);
+  const [merging, setMerging] = useState(false);
   const cardRef = useRef<HTMLDivElement>(null);
 
   const loadInvoiceOnly = async () => {
@@ -86,6 +87,10 @@ export default function InvoiceDetailPage() {
   const carriedAmount = Number(invoice.carried_forward_amount || 0);
   const carriedTo = invoice.carriedTo;
   const isCarriedForward = carriedAmount > 0 || (Boolean(invoice.carriedForward) && !isPaid);
+  // Gộp hóa đơn: this bill went into a later one, or took over earlier ones.
+  const mergedInto = invoice.mergedInto ?? null;
+  const mergedFrom = invoice.mergedFrom ?? [];
+  const payVia = invoice.paymentInvoice ?? null;
 
   // Account, amount and QR come from the server, the same on every screen.
   const pay = invoicePaymentView(invoice);
@@ -97,12 +102,20 @@ export default function InvoiceDetailPage() {
   const previousCredit = Number((invoice as any).previous_credit || 0);
   const currentPayable = Math.max(0, total + carriedAmount - previousDebt + previousCredit);
   // Rows that make the table add up to its total, not just the line items.
+  const mergedTotal = mergedFrom.reduce((sum, m) => sum + m.amount, 0);
+  const debtRows = mergedFrom.length > 0
+    ? [
+        ...mergedFrom.map((m) => ({ name: "Nợ cũ", detail: `Gộp từ hóa đơn T${m.month}/${m.year}`, amount: m.amount })),
+        // Tenant credit that already covered part of the old debt.
+        ...(mergedTotal > previousDebt + 0.5 ? [{ name: "Trừ nợ cũ", detail: "Tiền khách trả dư trước đó", amount: previousDebt - mergedTotal }] : []),
+      ]
+    : previousDebt > 0 ? [{ name: "Nợ kỳ trước", detail: "Cộng từ hóa đơn kỳ trước", amount: previousDebt }] : [];
   const tableRows = [
     ...invoiceRows,
-    ...(previousDebt > 0 ? [{ name: "Nợ kỳ trước", detail: "Cộng từ hóa đơn kỳ trước", amount: previousDebt }] : []),
+    ...debtRows,
     ...(previousCredit > 0 ? [{ name: "Số dư", detail: "Tiền trả dư kỳ trước", amount: -previousCredit }] : []),
     ...(carriedAmount > 0
-      ? [{ name: "Chuyển kỳ sau", detail: carriedTo ? `Sang hóa đơn T${carriedTo.month}/${carriedTo.year}` : "Sang hóa đơn kỳ sau", amount: -carriedAmount }]
+      ? [{ name: mergedInto ? "Đã gộp" : "Chuyển kỳ sau", detail: carriedTo ? `Gộp vào hóa đơn T${carriedTo.month}/${carriedTo.year}` : "Sang hóa đơn kỳ sau", amount: -carriedAmount }]
       : []),
   ];
 
@@ -173,14 +186,49 @@ export default function InvoiceDetailPage() {
     }
   };
 
-  const statusLabel = isCarriedForward
+  const handleMerge = async () => {
+    const target = invoice.mergeCandidate;
+    if (!target) return;
+    if (!confirm(`Gộp ${formatMoney(outstanding)} còn nợ của hóa đơn này vào hóa đơn T${target.month}/${target.year}?\nKhách chỉ cần quét QR của hóa đơn T${target.month}/${target.year} để trả cả hai.`)) return;
+    setMerging(true);
+    try {
+      await mergeInvoice(String(invoice.id), target.id);
+      await loadInvoiceOnly();
+      showToast(`Đã gộp vào hóa đơn T${target.month}/${target.year}.`, "success");
+    } catch (err: any) {
+      showToast(err?.message || "Không gộp được hóa đơn.", "error");
+    } finally {
+      setMerging(false);
+    }
+  };
+
+  const handleUnmerge = async () => {
+    if (!mergedInto) return;
+    if (!confirm(`Tách hóa đơn này khỏi hóa đơn T${mergedInto.month}/${mergedInto.year}?\n${formatMoney(mergedInto.amount)} sẽ quay về thu trên hóa đơn này.`)) return;
+    setMerging(true);
+    try {
+      await unmergeInvoice(String(invoice.id));
+      await loadInvoiceOnly();
+      showToast("Đã tách hóa đơn.", "success");
+    } catch (err: any) {
+      showToast(err?.message || "Không tách được hóa đơn.", "error");
+    } finally {
+      setMerging(false);
+    }
+  };
+
+  const statusLabel = mergedInto
+    ? mergeStateLabel(mergedInto)
+    : isCarriedForward
     ? "Đã chuyển nợ sang kỳ sau"
     : isPaid
       ? "Đã thanh toán"
       : status === "partial"
         ? "Còn thiếu"
         : "Chưa thanh toán";
-  const statusColor = isCarriedForward ? "text-blue-600" : isPaid ? "text-emerald-700" : status === "partial" ? "text-amber-600" : "text-red-600";
+  const statusColor = mergedInto
+    ? mergedInto.state === "paid" ? "text-emerald-700" : "text-blue-600"
+    : isCarriedForward ? "text-blue-600" : isPaid ? "text-emerald-700" : status === "partial" ? "text-amber-600" : "text-red-600";
 
   return (
     <PageContainer width="narrow">
@@ -285,12 +333,18 @@ export default function InvoiceDetailPage() {
             <div className="shrink-0 flex flex-col items-center gap-1.5">
               {qrUrl ? (
                 <div className="rounded-lg border border-slate-200 bg-white p-2 shadow-sm">
+                  {/* eslint-disable-next-line @next/next/no-img-element -- Direct external QR image needed for html2canvas export */}
                   <img src={qrUrl} alt="QR thanh toán" className="h-64 w-64 object-contain" />
                 </div>
               ) : (
                 <div className="flex h-64 w-64 items-center justify-center rounded-lg border-2 border-dashed border-slate-300 bg-slate-50 p-4 text-center text-[10px] font-semibold text-slate-400">
-                  {pay.amount <= 0 ? "Hóa đơn không còn tiền phải thu" : pay.hasAccount ? "Chưa có mã chuyển khoản" : "Chưa cấu hình tài khoản nhận tiền (Cài đặt → Thanh toán)"}
+                  {pay.amount <= 0 ? (mergedInto?.state === "paid" ? `Đã thanh toán qua HĐ T${mergedInto.month}/${mergedInto.year}` : "Hóa đơn không còn tiền phải thu") : pay.hasAccount ? "Chưa có mã chuyển khoản" : "Chưa cấu hình tài khoản nhận tiền (Cài đặt → Thanh toán)"}
                 </div>
+              )}
+              {payVia && pay.qrUrl && (
+                <p className="max-w-64 rounded-md bg-blue-50 px-2 py-1 text-center text-[10px] font-semibold text-blue-700">
+                  QR của HĐ T{payVia.month}/{payVia.year} (đã gộp) · một lần quét trả cả hóa đơn này
+                </p>
               )}
               <p className="text-[10px] text-slate-400 text-center">
                 {pay.qrUrl ? `Quét để thanh toán ${formatMoney(pay.amount)}` : pay.staticQrUrl ? `QR tĩnh: nhập ${formatMoney(pay.amount)}, ghi nội dung ${paymentCode}` : ""}
@@ -332,15 +386,36 @@ export default function InvoiceDetailPage() {
         >
           {sharing ? "Đang tạo ảnh..." : "Chia sẻ ảnh hóa đơn (Zalo / Messenger)"}
         </Button>
-        {outstanding > 0 && !isCarriedForward && (
-          <Link
-            href={`/payments/new?invoice_id=${invoice.id}`}
-            className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 py-3 text-sm font-bold text-white hover:bg-emerald-700 active:scale-95 transition-all"
+        {mergedInto && <MergedIntoCard merged={mergedInto} unmerge={invoice.unmerge ?? null} busy={merging} onUnmerge={handleUnmerge} />}
+        {mergedFrom.length > 0 && <MergedFromCard items={mergedFrom} />}
+        {mergedInto && payVia && pay.amount > 0 && (
+          <Button
+            href={`/payments/new?invoice_id=${payVia.id}`}
+            variant="primary"
+            size="lg"
+            icon={<Wallet size={17} />}
+            className="w-full bg-emerald-600 border-emerald-600 hover:bg-emerald-700 hover:border-emerald-700"
           >
-            <Wallet size={17} /> Thu tiền
-          </Link>
+            Thu tiền trên HĐ T{payVia.month}/{payVia.year} ({formatMoney(pay.amount)})
+          </Button>
         )}
-        {isCarriedForward && (
+        {!mergedInto && invoice.mergeCandidate && outstanding > 0 && (
+          <Button variant="outline" size="lg" className="w-full border-blue-200 text-blue-700" onClick={handleMerge} loading={merging} icon={<Layers size={17} />}>
+            Gộp vào hóa đơn T{invoice.mergeCandidate.month}/{invoice.mergeCandidate.year} (một QR trả cả hai)
+          </Button>
+        )}
+        {outstanding > 0 && !isCarriedForward && (
+          <Button
+            href={`/payments/new?invoice_id=${invoice.id}`}
+            variant="primary"
+            size="lg"
+            icon={<Wallet size={17} />}
+            className="w-full bg-emerald-600 border-emerald-600 hover:bg-emerald-700 hover:border-emerald-700"
+          >
+            Thu tiền
+          </Button>
+        )}
+        {isCarriedForward && !mergedInto && (
           <p className="rounded-xl border border-blue-100 bg-blue-50 px-4 py-3 text-center text-xs font-semibold text-blue-700">
             {carriedAmount > 0 ? `${formatMoney(carriedAmount)} còn thiếu` : "Phần còn thiếu"} của hóa đơn này đã được cộng vào{" "}
             {carriedTo ? (
@@ -496,6 +571,99 @@ function CopyLine({ label, value, mono, copied, onCopy }: { label: string; value
       <Button type="button" variant="ghost" size="sm" onClick={onCopy}>
         {copied ? <Check size={10} /> : <Copy size={10} />}
       </Button>
+    </div>
+  );
+}
+
+const MERGE_CHIP: Record<MergeState, string> = {
+  paid: "bg-emerald-100 text-emerald-800",
+  partial: "bg-amber-100 text-amber-800",
+  pending: "bg-slate-100 text-slate-600",
+};
+const MERGE_CHIP_LABEL: Record<MergeState, string> = { paid: "Đã trả", partial: "Trả một phần", pending: "Chờ trả" };
+
+function MergeProgress({ settled, amount }: { settled: number; amount: number }) {
+  const pct = amount > 0 ? Math.min(100, Math.round((settled / amount) * 100)) : 100;
+  return (
+    <div className="mt-2">
+      <div className="h-1.5 overflow-hidden rounded-full bg-blue-100">
+        <div className="h-full rounded-full bg-emerald-500 transition-all" style={{ width: `${pct}%` }} />
+      </div>
+      <div className="mt-1 flex justify-between text-[11px] font-medium text-slate-500">
+        <span>Đã thu {formatMoney(settled)}</span>
+        <span>/ {formatMoney(amount)}</span>
+      </div>
+    </div>
+  );
+}
+
+/** On a bill merged into a later one: where its debt went and how much of it is paid. */
+function MergedIntoCard({
+  merged,
+  unmerge,
+  busy,
+  onUnmerge,
+}: {
+  merged: NonNullable<Invoice["mergedInto"]>;
+  unmerge: Invoice["unmerge"];
+  busy: boolean;
+  onUnmerge: () => void;
+}) {
+  const via = merged.payVia;
+  return (
+    <div className="rounded-xl border border-blue-200 bg-blue-50/60 p-4">
+      <div className="flex items-start gap-3">
+        <div className="mt-0.5 rounded-lg bg-blue-600 p-1.5 text-white"><Layers size={16} /></div>
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-sm font-bold text-slate-900">
+              Đã gộp {formatMoney(merged.amount)} vào{" "}
+              <Link href={`/invoices/${merged.id}`} className="text-blue-700 underline">hóa đơn T{merged.month}/{merged.year}</Link>
+            </p>
+            <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${MERGE_CHIP[merged.state]}`}>{MERGE_CHIP_LABEL[merged.state]}</span>
+          </div>
+          <p className="mt-1 text-xs text-slate-600">
+            Khách quét QR của hóa đơn T{via.month}/{via.year} (hoặc QR trên hóa đơn này, giống nhau) là trả luôn cả hai.
+            Tiền về sẽ trừ nợ cũ trước, hóa đơn này tự chuyển sang &quot;Đã thanh toán&quot;.
+          </p>
+          <MergeProgress settled={merged.settledAmount} amount={merged.amount} />
+          {unmerge && (
+            unmerge.allowed ? (
+              <button type="button" onClick={onUnmerge} disabled={busy} className="mt-3 inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-red-600 disabled:opacity-50">
+                <Unlink size={13} /> Tách khỏi hóa đơn T{merged.month}/{merged.year}
+              </button>
+            ) : merged.state !== "paid" && unmerge.reason ? (
+              <p className="mt-3 text-[11px] text-slate-400">Không tách được: {unmerge.reason}</p>
+            ) : null
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** On a bill that took over earlier bills: each one and whether it is paid yet. */
+function MergedFromCard({ items }: { items: NonNullable<Invoice["mergedFrom"]> }) {
+  const total = items.reduce((sum, m) => sum + m.amount, 0);
+  const settled = items.reduce((sum, m) => sum + m.settledAmount, 0);
+  return (
+    <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+      <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
+        <Layers size={16} className="text-blue-600" /> Hóa đơn đã gộp vào đây
+      </div>
+      <p className="mt-1 text-xs text-slate-500">Một QR trả tất cả. Tiền về trừ nợ cũ trước (hóa đơn cũ nhất trước), rồi tới tiền tháng này.</p>
+      <div className="mt-3 divide-y divide-slate-100">
+        {items.map((m) => (
+          <Link key={m.id} href={`/invoices/${m.id}`} className="flex items-center justify-between gap-3 py-2 text-sm hover:bg-slate-50">
+            <span className="font-semibold text-blue-700">Hóa đơn T{m.month}/{m.year}</span>
+            <span className="flex items-center gap-2">
+              <span className="font-semibold text-slate-900">{formatMoney(m.amount)}</span>
+              <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${MERGE_CHIP[m.state]}`}>{MERGE_CHIP_LABEL[m.state]}</span>
+            </span>
+          </Link>
+        ))}
+      </div>
+      <MergeProgress settled={settled} amount={total} />
     </div>
   );
 }

@@ -11,7 +11,10 @@ export default defineConfig({
   projects: [
     {
       name: 'Chromium',
-      use: { browserName: 'chromium' },
+      use: {
+        browserName: 'chromium',
+        ...(process.env.PW_CHANNEL ? { channel: process.env.PW_CHANNEL as 'chrome' } : {}),
+      },
     },
   ],
   reporter: [

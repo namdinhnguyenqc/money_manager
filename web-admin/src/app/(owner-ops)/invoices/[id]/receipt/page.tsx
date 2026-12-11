@@ -5,6 +5,7 @@ import { useParams, useRouter } from "next/navigation";
 import { Printer, ArrowLeft } from "lucide-react";
 import { Invoice, Transaction, invoicePaymentView, formatMoney, loadInvoice, loadTransactionsByInvoice } from "@/lib/rentalOps";
 import LoadingSkeleton from "@/components/ops/LoadingSkeleton";
+import Button from "@/components/ui/Button";
 
 export default function ReceiptViewPage() {
   const { id } = useParams();
@@ -78,9 +79,9 @@ export default function ReceiptViewPage() {
         </button>
         <div className="flex gap-3">
           {isPartial && <span className="inline-flex items-center rounded-lg bg-amber-100 px-3 py-1 text-xs font-bold text-amber-700">Thanh toán dở dang</span>}
-          <button onClick={handlePrint} className="flex items-center gap-2 rounded-xl bg-blue-600 px-6 py-3 text-sm font-bold text-white shadow-xl hover:bg-blue-700 transition-all">
-            <Printer size={18} /> In {isPaid ? "biên lai" : "thông báo"}
-          </button>
+          <Button type="button" variant="primary" size="lg" onClick={handlePrint} icon={<Printer size={18} />}>
+            In {isPaid ? "biên lai" : "thông báo"}
+          </Button>
         </div>
       </div>
 
@@ -251,6 +252,7 @@ export default function ReceiptViewPage() {
               <div className="w-64 flex flex-col items-center bg-slate-50 p-6 rounded-[2.5rem] border border-slate-200">
                 <p className="text-[8pt] font-black text-slate-400 uppercase tracking-widest mb-4">Quét để trả tiền</p>
                 {qrUrl ? <div className="bg-white p-3 rounded-3xl shadow-sm border border-slate-100 mb-6 w-full">
+                  {/* eslint-disable-next-line @next/next/no-img-element -- Printable QR image must remain raw img for print fidelity */}
                   <img src={qrUrl} alt="QR" className="w-full h-auto rounded-2xl" />
                 </div> : null}
                 <div className="text-center w-full">

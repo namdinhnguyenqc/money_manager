@@ -48,8 +48,18 @@ jobs:
       - name: Type-check Admin Portal
         run: npm --prefix admin-portal run typecheck
 
+      - name: Test Admin Portal
+        run: npm --prefix admin-portal test
+
       - name: Build Admin Portal (admin-portal/ — the real admin app)
         run: npm --prefix admin-portal run build
+
+      # tenant-mobile/ is also standalone (not in root npm workspaces).
+      - name: Install Tenant Mobile Dependencies
+        run: npm --prefix tenant-mobile ci
+
+      - name: Type-check Tenant Mobile
+        run: npm --prefix tenant-mobile run lint
 
   # Verifies the deployed sites, which the build job cannot: every failure this
   # repo has shipped (a dashboard that threw at render, a route selecting a

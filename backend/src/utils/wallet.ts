@@ -11,8 +11,10 @@ export async function updateWalletBalance(
   db: SupabaseClient,
   walletId: string | number,
   amount: number,
-  type: 'income' | 'expense'
+  type: 'income' | 'expense',
+  userId?: string,
 ) {
+  if (!Number.isFinite(amount) || amount <= 0) return;
   try {
     const isIncome = type === 'income';
     const { error } = await db.rpc('adjust_wallet_balance', {
@@ -23,10 +25,7 @@ export async function updateWalletBalance(
 
     if (error) {
       console.error(`[Wallet] Lỗi rpc adjust_wallet_balance cho ví ${walletId}:`, error.message);
-      console.warn(`[Wallet] Thử cập nhật không atomic làm phương án dự phòng...`);
-      await fallbackUpdateWalletBalance(db, walletId, amount, type);
-    } else {
-      console.log(`[Wallet] Đã cập nhật atomic số dư ví ${walletId} (${type} ${amount})`);
+      await fallbackUpdateWalletBalance(db, walletId, amount, type, userId);
     }
   } catch (err) {
     console.error(`[Wallet] Lỗi hệ thống khi cập nhật số dư ví ${walletId}:`, err);
@@ -37,13 +36,12 @@ async function fallbackUpdateWalletBalance(
   db: SupabaseClient,
   walletId: string | number,
   amount: number,
-  type: 'income' | 'expense'
+  type: 'income' | 'expense',
+  userId?: string,
 ) {
-  const { data: wallet, error: fetchError } = await db
-    .from('wallets')
-    .select('balance')
-    .eq('id', walletId)
-    .single();
+  let selectQuery = db.from('wallets').select('balance').eq('id', walletId);
+  if (userId) selectQuery = selectQuery.eq('user_id', userId);
+  const { data: wallet, error: fetchError } = await selectQuery.single();
 
   if (fetchError || !wallet) {
     console.error(`[Wallet] Fallback: Không tìm thấy ví ${walletId}:`, fetchError?.message);
@@ -53,14 +51,15 @@ async function fallbackUpdateWalletBalance(
   const currentBalance = Number(wallet.balance || 0);
   const newBalance = type === 'income' ? currentBalance + amount : currentBalance - amount;
 
-  const { error: updateError } = await db
+  let updateQuery = db
     .from('wallets')
     .update({ balance: newBalance, updated_at: new Date().toISOString() })
-    .eq('id', walletId);
+    .eq('id', walletId)
+    .eq('balance', wallet.balance);
+  if (userId) updateQuery = updateQuery.eq('user_id', userId);
+  const { error: updateError } = await updateQuery;
 
   if (updateError) {
     console.error(`[Wallet] Fallback: Lỗi cập nhật số dư ví ${walletId}:`, updateError.message);
-  } else {
-    console.log(`[Wallet] Fallback: Đã cập nhật số dư ví ${walletId}: ${currentBalance} -> ${newBalance}`);
   }
 }

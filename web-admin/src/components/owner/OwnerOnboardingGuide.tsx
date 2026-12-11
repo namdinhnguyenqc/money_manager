@@ -10,9 +10,7 @@ import {
   FileText,
   Receipt,
   CheckCircle2,
-  Circle,
   ArrowRight,
-  HelpCircle,
   X,
   Sparkles,
   ChevronDown,
@@ -22,6 +20,7 @@ import {
 } from "lucide-react";
 import { apiGet } from "@/utils/apiClient";
 import { getStoredSessionUser } from "@/utils/session";
+import Button from "@/components/ui/Button";
 
 export interface OnboardingStepItem {
   id: string;
@@ -49,7 +48,7 @@ function getOnboardingCacheKey() {
 }
 
 export default function OwnerOnboardingGuide({
-  onOpenModal,
+  onOpenModal: _onOpenModal,
 }: {
   onOpenModal?: () => void;
 }) {
@@ -243,22 +242,27 @@ export default function OwnerOnboardingGuide({
             </div>
 
             <div className="flex items-center gap-2">
-              <button
+              <Button
                 type="button"
+                variant="outline"
+                size="sm"
+                icon={<BookOpen size={15} />}
                 onClick={() => setModalOpen(true)}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-blue-200 bg-white px-3.5 py-2 text-xs font-bold text-blue-700 shadow-xs hover:bg-blue-50 transition active:scale-95"
+                className="border-blue-200 text-blue-700 hover:bg-blue-50"
               >
-                <BookOpen size={15} />
                 Xem Hướng Dẫn Chi Tiết
-              </button>
-              <button
+              </Button>
+              <Button
                 type="button"
+                variant="ghost"
+                size="sm"
                 onClick={() => setCollapsed(!collapsed)}
-                className="rounded-xl p-2 text-slate-500 hover:bg-slate-200/60 transition"
+                aria-label={collapsed ? "Mở rộng hướng dẫn" : "Thu gọn hướng dẫn"}
                 title={collapsed ? "Mở rộng hướng dẫn" : "Thu gọn hướng dẫn"}
+                className="w-8 px-0"
               >
                 {collapsed ? <ChevronDown size={20} /> : <ChevronUp size={20} />}
-              </button>
+              </Button>
             </div>
           </div>
 
@@ -345,31 +349,32 @@ export default function OwnerOnboardingGuide({
                   </p>
                 </div>
               </div>
-              <button
+              <Button
                 type="button"
+                variant="ghost"
+                size="sm"
+                aria-label="Đóng sổ tay hướng dẫn"
                 onClick={() => setModalOpen(false)}
-                className="rounded-xl p-2 text-slate-400 hover:bg-slate-200 hover:text-slate-700 transition"
+                className="w-8 px-0"
               >
                 <X size={20} />
-              </button>
+              </Button>
             </div>
 
             {/* Step Tabs Navigation */}
-            <div className="flex overflow-x-auto border-b border-slate-200 bg-slate-100/70 px-3 py-2 scrollbar-none">
+            <div className="flex gap-1 overflow-x-auto border-b border-slate-200 bg-slate-100/70 px-3 py-2 scrollbar-none">
               {steps.map((step, idx) => (
-                <button
+                <Button
                   key={step.id}
                   type="button"
+                  size="sm"
+                  variant={activeStepTab === idx ? "primary" : "ghost"}
                   onClick={() => setActiveStepTab(idx)}
-                  className={`flex shrink-0 items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-bold transition-all ${
-                    activeStepTab === idx
-                      ? "bg-blue-600 text-white shadow-xs"
-                      : "text-slate-600 hover:bg-slate-200/80"
-                  }`}
+                  className="shrink-0"
                 >
                   <span>{step.stepNumber}. {step.id === "house" ? "Khu trọ" : step.id === "room" ? "Phòng" : step.id === "service" ? "Dịch vụ" : step.id === "contract" ? "Hợp đồng" : "Hóa đơn"}</span>
                   {step.isCompleted && <CheckCircle2 size={14} className={activeStepTab === idx ? "text-emerald-200" : "text-emerald-600"} />}
-                </button>
+                </Button>
               ))}
             </div>
 
@@ -411,33 +416,37 @@ export default function OwnerOnboardingGuide({
                     <div className="flex items-center justify-between pt-3 border-t border-slate-100">
                       <div className="flex items-center gap-2">
                         {activeStepTab > 0 && (
-                          <button
+                          <Button
                             type="button"
+                            variant="ghost"
+                            size="sm"
                             onClick={() => setActiveStepTab(activeStepTab - 1)}
-                            className="px-3 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100 rounded-lg transition"
                           >
                             ← Bước trước
-                          </button>
+                          </Button>
                         )}
                         {activeStepTab < steps.length - 1 && (
-                          <button
+                          <Button
                             type="button"
+                            variant="ghost"
+                            size="sm"
                             onClick={() => setActiveStepTab(activeStepTab + 1)}
-                            className="px-3 py-2 text-xs font-bold text-blue-600 hover:bg-blue-50 rounded-lg transition"
+                            className="text-blue-600 hover:bg-blue-50 hover:text-blue-700"
                           >
                             Bước tiếp theo →
-                          </button>
+                          </Button>
                         )}
                       </div>
 
-                      <Link
+                      <Button
                         href={current.actionHref}
+                        variant="primary"
+                        size="sm"
                         onClick={() => setModalOpen(false)}
-                        className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-xs font-bold text-white shadow-xs hover:bg-blue-700 transition active:scale-95"
                       >
                         {current.actionLabel}
                         <ExternalLink size={14} />
-                      </Link>
+                      </Button>
                     </div>
                   </div>
                 );

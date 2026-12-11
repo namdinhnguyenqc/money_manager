@@ -285,16 +285,22 @@ export async function authFetch(input: string, init: AuthFetchOptions = {}) {
   const { timeoutMs, ...fetchInit } = init;
   
   const isGet = method === "GET";
-  const dedupeKey = isGet ? url : null;
+  const authScope = fetchInit.auth === false ? "anon" : (getStoredAccessToken()?.slice(-12) || "none");
+  const dedupeKey = isGet ? `${authScope}:${url}` : null;
 
   if (dedupeKey && pendingRequests.has(dedupeKey)) {
     const res = await pendingRequests.get(dedupeKey)!;
     return res.clone();
   }
 
+  const isMultipartOrBinaryBody = (body: BodyInit | null | undefined) =>
+    (typeof FormData !== "undefined" && body instanceof FormData) ||
+    (typeof Blob !== "undefined" && body instanceof Blob) ||
+    (typeof URLSearchParams !== "undefined" && body instanceof URLSearchParams);
+
   const doFetch = async () => {
     const headers = new Headers(fetchInit.headers || {});
-    if (!headers.has("Content-Type") && fetchInit.body !== undefined && fetchInit.body !== null) {
+    if (!headers.has("Content-Type") && fetchInit.body !== undefined && fetchInit.body !== null && !isMultipartOrBinaryBody(fetchInit.body)) {
       headers.set("Content-Type", "application/json");
     }
 
@@ -329,7 +335,7 @@ export async function authFetch(input: string, init: AuthFetchOptions = {}) {
     }
 
     const retryHeaders = new Headers(fetchInit.headers || {});
-    if (!retryHeaders.has("Content-Type") && fetchInit.body !== undefined && fetchInit.body !== null) {
+    if (!retryHeaders.has("Content-Type") && fetchInit.body !== undefined && fetchInit.body !== null && !isMultipartOrBinaryBody(fetchInit.body)) {
       retryHeaders.set("Content-Type", "application/json");
     }
     retryHeaders.set("Authorization", `Bearer ${nextToken}`);
@@ -339,7 +345,14 @@ export async function authFetch(input: string, init: AuthFetchOptions = {}) {
   if (dedupeKey) {
     const fetchPromise = doFetch();
     pendingRequests.set(dedupeKey, fetchPromise);
-    
+
+    // Evict immediately on rejection so failures are never replayed to subsequent callers.
+    fetchPromise.catch(() => {
+      if (pendingRequests.get(dedupeKey) === fetchPromise) {
+        pendingRequests.delete(dedupeKey);
+      }
+    });
+
     // Giữ kết quả trong 200ms để gộp các request tới cùng lúc
     setTimeout(() => {
       if (pendingRequests.get(dedupeKey) === fetchPromise) {

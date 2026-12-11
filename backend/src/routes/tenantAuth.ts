@@ -9,7 +9,7 @@ import {
   addDays,
 } from "../lib/auth.js";
 import { parseJson } from "../utils/validation.js";
-import { requireAuth, getClientIp, getDeviceInfo } from "../middleware/auth.js";
+import { requireAuth, getClientIp, getDeviceInfo, revokeAccessToken, clearAuthCacheForUser, publicAuthRateLimit } from "../middleware/auth.js";
 import type { AppEnv } from "../types.js";
 import { env } from "../config/env.js";
 import {
@@ -84,11 +84,15 @@ const safeSupabaseError = (error: any) => ({
 });
 
 const auditLog = (event: string, userId: string | null, details: Record<string, any> = {}) => {
+  const safeDetails = { ...details };
+  delete safeDetails.tokenHash;
+  delete safeDetails.password;
+  delete safeDetails.refreshToken;
   console.info(JSON.stringify({
     audit_event: event,
     user_id: userId,
     timestamp: new Date().toISOString(),
-    ...details,
+    ...safeDetails,
   }));
 };
 
@@ -129,7 +133,7 @@ const forgotPasswordSchema = z.object({
 // ─────────────────────────────────────────────────────────
 // POST /register — Tenant registration via invite code
 // ─────────────────────────────────────────────────────────
-tenantAuthRoutes.post("/register", async (c) => {
+tenantAuthRoutes.post("/register", publicAuthRateLimit("/tenant-auth/register", 10, 60_000), async (c) => {
   const parsed = await parseJson(c, registerSchema);
   if (!parsed.ok) return parsed.response;
 
@@ -160,8 +164,9 @@ tenantAuthRoutes.post("/register", async (c) => {
       return c.json({ code: "INVITE_USED", message: "Mã mời đã được sử dụng hoặc không còn hiệu lực." }, 400);
     }
 
-    // Check invite expiry
-    if (tenant.invite_expires_at && new Date(tenant.invite_expires_at) < new Date()) {
+    // Check invite expiry (canonical column is invite_code_expires_at)
+    const inviteExpiry = tenant.invite_code_expires_at ?? tenant.invite_expires_at;
+    if (inviteExpiry && new Date(inviteExpiry) < new Date()) {
       return c.json({ code: "INVITE_EXPIRED", message: "Mã mời đã hết hạn." }, 400);
     }
 
@@ -245,7 +250,10 @@ tenantAuthRoutes.post("/register", async (c) => {
         error: "TENANT_INVITE_STATUS_UPDATE_FAILED",
         details: safeSupabaseError(updateTenantError),
       }));
-      // Non-critical: continue anyway since the account is created
+      // Roll back created account so we never leave a tenant without a usable password_hash
+      await supabaseAdmin.from("tenant_accounts").delete().eq("user_id", newUser.id);
+      await supabaseAdmin.from("users").delete().eq("id", newUser.id);
+      return c.json({ code: "SERVER_ERROR", message: "Không thể hoàn tất lưu mật khẩu đăng ký. Vui lòng thử lại." }, 500);
     }
 
     // 7. Generate tokens
@@ -316,7 +324,7 @@ tenantAuthRoutes.post("/register", async (c) => {
 // ─────────────────────────────────────────────────────────
 // POST /login — Tenant phone/password login
 // ─────────────────────────────────────────────────────────
-tenantAuthRoutes.post("/login", async (c) => {
+tenantAuthRoutes.post("/login", publicAuthRateLimit("/tenant-auth/login", 20, 60_000), async (c) => {
   const parsed = await parseJson(c, loginSchema);
   if (!parsed.ok) return parsed.response;
 
@@ -522,12 +530,20 @@ tenantAuthRoutes.post("/login", async (c) => {
         .eq("id", activeTenantId)
         .maybeSingle();
 
-      // 4. Verify password (allow phone number as hardcoded password fallback)
+      // 4. Verify password strictly against password_hash once set.
+      // Never allow phone-as-password bypass when a password_hash already exists.
       let passwordMatch = false;
-      if (password === phone) {
-        passwordMatch = true;
-      } else if (tenantRecord?.password_hash) {
+      if (tenantRecord?.password_hash) {
         passwordMatch = await bcrypt.compare(password, tenantRecord.password_hash);
+      } else if (password === phone) {
+        // Legacy tenant record created before password_hash existed: allow one-time
+        // bootstrap login and immediately persist the hashed password.
+        passwordMatch = true;
+        const bootstrapHash = await bcrypt.hash(phone, BCRYPT_ROUNDS);
+        await supabaseAdmin
+          .from("tenants")
+          .update({ password_hash: bootstrapHash })
+          .eq("id", activeTenantId);
       }
 
       if (!passwordMatch) {
@@ -700,21 +716,15 @@ tenantAuthRoutes.post("/refresh", async (c) => {
       return c.json(graceResponse);
     }
 
-    // Check DB grace period for distributed environment (e.g. concurrent requests hitting different processes/instances)
-    const timeSinceRevocationMs = Date.now() - new Date(tokenRecord.revoked_at).getTime();
-    if (timeSinceRevocationMs < 15_000) {
-      auditLog("TENANT_REFRESH_DB_GRACE", tokenRecord.user_id, { tokenHash, timeSinceRevocationMs });
-      // Proceed to rotate the token normally instead of blocking and logging out
-    } else {
-      // Token reuse detected — revoke all tokens for this user
-      await supabaseAdmin
-        .from("refresh_tokens")
-        .update({ revoked_at: new Date().toISOString() })
-        .eq("user_id", tokenRecord.user_id)
-        .is("revoked_at", null);
-      auditLog("TENANT_REFRESH_FAILED_REUSED", tokenRecord.user_id, { tokenHash });
-      return c.json({ code: "REFRESH_TOKEN_REUSED", message: "Phiên đăng nhập không còn hợp lệ." }, 401);
-    }
+    // Token reuse / post-logout replay detected — revoke all active tokens for this user
+    await supabaseAdmin
+      .from("refresh_tokens")
+      .update({ revoked_at: new Date().toISOString() })
+      .eq("user_id", tokenRecord.user_id)
+      .is("revoked_at", null);
+    clearAuthCacheForUser(tokenRecord.user_id);
+    auditLog("TENANT_REFRESH_FAILED_REUSED", tokenRecord.user_id);
+    return c.json({ code: "REFRESH_TOKEN_REUSED", message: "Phiên đăng nhập không còn hợp lệ." }, 401);
   }
 
   // Check expiry
@@ -723,11 +733,26 @@ tenantAuthRoutes.post("/refresh", async (c) => {
       .from("refresh_tokens")
       .update({ revoked_at: new Date().toISOString() })
       .eq("token_hash", tokenHash);
-    auditLog("TENANT_REFRESH_FAILED_EXPIRED", tokenRecord.user_id, { tokenHash });
+    auditLog("TENANT_REFRESH_FAILED_EXPIRED", tokenRecord.user_id);
     return c.json({ code: "REFRESH_TOKEN_EXPIRED", message: "Phiên đăng nhập đã hết hạn." }, 401);
   }
 
   const user = tokenRecord.users;
+  if (!user || user.role !== "TENANT") {
+    auditLog("TENANT_REFRESH_FAILED_ROLE", tokenRecord.user_id, { role: user?.role });
+    return c.json({ code: "FORBIDDEN", message: "Tài khoản không có quyền truy cập ứng dụng khách thuê." }, 403);
+  }
+  if (user.status === "BLOCKED" || user.status === "REJECTED" || user.status === "DELETED") {
+    await supabaseAdmin
+      .from("refresh_tokens")
+      .update({ revoked_at: new Date().toISOString() })
+      .eq("user_id", tokenRecord.user_id)
+      .is("revoked_at", null);
+    clearAuthCacheForUser(tokenRecord.user_id);
+    auditLog("TENANT_REFRESH_FAILED_STATUS", tokenRecord.user_id, { status: user.status });
+    return c.json({ code: `ACCOUNT_${user.status}`, message: "Tài khoản không còn hoạt động." }, 403);
+  }
+
   const nextSessionId = crypto.randomUUID();
   const authUser = {
     ...user,
@@ -739,16 +764,20 @@ tenantAuthRoutes.post("/refresh", async (c) => {
   const nextTokenHash = await hashToken(nextRefreshToken);
   const expiresAt = addDays(new Date(), env.REFRESH_TOKEN_EXPIRY_DAYS);
 
-  // Revoke old token
-  const { error: revokeError } = await supabaseAdmin
+  // Revoke old token atomically
+  const { data: revokedRows, error: revokeError } = await supabaseAdmin
     .from("refresh_tokens")
     .update({ revoked_at: new Date().toISOString() })
     .eq("token_hash", tokenHash)
-    .is("revoked_at", null);
+    .is("revoked_at", null)
+    .select("id");
 
   if (revokeError) {
     console.error("Error rotating tenant refresh token:", safeSupabaseError(revokeError));
     return c.json({ code: "SESSION_ROTATION_FAILED", message: "Không thể gia hạn phiên đăng nhập." }, 500);
+  }
+  if (!revokedRows || revokedRows.length === 0) {
+    return c.json({ code: "REFRESH_TOKEN_REUSED", message: "Phiên đăng nhập không còn hợp lệ." }, 401);
   }
 
   // Insert new token
@@ -866,12 +895,16 @@ tenantAuthRoutes.post("/change-password", requireAuth, async (c) => {
       return c.json({ code: "SERVER_ERROR", message: "Không thể cập nhật mật khẩu." }, 500);
     }
 
-    // 4. Revoke all existing refresh tokens (force re-login on other devices)
+    // 4. Revoke all existing refresh tokens and clear auth cache (force re-login on other devices)
     await supabaseAdmin
       .from("refresh_tokens")
       .update({ revoked_at: new Date().toISOString() })
       .eq("user_id", user.id)
       .is("revoked_at", null);
+    const authHeader = c.req.header("Authorization");
+    const bearerToken = authHeader?.toLowerCase().startsWith("bearer ") ? authHeader.slice(7).trim() : "";
+    if (bearerToken) revokeAccessToken(bearerToken);
+    clearAuthCacheForUser(user.id);
 
     auditLog("TENANT_CHANGE_PASSWORD_SUCCESS", user.id, {});
 
@@ -891,7 +924,7 @@ tenantAuthRoutes.post("/change-password", requireAuth, async (c) => {
 // ─────────────────────────────────────────────────────────
 // GET /invite/:code — Public invite code validation
 // ─────────────────────────────────────────────────────────
-tenantAuthRoutes.get("/invite/:code", async (c) => {
+tenantAuthRoutes.get("/invite/:code", publicAuthRateLimit("/tenant-auth/invite", 30, 60_000), async (c) => {
   const code = c.req.param("code");
 
   if (!code || !code.trim()) {
@@ -901,7 +934,7 @@ tenantAuthRoutes.get("/invite/:code", async (c) => {
   try {
     const { data: tenant, error } = await supabaseAdmin
       .from("tenants")
-      .select("id, name, invite_status, invite_expires_at")
+      .select("id, name, invite_status, invite_code_expires_at")
       .eq("invite_code", code.trim())
       .maybeSingle();
 
@@ -923,7 +956,8 @@ tenantAuthRoutes.get("/invite/:code", async (c) => {
     }
 
     // Check expiry
-    if (tenant.invite_expires_at && new Date(tenant.invite_expires_at) < new Date()) {
+    const inviteExpiry = tenant.invite_code_expires_at ?? (tenant as any).invite_expires_at;
+    if (inviteExpiry && new Date(inviteExpiry) < new Date()) {
       return c.json({ valid: false, message: "Mã mời đã hết hạn." });
     }
 
@@ -941,20 +975,25 @@ tenantAuthRoutes.get("/invite/:code", async (c) => {
 });
 
 // ─────────────────────────────────────────────────────────
-// POST /forgot-password — Public forgot password request
+// POST /forgot-password — Safe password reset request (notifies landlord)
+// Never overwrites password_hash unauthenticated or returns plaintext passwords.
 // ─────────────────────────────────────────────────────────
-tenantAuthRoutes.post("/forgot-password", async (c) => {
+tenantAuthRoutes.post("/forgot-password", publicAuthRateLimit("/tenant-auth/forgot-password", 5, 15 * 60_000), async (c) => {
   const parsed = await parseJson(c, forgotPasswordSchema);
   if (!parsed.ok) return parsed.response;
 
   const { phone, email } = parsed.data;
+  const genericResponse = {
+    success: true,
+    message:
+      "Nếu số điện thoại và email khớp với hợp đồng đang hoạt động, hệ thống đã gửi yêu cầu đặt lại mật khẩu đến chủ trọ của bạn. Vui lòng liên hệ chủ trọ để nhận mã kích hoạt mới.",
+  };
 
   try {
-    // 1. Find tenant by phone
     const { data: tenants, error: tenantError } = await supabaseAdmin
       .from("tenants")
-      .select("*")
-      .eq("phone", phone);
+      .select("id, user_id, name, phone, email")
+      .eq("phone", phone.trim());
 
     if (tenantError) {
       console.error(JSON.stringify({
@@ -965,12 +1004,12 @@ tenantAuthRoutes.post("/forgot-password", async (c) => {
     }
 
     if (!tenants || tenants.length === 0) {
-      return c.json({ code: "TENANT_NOT_FOUND", message: "Số điện thoại này chưa được đăng ký trên hợp đồng." }, 404);
+      return c.json(genericResponse);
     }
 
-    // Find the tenant that has an active contract
-    let tenant = null;
+    let matchedTenant: any = null;
     for (const t of tenants) {
+      if (!t.email || t.email.trim().toLowerCase() !== email.trim().toLowerCase()) continue;
       const { data: contracts } = await supabaseAdmin
         .from("contracts")
         .select("id")
@@ -978,124 +1017,25 @@ tenantAuthRoutes.post("/forgot-password", async (c) => {
         .eq("status", "active")
         .limit(1);
       if (contracts && contracts.length > 0) {
-        tenant = t;
+        matchedTenant = t;
         break;
       }
     }
 
-    // Fallback to first one
-    if (!tenant) {
-      tenant = tenants[0];
-    }
-
-
-    // 2. Verify contract email
-    if (!tenant.email || tenant.email.trim() === "") {
-      return c.json({
-        code: "NO_EMAIL_SET",
-        message: "Hợp đồng chưa thiết lập địa chỉ email. Vui lòng liên hệ chủ nhà (owner) để bổ sung email hợp đồng."
-      }, 400);
-    }
-
-    if (tenant.email.trim().toLowerCase() !== email.trim().toLowerCase()) {
-      return c.json({
-        code: "EMAIL_MISMATCH",
-        message: "Địa chỉ email không khớp với email được khai báo trên hợp đồng của bạn."
-      }, 400);
-    }
-
-    // 3. Find if user account already exists
-    let { data: user, error: findUserError } = await supabaseAdmin
-      .from("users")
-      .select("*")
-      .eq("phone", phone)
-      .eq("role", "TENANT")
-      .maybeSingle();
-
-    if (findUserError) {
-      console.error(JSON.stringify({
-        error: "TENANT_FORGOT_PASSWORD_USER_LOOKUP_FAILED",
-        details: safeSupabaseError(findUserError),
-      }));
-      return c.json({ code: "SERVER_ERROR", message: "Lỗi hệ thống. Vui lòng thử lại sau." }, 500);
-    }
-
-    const tempPassword = tenant.email.trim();
-    const passwordHash = await bcrypt.hash(tempPassword, BCRYPT_ROUNDS);
-
-    if (!user) {
-      // If user doesn't exist yet but has active contract, register them now with the email as password!
-      const { data: contracts } = await supabaseAdmin
-        .from("contracts")
-        .select("id")
-        .eq("tenant_id", tenant.id)
-        .eq("status", "active")
-        .limit(1);
-
-      const activeContract = contracts && contracts.length > 0 ? contracts[0] : null;
-
-      if (!activeContract) {
-        return c.json({
-          code: "NO_ACTIVE_CONTRACT",
-          message: "Hợp đồng đã thanh lý hoặc chưa được ký. Bạn không có quyền truy cập ứng dụng."
-        }, 403);
-      }
-
-      const emailPlaceholder = `tenant-${tenant.id}@trocare.local`;
-      const { data: newUser, error: createErr } = await supabaseAdmin
-        .from("users")
-        .insert({
-          email: emailPlaceholder,
-          phone,
-          name: tenant.name,
-          role: "TENANT",
-          provider: "PHONE",
-          status: "ACTIVE",
-          is_profile_completed: false,
-          onboarding_step: "COMPLETE_PROFILE"
-        })
-        .select("*")
-        .single();
-
-      if (createErr || !newUser) {
-        console.error(JSON.stringify({
-          error: "TENANT_FORGOT_PASSWORD_AUTO_REGISTER_FAILED",
-          details: safeSupabaseError(createErr),
-        }));
-        return c.json({ code: "SERVER_ERROR", message: "Không thể khởi tạo tài khoản mới." }, 500);
-      }
-
-      await supabaseAdmin.from("tenant_accounts").insert({
-        user_id: newUser.id,
-        tenant_id: tenant.id,
-        status: "active"
+    if (matchedTenant?.user_id) {
+      // Notify landlord in-app so the owner can verify the tenant and issue a fresh invite/reset.
+      await supabaseAdmin.from("notifications").insert({
+        user_id: matchedTenant.user_id,
+        type: "system",
+        title: "Yêu cầu đặt lại mật khẩu khách thuê",
+        body: `Khách thuê ${matchedTenant.name || phone} (${phone}) vừa gửi yêu cầu đặt lại mật khẩu ứng dụng. Vui lòng xác minh và cấp lại mã mời cho khách.`,
+        data: { tenant_id: matchedTenant.id, phone },
+        is_read: false,
       });
-
-      user = newUser;
+      auditLog("TENANT_FORGOT_PASSWORD_REQUESTED", null, { tenantId: matchedTenant.id });
     }
 
-    // Update tenants password hash
-    const { error: updateTenantError } = await supabaseAdmin
-      .from("tenants")
-      .update({
-        invite_status: "accepted",
-        password_hash: passwordHash
-      })
-      .eq("id", tenant.id);
-
-    // Revoke refresh tokens
-    await supabaseAdmin
-      .from("refresh_tokens")
-      .update({ revoked_at: new Date().toISOString() })
-      .eq("user_id", user.id)
-      .is("revoked_at", null);
-
-    auditLog("TENANT_FORGOT_PASSWORD_SUCCESS", user.id, { phone, email });
-
-    return c.json({
-      success: true,
-      message: `Khôi phục mật khẩu thành công! Mật khẩu mặc định mới của bạn chính là địa chỉ email hợp đồng của bạn: ${tempPassword}. Vui lòng đăng nhập lại bằng mật khẩu này và thực hiện đổi mật khẩu ngay sau đó.`,
-    });
+    return c.json(genericResponse);
   } catch (err) {
     console.error(JSON.stringify({
       error: "TENANT_FORGOT_PASSWORD_UNEXPECTED",
@@ -1103,6 +1043,76 @@ tenantAuthRoutes.post("/forgot-password", async (c) => {
     }));
     return c.json({ code: "SERVER_ERROR", message: "Lỗi hệ thống. Vui lòng thử lại sau." }, 500);
   }
+});
+
+// ─────────────────────────────────────────────────────────
+// POST /logout — Revoke tenant refresh token & access token
+// ─────────────────────────────────────────────────────────
+tenantAuthRoutes.post("/logout", async (c) => {
+  if (!isTrustedBrowserOrigin({
+    origin: c.req.header("Origin"),
+    isProduction: isProd,
+    trustedOrigins: trustedBrowserOrigins,
+  })) {
+    return c.json({ code: "UNTRUSTED_ORIGIN", message: "Nguồn yêu cầu không được phép." }, 403);
+  }
+
+  const authHeader = c.req.header("Authorization");
+  const bearerToken = authHeader?.toLowerCase().startsWith("bearer ") ? authHeader.slice(7).trim() : "";
+  if (bearerToken) revokeAccessToken(bearerToken);
+
+  try {
+    const body = await c.req.json().catch(() => ({}));
+    const refreshToken = body?.refreshToken || getCookieValue(c.req.header("Cookie"), "refreshToken");
+    if (refreshToken) {
+      const tokenHash = await hashToken(refreshToken);
+      recentRefreshRotations.delete(tokenHash);
+      await supabaseAdmin
+        .from("refresh_tokens")
+        .update({ revoked_at: new Date().toISOString() })
+        .eq("token_hash", tokenHash);
+    }
+  } catch {}
+
+  const secure = isProd ? "; Secure" : "";
+  const sameSite = isProd ? "None" : "Lax";
+  c.header("Set-Cookie", `refreshToken=; Path=/; Max-Age=0; HttpOnly; SameSite=${sameSite}${secure}`, { append: true });
+  c.header("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+  auditLog("TENANT_LOGOUT_SUCCESS", null);
+  return c.json({ success: true });
+});
+
+// ─────────────────────────────────────────────────────────
+// DELETE /me — Self-service tenant account deletion (App Store & Play Store compliance)
+// ─────────────────────────────────────────────────────────
+tenantAuthRoutes.delete("/me", requireAuth, async (c) => {
+  const user = c.get("user");
+  if (!user || user.role !== "TENANT") {
+    return c.json({ code: "FORBIDDEN", message: "Chỉ tài khoản khách thuê mới được sử dụng endpoint này." }, 403);
+  }
+
+  const nowIso = new Date().toISOString();
+  const { error: updateErr } = await supabaseAdmin
+    .from("users")
+    .update({ status: "DELETED", updated_at: nowIso })
+    .eq("id", user.id);
+
+  if (updateErr) {
+    return c.json({ code: "DELETE_FAILED", message: "Không thể xóa tài khoản lúc này." }, 500);
+  }
+
+  await Promise.all([
+    supabaseAdmin.from("refresh_tokens").update({ revoked_at: nowIso }).eq("user_id", user.id).is("revoked_at", null),
+    supabaseAdmin.from("tenant_accounts").update({ status: "inactive" }).eq("user_id", user.id),
+    supabaseAdmin.from("fcm_tokens").delete().eq("user_id", user.id),
+  ]);
+
+  const authHeader = c.req.header("Authorization");
+  const bearerToken = authHeader?.toLowerCase().startsWith("bearer ") ? authHeader.slice(7).trim() : "";
+  if (bearerToken) revokeAccessToken(bearerToken);
+  clearAuthCacheForUser(user.id);
+  auditLog("TENANT_ACCOUNT_SELF_DELETED", user.id);
+  return c.json({ success: true, message: "Tài khoản khách thuê đã được xóa và đăng xuất khỏi mọi thiết bị." });
 });
 
 export default tenantAuthRoutes;

@@ -4,7 +4,6 @@ import {
   Alert,
   FlatList,
   RefreshControl,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
@@ -13,6 +12,7 @@ import {
   Modal,
   TextInput,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { Tabs, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import Colors from '@/constants/Colors';
@@ -256,12 +256,14 @@ export default function TransactionsScreen() {
       }
     }
 
-    // 3. Filter by Boarding House
+    // 3. Filter by Boarding House (O(1) Map lookups)
     if (selectedBhId && selectedBhId !== 'all') {
       const bhRooms = rooms.filter(
         (r: any) => String(r.boarding_house_id || r.boardingHouseId) === String(selectedBhId)
       );
-      const roomIds = new Set(bhRooms.map((r: any) => r.id));
+      const roomIds = new Set(bhRooms.map((r: any) => String(r.id)));
+      const invoicesById = new Map(invoices.map((i: any) => [String(i.id), i]));
+      const contractsById = new Map(contracts.map((c: any) => [String(c.id), c]));
       result = result.filter((tx) => {
         const txBhId = tx.metadata?.boarding_house_id
           ?? tx.metadata?.boardingHouseId
@@ -271,14 +273,14 @@ export default function TransactionsScreen() {
           ?? tx.facilityId;
         if (txBhId && String(txBhId) === String(selectedBhId)) return true;
         if (tx.invoice_id) {
-          const inv = invoices.find((i: any) => i.id === tx.invoice_id);
-          if (inv && roomIds.has(inv.room_id)) return true;
+          const inv = invoicesById.get(String(tx.invoice_id));
+          if (inv && roomIds.has(String(inv.room_id))) return true;
         }
         if (tx.contract_id) {
-          const con = contracts.find((c: any) => c.id === tx.contract_id);
-          if (con && roomIds.has(con.room_id)) return true;
+          const con = contractsById.get(String(tx.contract_id));
+          if (con && roomIds.has(String(con.room_id))) return true;
         }
-        return bhRooms.some((r: any) => String(tx.description || '').includes(r.name));
+        return false;
       });
     }
 

@@ -4,7 +4,7 @@
    - API calls (/api, backend): never cached (always live data).
    - Push notifications: show notification on payment received.
    Bump CACHE_VERSION whenever this file or the cached shell changes. */
-const CACHE_VERSION = "trocare-v6";
+const CACHE_VERSION = "trocare-v7";
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const OFFLINE_URL = "/offline.html";
 
@@ -32,7 +32,12 @@ self.addEventListener("activate", (event) => {
 
 const isApiRequest = (url) =>
   url.pathname.startsWith("/api") ||
-  /\/(auth|owner|admin|invoices|rental|transactions|wallets|trading|webhooks)\b/.test(url.pathname);
+  /^\/(auth|rental|transactions|wallets|trading|webhooks)(\/|$)/.test(url.pathname);
+
+const isPrivateAppRoute = (url) =>
+  /^\/(owner|admin|contracts|invoices|deposits|payments|rooms|facilities|settings|complete-profile|pending-approval)(\/|$)/.test(
+    url.pathname
+  );
 
 self.addEventListener("fetch", (event) => {
   const { request } = event;
@@ -44,13 +49,20 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== self.location.origin) return;
   if (isApiRequest(url)) return;
 
-  // Page navigations: network-first, fall back to cache, then offline page.
+  // Page navigations: network-first. Never cache private authenticated HTML pages;
+  // fall back to offline.html when offline.
   if (request.mode === "navigate") {
+    if (isPrivateAppRoute(url)) {
+      event.respondWith(fetch(request).catch(() => caches.match(OFFLINE_URL)));
+      return;
+    }
     event.respondWith(
       fetch(request)
         .then((response) => {
-          const copy = response.clone();
-          caches.open(STATIC_CACHE).then((cache) => cache.put(request, copy));
+          if (response && response.status === 200) {
+            const copy = response.clone();
+            caches.open(STATIC_CACHE).then((cache) => cache.put(request, copy));
+          }
           return response;
         })
         .catch(() => caches.match(request).then((cached) => cached || caches.match(OFFLINE_URL)))

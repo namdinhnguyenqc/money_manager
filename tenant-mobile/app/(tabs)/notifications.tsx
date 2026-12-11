@@ -15,14 +15,17 @@ export default function NotificationsTab() {
   const router = useRouter();
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [notifications, setNotifications] = useState<any[]>([]);
 
   const fetchNotifications = async () => {
+    setError(null);
     try {
       const res = await apiGet<any>('/tenant/notifications');
       setNotifications(res?.data ?? res ?? []);
-    } catch (err) {
-      console.error('Error fetching notifications:', err);
+    } catch (err: any) {
+      if (__DEV__) console.error('Error fetching notifications:', err);
+      setError(err?.message || 'Không thể tải thông báo. Vui lòng thử lại.');
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -58,7 +61,7 @@ export default function NotificationsTab() {
           notifications.map((n) => (n.id === item.id ? { ...n, is_read: true } : n))
         );
       } catch (err) {
-        console.error('Error marking notification as read:', err);
+        if (__DEV__) console.error('Error marking notification as read:', err);
       }
     }
 
@@ -143,6 +146,14 @@ export default function NotificationsTab() {
       {loading ? (
         <View style={styles.centerContainer}>
           <ActivityIndicator size="large" color={Colors.primary} />
+        </View>
+      ) : error ? (
+        <View style={styles.centerContainer}>
+          <Ionicons name="cloud-offline-outline" size={48} color={Colors.textMuted} />
+          <Text style={[styles.emptyText, { color: Colors.danger }]}>{error}</Text>
+          <TouchableOpacity onPress={() => { setLoading(true); fetchNotifications(); }} style={{ marginTop: 10 }}>
+            <Text style={styles.readAllBtn}>Thử lại</Text>
+          </TouchableOpacity>
         </View>
       ) : notifications.length > 0 ? (
         <FlatList

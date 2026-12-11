@@ -2,11 +2,13 @@
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { API_URL } from "@/lib/api";
+import { authFetch } from "@/utils/authFetch";
 import { clearClientSession, getStoredAccessToken } from "@/utils/session";
 
 export default function SuperAdminLayout({ children }: { children: React.ReactNode }) {
+  const pathname = usePathname();
   const router = useRouter();
   const [loading, setLoading] = useState(true);
   const [authorized, setAuthorized] = useState(false);
@@ -20,10 +22,7 @@ export default function SuperAdminLayout({ children }: { children: React.ReactNo
       }
 
       try {
-        const res = await fetch(`${API_URL}/auth/me`, {
-          headers: { Authorization: `Bearer ${token}` },
-          cache: "no-store",
-        });
+        const res = await authFetch(`${API_URL}/auth/me`, { cache: "no-store" });
         if (!res.ok) {
           clearClientSession();
           router.replace("/login");
@@ -49,7 +48,11 @@ export default function SuperAdminLayout({ children }: { children: React.ReactNo
   }, [router]);
 
   if (loading) {
-    return <div className="p-6">Đang xác thực quyền SUPER_ADMIN...</div>;
+    return (
+      <div role="status" aria-live="polite" className="p-6 text-sm text-slate-500">
+        Đang xác thực quyền SUPER_ADMIN...
+      </div>
+    );
   }
 
   if (!authorized) return null;
@@ -62,14 +65,26 @@ export default function SuperAdminLayout({ children }: { children: React.ReactNo
             <div className="text-sm font-semibold text-slate-950">Super Admin</div>
             <div className="text-xs text-slate-500">Quản trị hệ thống cấp cao</div>
           </div>
-          <nav className="flex items-center gap-3 text-sm">
-            <Link href="/super-admin/users" className="font-medium text-slate-700 hover:text-blue-700">Người dùng</Link>
-            <Link href="/super-admin/reports" className="font-medium text-slate-700 hover:text-blue-700">Báo cáo</Link>
+          <nav aria-label="Điều hướng Super Admin" className="flex items-center gap-3 text-sm">
+            <Link
+              href="/super-admin/users"
+              aria-current={pathname.startsWith("/super-admin/users") ? "page" : undefined}
+              className={`font-medium ${pathname.startsWith("/super-admin/users") ? "text-blue-700" : "text-slate-700 hover:text-blue-700"}`}
+            >
+              Người dùng
+            </Link>
+            <Link
+              href="/super-admin/reports"
+              aria-current={pathname.startsWith("/super-admin/reports") ? "page" : undefined}
+              className={`font-medium ${pathname.startsWith("/super-admin/reports") ? "text-blue-700" : "text-slate-700 hover:text-blue-700"}`}
+            >
+              Báo cáo
+            </Link>
             <Link href="/admin" className="font-medium text-blue-700 hover:text-blue-800">Admin</Link>
           </nav>
         </div>
       </header>
-      {children}
+      <main>{children}</main>
     </div>
   );
 }

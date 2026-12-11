@@ -79,11 +79,19 @@ export function getRoomFeeProration(
   return { billableDays: daysInMonth - startDay + 1, daysInMonth };
 }
 
+const normalizeVnPhone = (raw: string) => {
+  const digits = onlyDigits(raw);
+  if (digits.startsWith('84') && digits.length >= 11 && digits.length <= 12) {
+    return `0${digits.slice(2)}`;
+  }
+  return digits;
+};
+
 export function validateTenantInput(input: TenantInput): TenantValidationResult {
   const parsed = tenantInputSchema.safeParse({
     ...input,
     name: input.name ?? '',
-    phone: onlyDigits(input.phone ?? ''),
+    phone: normalizeVnPhone(input.phone ?? ''),
     idCard: onlyDigits(input.idCard ?? ''),
     email: input.email ?? '',
     address: input.address ?? '',
@@ -483,7 +491,11 @@ const toContractViewFromApi = (contract: any): ContractView => ({
   occupant_count: contract.occupant_count != null ? Number(contract.occupant_count) : Number(contract.num_people || 1),
   applied_services_snapshot: normalizeAppliedServicesSnapshot(contract.applied_services_snapshot),
   note: contract.note || '',
-  status: contract.status === 'terminated' || contract.status === 'ended' ? 'ended' : contract.is_expired ? 'expired' as any : 'active',
+  status: ['terminated', 'ended', 'cancelled'].includes(String(contract.status || '').toLowerCase())
+    ? 'ended'
+    : contract.is_expired
+    ? ('expired' as any)
+    : 'active',
 });
 
 export const getServiceCategory = (service: Pick<ServiceConfig, 'name'> | Pick<AppliedServiceSnapshot, 'name'>) => {
@@ -739,6 +751,9 @@ export type InvoiceDraft = {
   chargesTotal: number;
   previousDebt: number;
   previousCredit: number;
+  /** Earlier unpaid bills this bill merges, oldest first. */
+  mergeSources?: Array<{ id: string; month: number; year: number; amount: number }>;
+  mergeApplied?: boolean;
   creditLeftover: number;
   total: number;
   readings: { elecOld: number; elecNew: number | null; waterOld: number; waterNew: number | null };
@@ -785,43 +800,19 @@ export async function createInvoiceFromInputs(input: InvoiceInputs) {
 
 
 export async function recordPayment(invoice: Invoice, input: { amount: number; walletId: string; date: string; method: string; collector: string; note?: string }) {
-  const amount = Number(input.amount || 0);
-  const description = [
-    `Thu tiền phòng ${invoice.room_name || invoice.room_id} T${invoice.month}/${invoice.year}`,
-    input.method,
-    input.collector ? `Người thu: ${input.collector}` : '',
-    input.note || '',
-  ].filter(Boolean).join(' · ');
-
-  const txRes = await apiPost<any>('/transactions', {
-    type: 'income',
-    amount,
-    description,
+  // Use the server's atomic collect-payment RPC path (matching web-admin) so
+  // ledger transaction, wallet balance, merged-invoice allocation, and credit
+  // settlement happen atomically without orphan transactions on network drops.
+  const res = await apiPost<any>(`/invoices/${invoice.id}/collect-payment`, {
+    amount: Number(input.amount || 0),
     walletId: input.walletId,
-    invoiceId: invoice.id,
     date: input.date,
+    method: input.method,
+    collector: input.collector,
+    note: input.note || '',
   });
-  const transaction = txRes?.data ?? txRes;
-
-  let res;
-  try {
-    res = await apiPost<any>(`/invoices/${invoice.id}/mark-paid`, {
-      paidAmount: amount,
-      transactionId: transaction?.id ?? null,
-    });
-  } catch (error) {
-    if (transaction?.id) {
-      try {
-        await deleteTransaction(transaction.id);
-      } catch {
-        throw new Error('Đã tạo giao dịch nhưng cập nhật hóa đơn thất bại. Vui lòng kiểm tra sổ thu chi và hóa đơn trước khi thu lại.');
-      }
-    }
-    throw error;
-  }
-  
   if (res?.error) throw new Error(res.error);
-  return res?.data;
+  return res?.data ?? res;
 }
 
 export async function deleteWallet(id: string) {

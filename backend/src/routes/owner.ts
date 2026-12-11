@@ -1,3 +1,4 @@
+import { resolveCarryingInvoice } from "../utils/billing.js";
 import { Hono } from "hono";
 import { z } from "zod";
 
@@ -61,9 +62,10 @@ ownerRoutes.get("/dashboard-init", cacheMiddleware(30), async (c) => {
   const supabase = c.get("supabase");
 
   // Parallel Supabase queries for performance
-  const currentMonthStart = new Date();
-  currentMonthStart.setDate(1);
-  currentMonthStart.setHours(0, 0, 0, 0);
+  const formatYmd = (y: number, m: number, d: number) =>
+    `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+  const nowDate = new Date();
+  const currentMonthStartYmd = formatYmd(nowDate.getFullYear(), nowDate.getMonth() + 1, 1);
 
   const [bhRes, roomsRes, walletsRes, settingsRes, transactionsRes, invoicesRes, depositsRes] = await Promise.all([
     supabase.from("boarding_houses").select("id").eq("owner_id", currentUser.id),
@@ -76,7 +78,7 @@ ownerRoutes.get("/dashboard-init", cacheMiddleware(30), async (c) => {
       .eq("user_id", currentUser.id)
       // Home only renders current-month cash flow. Historical transactions are
       // loaded by the dedicated ledger screen, so do not block app startup on them.
-      .gte("date", currentMonthStart.toISOString().slice(0, 10))
+      .gte("date", currentMonthStartYmd)
       .order("date", { ascending: false })
       .limit(300),
     supabase
@@ -92,7 +94,7 @@ ownerRoutes.get("/dashboard-init", cacheMiddleware(30), async (c) => {
       .from("deposits")
       .select("id, amount, status")
       .eq("user_id", currentUser.id)
-      .eq("status", "holding")
+      .in("status", ["active", "holding"])
       .order("created_at", { ascending: false })
       .limit(200),
   ]);
@@ -215,13 +217,14 @@ ownerRoutes.get("/cashflow-summary", cacheMiddleware(60), async (c) => {
   const rangeStart = new Date(endYear, endMonthIndex - (months - 1), 1);
   // Exclusive upper bound: first day of the month after the window.
   const rangeEndExclusive = new Date(endYear, endMonthIndex + 1, 1);
+  const toYmd = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
   const { data, error } = await supabase
     .from("transactions")
     .select("type, amount, date, description, invoice_id, metadata, categories(name)")
     .eq("user_id", currentUser.id)
-    .gte("date", rangeStart.toISOString().slice(0, 10))
-    .lt("date", rangeEndExclusive.toISOString().slice(0, 10))
+    .gte("date", toYmd(rangeStart))
+    .lt("date", toYmd(rangeEndExclusive))
     .limit(5000);
 
   if (error) return c.json({ error: error.message }, 500);
@@ -277,7 +280,8 @@ ownerRoutes.get("/dashboard-summary", cacheMiddleware(30), async (c) => {
   const year = Math.min(2100, Math.max(2000, Number(c.req.query("year") || now.getFullYear())));
   const facilityId = c.req.query("facilityId") || null;
   const monthStart = `${year}-${String(month).padStart(2, "0")}-01`;
-  const monthEnd = new Date(year, month, 0).toISOString().slice(0, 10);
+  const lastDayOfMonth = new Date(year, month, 0).getDate();
+  const monthEnd = `${year}-${String(month).padStart(2, "0")}-${String(lastDayOfMonth).padStart(2, "0")}`;
 
   const [housesRes, roomsRes, invoicesRes, txRes, contractsRes] = await Promise.all([
     db.from("boarding_houses").select("id, name").eq("owner_id", user.id).order("name"),
@@ -721,7 +725,7 @@ ownerRoutes.get("/boarding-houses/:id/rooms", async (c) => {
       .eq("id", bhId)
       .maybeSingle();
 
-    if (bhCheck.data && bhCheck.data.owner_id && bhCheck.data.owner_id !== currentUser.id) {
+    if (bhCheck.error || !bhCheck.data || bhCheck.data.owner_id !== currentUser.id) {
       return c.json({ error: "Boarding house not found or access denied" }, 404);
     }
   }
@@ -731,6 +735,10 @@ ownerRoutes.get("/boarding-houses/:id/rooms", async (c) => {
     .from("rooms")
     .select("*")
     .eq("boarding_house_id", bhId);
+
+  if (currentUser.role !== "ADMIN" && currentUser.role !== "SUPER_ADMIN") {
+    query = query.eq("user_id", currentUser.id);
+  }
 
   if (status) {
     query = query.eq("status", status);
@@ -897,9 +905,27 @@ ownerRoutes.patch("/rooms/:id", async (c) => {
     );
   }
 
+  if (validation.data.blockId) {
+    const blockCheck = await c
+      .get("supabase")
+      .from("facility_blocks")
+      .select("id")
+      .eq("id", validation.data.blockId)
+      .eq("boarding_house_id", roomCheck.data.boarding_house_id)
+      .eq("user_id", currentUser.id)
+      .maybeSingle();
+    if (blockCheck.error || !blockCheck.data) {
+      return c.json({ error: "Khu/Tầng không hợp lệ hoặc không thuộc cơ sở này." }, 400);
+    }
+  }
+
   const updateData: Record<string, unknown> = { ...validation.data };
   if (validation.data.blockId !== undefined) updateData.block_id = validation.data.blockId;
   delete updateData.blockId;
+  if ((validation.data as any).maxPeople !== undefined) {
+    updateData.max_people = (validation.data as any).maxPeople;
+    delete updateData.maxPeople;
+  }
   updateData.updated_at = new Date().toISOString();
 
   const { data, error } = await c
@@ -907,6 +933,7 @@ ownerRoutes.patch("/rooms/:id", async (c) => {
     .from("rooms")
     .update(updateData)
     .eq("id", roomId)
+    .eq("user_id", currentUser.id)
     .select()
     .single();
 
@@ -1183,10 +1210,41 @@ ownerRoutes.post("/sepay/events/:id/reprocess", async (c) => {
 
   if (evErr || !event) return c.json({ error: "Không tìm thấy sự kiện." }, 404);
 
-  // Find invoice: Tier 1 (Map mã payment_code), Tier 2 (Map tiền exact transfer amount)
+  // Strictly verify ownership of the webhook event BEFORE matching or claiming it.
+  if (event.user_id) {
+    if (String(event.user_id) !== String(user.id)) {
+      return c.json({ error: "Bạn không có quyền xử lý sự kiện này." }, 403);
+    }
+  } else {
+    // Unattributed event: only allow if the event's destination bank account belongs to this owner's enabled SePay channel.
+    const rawAcc = String(event.account_number || "").trim();
+    const normAcc = rawAcc.replace(/[^0-9A-Za-z]/g, "").toUpperCase();
+    if (!normAcc) {
+      return c.json({ error: "Bạn không có quyền xử lý sự kiện không rõ chủ sở hữu này." }, 403);
+    }
+    const { data: ownerChannels } = await db
+      .from("payment_channels")
+      .select("account_no")
+      .eq("user_id", user.id)
+      .eq("provider", "sepay")
+      .eq("enabled", true);
+    const ownsAccount = (ownerChannels ?? []).some(
+      (ch: any) => String(ch.account_no || "").replace(/[^0-9A-Za-z]/g, "").toUpperCase() === normAcc,
+    );
+    if (!ownsAccount) {
+      return c.json({ error: "Bạn không có quyền xử lý sự kiện này." }, 403);
+    }
+  }
+
+  // Find invoice strictly scoped to current user: Tier 1 (payment_code), Tier 2 (exact transfer amount)
   let invoice: any = null;
   if (event.payment_code) {
-    const invoiceRes = await db.from("invoices").select("*").eq("payment_code", event.payment_code).maybeSingle();
+    const invoiceRes = await db
+      .from("invoices")
+      .select("*")
+      .eq("payment_code", event.payment_code)
+      .eq("user_id", user.id)
+      .maybeSingle();
     invoice = invoiceRes.data;
   }
 
@@ -1211,18 +1269,15 @@ ownerRoutes.post("/sepay/events/:id/reprocess", async (c) => {
     }
   }
 
-  // Verify ownership:
-  if (event.user_id && event.user_id !== user.id) {
-    return c.json({ error: "Bạn không có quyền xử lý sự kiện này." }, 403);
-  }
-
   if (!["pending_wallet", "unmatched", "error"].includes(event.status)) {
     return c.json({ error: "Sự kiện này không ở trạng thái cần thử lại." }, 400);
   }
 
-  if (!invoice) {
+  if (!invoice || String(invoice.user_id) !== String(user.id)) {
     return c.json({ error: "Không tìm thấy hóa đơn khớp mã thanh toán hoặc khớp chính xác số tiền cần thu." }, 404);
   }
+  // A merged bill's code pays the bill its debt was merged into.
+  invoice = await resolveCarryingInvoice(supabaseAdmin, invoice);
 
   if (!Number.isFinite(transferAmount) || transferAmount <= 0) {
     return c.json({ error: "Số tiền giao dịch không hợp lệ nên không thể đối soát." }, 400);
@@ -1416,6 +1471,9 @@ ownerRoutes.get("/permissions", async (c) => {
 });
 
 ownerRoutes.post("/simulate-upgrade", async (c) => {
+  if (process.env.NODE_ENV === "production") {
+    return c.json({ error: "Endpoint không khả dụng trên môi trường production." }, 403);
+  }
   const currentUser = c.get("user");
   const { plan } = await c.req.json().catch(() => ({}));
 
@@ -1450,16 +1508,28 @@ ownerRoutes.post("/ocr-cccd", async (c) => {
   try {
     const body = await c.req.parseBody();
     const file = body.file as File;
-    if (!file) return c.json({ error: "No file uploaded" }, 400);
+    if (!file || typeof file.arrayBuffer !== "function") {
+      return c.json({ error: "No file uploaded" }, 400);
+    }
+
+    const ALLOWED_OCR_MIME = new Set(["image/jpeg", "image/jpg", "image/png", "image/webp"]);
+    const MAX_OCR_BYTES = 10 * 1024 * 1024; // 10 MB
+    if (file.type && !ALLOWED_OCR_MIME.has(file.type.toLowerCase())) {
+      return c.json({ error: "Chỉ hỗ trợ ảnh định dạng JPEG, PNG hoặc WebP." }, 400);
+    }
+    if (typeof file.size === "number" && file.size > MAX_OCR_BYTES) {
+      return c.json({ error: "Ảnh tải lên vượt quá giới hạn 10MB." }, 413);
+    }
 
     const arrayBuffer = await file.arrayBuffer();
+    if (arrayBuffer.byteLength === 0 || arrayBuffer.byteLength > MAX_OCR_BYTES) {
+      return c.json({ error: "Kích thước ảnh không hợp lệ (tối đa 10MB)." }, 400);
+    }
     const buffer = Buffer.from(arrayBuffer);
 
     // Preprocess image with sharp for optimal OCR accuracy
     let processedBuffer: Buffer;
     try {
-      // sharp and tesseract.js only matter to this OCR handler, but loading them
-      // at module scope made every cold start pay for them. Imported on demand.
       const { default: sharp } = await import("sharp");
       processedBuffer = await sharp(buffer)
         .resize({ width: 1500, withoutEnlargement: true })
@@ -1472,16 +1542,11 @@ ownerRoutes.post("/ocr-cccd", async (c) => {
       processedBuffer = buffer;
     }
 
-    // Run OCR locally using server-side tesseract.js
+    // Run OCR locally using server-side tesseract.js (never log raw PII text)
     const { default: Tesseract } = await import("tesseract.js");
-    const result = await Tesseract.recognize(
-      processedBuffer,
-      'eng+vie',
-      { logger: (m) => console.log(m) }
-    );
+    const result = await Tesseract.recognize(processedBuffer, "eng+vie");
 
     const text = result.data.text;
-    console.log("Server OCR raw text:", text);
 
     // Clean text lines
     const cleanText = text.replace(/\r/g, "");

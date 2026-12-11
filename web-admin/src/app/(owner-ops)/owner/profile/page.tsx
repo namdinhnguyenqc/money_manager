@@ -2,9 +2,9 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import Image from "next/image";
 import {
   MapPin,
-  Phone,
   RefreshCw,
   ShieldCheck,
   UserCircle,
@@ -103,7 +103,7 @@ export default function OwnerProfilePage() {
                 <div className="relative inline-block">
                   <div className="h-28 w-28 rounded-xl bg-white p-1.5 shadow-xl ring-1 ring-slate-200">
                     {data.user?.avatarUrl ? (
-                      <img src={data.user?.avatarUrl} alt="" className="h-full w-full rounded-xl object-cover" />
+                      <Image src={data.user.avatarUrl} alt="" width={100} height={100} unoptimized className="h-full w-full rounded-xl object-cover" />
                     ) : (
                       <div className="h-full w-full rounded-xl bg-slate-50 flex items-center justify-center text-slate-300">
                         <UserCircle size={64} strokeWidth={1.5} />

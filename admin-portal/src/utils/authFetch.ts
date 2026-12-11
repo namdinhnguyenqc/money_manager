@@ -88,6 +88,8 @@ const redirectToLogin = () => {
 export async function refreshAccessToken() {
   if (refreshPromise) return refreshPromise;
 
+  let lastRefreshWasAuthFailure = false;
+
   refreshPromise = (async () => {
     const previousToken = getStoredAccessToken();
     const owner = getTabId();
@@ -99,6 +101,8 @@ export async function refreshAccessToken() {
     }
 
     let res: Response;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15_000);
     try {
       res = await fetch(`${API_URL}/auth/refresh`, {
         method: "POST",
@@ -106,18 +110,29 @@ export async function refreshAccessToken() {
         body: JSON.stringify({}),
         credentials: "include",
         cache: "no-store",
+        signal: controller.signal,
       });
+    } catch {
+      return null;
     } finally {
+      clearTimeout(timer);
       releaseRefreshLock(owner);
     }
 
     const data = await res.json().catch(() => ({}));
 
-    if (!res.ok || !data.session?.access_token) {
+    if (!res.ok) {
+      if (res.status === 401 || res.status === 403) {
+        lastRefreshWasAuthFailure = true;
+      }
       return null;
     }
 
-    const accessToken = data.session.access_token;
+    const accessToken = data.session?.access_token || data.accessToken;
+    if (!accessToken) {
+      lastRefreshWasAuthFailure = true;
+      return null;
+    }
 
     setClientSession({
       accessToken,
@@ -133,17 +148,37 @@ export async function refreshAccessToken() {
     refreshPromise = null;
   });
 
-  return refreshPromise;
+  const token = await refreshPromise;
+  if (!token && lastRefreshWasAuthFailure) {
+    redirectToLogin();
+  }
+  return token;
 }
 
 const pendingRequests = new Map<string, Promise<Response>>();
+
+const isMultipartOrBinaryBody = (body: BodyInit | null | undefined) =>
+  (typeof FormData !== "undefined" && body instanceof FormData) ||
+  (typeof Blob !== "undefined" && body instanceof Blob) ||
+  (typeof URLSearchParams !== "undefined" && body instanceof URLSearchParams);
+
+const fetchWithTimeout = async (input: string, init: RequestInit, timeoutMs = 20_000) => {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(input, { ...init, signal: init.signal ?? controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+};
 
 export async function authFetch(input: string, init: AuthFetchOptions = {}) {
   const method = (init.method || "GET").toUpperCase();
   const url = input.toString();
 
   const isGet = method === "GET";
-  const dedupeKey = isGet ? url : null;
+  const authScope = init.auth === false ? "anon" : (getStoredAccessToken()?.slice(-12) || "none");
+  const dedupeKey = isGet ? `${authScope}:${url}` : null;
 
   if (dedupeKey && pendingRequests.has(dedupeKey)) {
     const res = await pendingRequests.get(dedupeKey)!;
@@ -152,7 +187,7 @@ export async function authFetch(input: string, init: AuthFetchOptions = {}) {
 
   const doFetch = async () => {
     const headers = new Headers(init.headers || {});
-    if (!headers.has("Content-Type") && init.body !== undefined && init.body !== null) {
+    if (!headers.has("Content-Type") && init.body !== undefined && init.body !== null && !isMultipartOrBinaryBody(init.body)) {
       headers.set("Content-Type", "application/json");
     }
 
@@ -161,30 +196,33 @@ export async function authFetch(input: string, init: AuthFetchOptions = {}) {
       if (token) headers.set("Authorization", `Bearer ${token}`);
     }
 
-    const res = await fetch(input, { ...init, headers, credentials: init.credentials ?? "include", cache: "no-store" });
+    const res = await fetchWithTimeout(input, { ...init, headers, credentials: init.credentials ?? "include", cache: "no-store" });
     if (res.status !== 401 || init.auth === false || init.skipRefresh || init._retried) {
       return res;
     }
 
     const nextToken = await refreshAccessToken();
     if (!nextToken) {
-      redirectToLogin();
       return res;
     }
 
     const retryHeaders = new Headers(init.headers || {});
-    if (!retryHeaders.has("Content-Type") && init.body !== undefined && init.body !== null) {
+    if (!retryHeaders.has("Content-Type") && init.body !== undefined && init.body !== null && !isMultipartOrBinaryBody(init.body)) {
       retryHeaders.set("Content-Type", "application/json");
     }
     retryHeaders.set("Authorization", `Bearer ${nextToken}`);
-    return fetch(input, { ...init, headers: retryHeaders, credentials: init.credentials ?? "include", cache: "no-store", _retried: true } as RequestInit);
+    return fetchWithTimeout(input, { ...init, headers: retryHeaders, credentials: init.credentials ?? "include", cache: "no-store", _retried: true } as RequestInit);
   };
 
   if (dedupeKey) {
     const fetchPromise = doFetch();
     pendingRequests.set(dedupeKey, fetchPromise);
+    fetchPromise.catch(() => {
+      if (pendingRequests.get(dedupeKey) === fetchPromise) {
+        pendingRequests.delete(dedupeKey);
+      }
+    });
 
-    // Giữ kết quả trong 200ms để gộp các request tới cùng lúc
     setTimeout(() => {
       if (pendingRequests.get(dedupeKey) === fetchPromise) {
         pendingRequests.delete(dedupeKey);

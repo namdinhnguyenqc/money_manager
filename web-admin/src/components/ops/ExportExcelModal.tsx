@@ -1,8 +1,7 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { X, FileSpreadsheet, Calendar, AlertCircle, CheckSquare, Square, CheckCircle2 } from "lucide-react";
-import { motion, AnimatePresence } from "framer-motion";
 import Button from "@/components/ui/Button";
 import { loadInvoicesWithItems } from "@/lib/rentalOps";
 import { exportInvoicesToExcel } from "@/utils/excelExport";
@@ -64,7 +63,7 @@ export default function ExportExcelModal({ isOpen, onClose, selectedHouseId }: E
     setSuccess(false);
 
     // Get active periods
-    let activePeriods = exportMode === "current" 
+    const activePeriods = exportMode === "current" 
       ? [currentPeriod] 
       : monthOptions.filter(opt => selectedPeriods[opt.key]);
 
@@ -101,45 +100,54 @@ export default function ExportExcelModal({ isOpen, onClose, selectedHouseId }: E
     }
   };
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !loading) onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isOpen, loading, onClose]);
+
   if (!isOpen) return null;
 
   return (
-    <AnimatePresence>
-      <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-        {/* Backdrop overlay */}
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          className="fixed inset-0 bg-slate-950/40 backdrop-blur-sm"
-          onClick={onClose}
-        />
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="export-excel-modal-title"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 animate-fade-in"
+    >
+      {/* Backdrop overlay */}
+      <div
+        aria-hidden="true"
+        className="fixed inset-0 bg-slate-950/40 backdrop-blur-sm"
+        onClick={() => { if (!loading) onClose(); }}
+      />
 
-        {/* Modal body wrapper */}
-        <motion.div
-          initial={{ opacity: 0, scale: 0.95, y: 15 }}
-          animate={{ opacity: 1, scale: 1, y: 0 }}
-          exit={{ opacity: 0, scale: 0.95, y: 15 }}
-          transition={{ type: "spring", duration: 0.4 }}
-          className="relative z-10 w-full max-w-lg overflow-hidden rounded-xl border border-slate-100 bg-white shadow-2xl"
-        >
+      {/* Modal body wrapper */}
+      <div className="relative z-10 w-full max-w-lg overflow-hidden rounded-xl border border-slate-100 bg-white shadow-2xl">
           {/* Header */}
           <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50/50 px-6 py-4">
             <div className="flex items-center gap-2.5">
-              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-green-50 text-green-600">
+              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-green-50 text-green-600" aria-hidden="true">
                 <FileSpreadsheet size={18} />
               </div>
               <div>
-                <h3 className="text-base font-bold text-slate-800">Xuất hóa đơn ra Excel</h3>
+                <h3 id="export-excel-modal-title" className="text-base font-bold text-slate-800">Xuất hóa đơn ra Excel</h3>
                 <p className="text-xs text-slate-500">Tải tệp Excel báo cáo doanh thu & chỉ số định dạng chuẩn</p>
               </div>
             </div>
-            <button
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              aria-label="Đóng hộp thoại xuất Excel"
               onClick={onClose}
-              className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 transition-colors"
+              disabled={loading}
             >
               <X size={18} />
-            </button>
+            </Button>
           </div>
 
           {/* Body */}
@@ -186,11 +194,7 @@ export default function ExportExcelModal({ isOpen, onClose, selectedHouseId }: E
 
             {/* Multi month selections section */}
             {exportMode === "multi" && (
-              <motion.div
-                initial={{ opacity: 0, height: 0 }}
-                animate={{ opacity: 1, height: "auto" }}
-                className="mb-5 overflow-hidden"
-              >
+              <div className="mb-5 overflow-hidden animate-fade-in">
                 <div className="mb-2.5 flex items-center justify-between text-xs text-slate-500">
                   <span className="font-semibold">Chọn các tháng xuất tệp:</span>
                   <div className="flex gap-3">
@@ -223,7 +227,7 @@ export default function ExportExcelModal({ isOpen, onClose, selectedHouseId }: E
                     );
                   })}
                 </div>
-              </motion.div>
+              </div>
             )}
 
             <div className="text-xs text-slate-400 bg-slate-50 border border-slate-100 rounded-lg p-3 flex gap-2">
@@ -251,8 +255,7 @@ export default function ExportExcelModal({ isOpen, onClose, selectedHouseId }: E
               {loading ? "Đang xuất..." : "Tải xuống Excel"}
             </Button>
           </div>
-        </motion.div>
       </div>
-    </AnimatePresence>
+    </div>
   );
 }

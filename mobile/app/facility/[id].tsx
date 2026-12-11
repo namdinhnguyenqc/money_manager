@@ -94,6 +94,8 @@ export default function FacilityDetailScreen() {
         onPress: async () => {
           try {
             await apiDelete(`/owner/boarding-houses/${id}`);
+            const { useFacilityStore } = await import('@/store/facilityStore');
+            useFacilityStore.getState().clearCache();
             showSuccess('Cơ sở đã được xoá.');
             router.back();
           } catch (e: any) {

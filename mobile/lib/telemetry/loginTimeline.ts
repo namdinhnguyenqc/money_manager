@@ -19,12 +19,14 @@ export function markLoginTimeline(event: string, fields: TimelineFields = {}) {
   const durationMs = previousStartedAt !== undefined ? now - previousStartedAt : undefined;
   const totalMs = now - loginStartedAt;
 
-  console.log(JSON.stringify({
-    event,
-    totalMs,
-    ...(durationMs !== undefined ? { durationMs } : {}),
-    ...fields,
-  }));
+  if (__DEV__) {
+    console.log(JSON.stringify({
+      event,
+      totalMs,
+      ...(durationMs !== undefined ? { durationMs } : {}),
+      ...fields,
+    }));
+  }
 }
 
 export function finishLoginTimeline(fields: TimelineFields = {}) {

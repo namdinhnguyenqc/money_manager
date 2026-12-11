@@ -5,6 +5,7 @@ import { useParams, useRouter } from "next/navigation";
 import { ArrowLeft, Printer } from "lucide-react";
 import { formatMoney, loadBoardingHouses, loadContract, loadOwnerProfile } from "@/lib/rentalOps";
 import LoadingSkeleton from "@/components/ops/LoadingSkeleton";
+import Button from "@/components/ui/Button";
 
 export default function ContractPrintPage() {
   const { id } = useParams();
@@ -64,9 +65,9 @@ export default function ContractPrintPage() {
         <button onClick={() => router.back()} className="flex items-center gap-2 text-sm font-semibold text-slate-600 hover:text-slate-900 transition-colors">
           <ArrowLeft size={18} /> Quay lại chi tiết
         </button>
-        <button onClick={handlePrint} className="flex items-center gap-2 rounded-xl bg-slate-900 px-6 py-3 text-sm font-bold text-white shadow-xl hover:bg-black transition-all hover:scale-[1.02] active:scale-[0.98]">
-          <Printer size={18} /> In hợp đồng
-        </button>
+        <Button type="button" variant="secondary" size="lg" onClick={handlePrint} icon={<Printer size={18} />}>
+          In hợp đồng
+        </Button>
       </div>
 
       {/* A4 Document */}

@@ -51,7 +51,10 @@ const TARGETS = {
   },
   api: {
     label: "Backend (backend/)",
-    baseUrl: process.env.API_URL || "https://money-manager-xdem.onrender.com",
+    // Keep this aligned with the API origin used by both web-admin and the
+    // mobile clients. The former Render hostname was retired and now causes
+    // every API smoke check to fail at DNS resolution.
+    baseUrl: process.env.API_URL || "https://trocare-api.vercel.app",
     checks: [
       { path: "/health", status: 200 },
       // Unauthenticated must be rejected, not 500. A 500 here has previously

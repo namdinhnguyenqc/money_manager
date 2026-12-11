@@ -22,7 +22,7 @@ type AdminLoginResponse = {
 
 export default function AdminLoginPage() {
   const router = useRouter();
-  const [username, setUsername] = useState("admin");
+  const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -63,7 +63,7 @@ export default function AdminLoginPage() {
       <section className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-8 shadow-sm">
         <Logo />
         <div className="mt-8 flex items-center gap-3">
-          <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-blue-50 text-blue-700">
+          <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-blue-50 text-blue-700" aria-hidden="true">
             <ShieldCheck size={20} />
           </span>
           <div>
@@ -94,7 +94,11 @@ export default function AdminLoginPage() {
               required
             />
           </label>
-          {error && <p className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</p>}
+          {error && (
+            <p role="alert" aria-live="assertive" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+              {error}
+            </p>
+          )}
           <Button className="w-full" size="lg" loading={loading} icon={<LogIn size={17} />}>
             {loading ? "Đang đăng nhập..." : "Đăng nhập Admin"}
           </Button>

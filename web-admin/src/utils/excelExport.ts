@@ -169,7 +169,6 @@ export async function exportInvoicesToExcel(
     }
 
     // Write Data rows
-    let startDataRow = 6;
     invoices.forEach((inv) => {
       const items = inv.items || [];
       

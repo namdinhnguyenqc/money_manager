@@ -149,6 +149,7 @@ export default function AdminSettingsPage() {
             <button
               type="button"
               role="switch"
+              aria-label="Bật/Tắt Form điền hồ sơ cho User mới"
               aria-checked={requireProfileForm === true}
               disabled={requireProfileForm === null || requireProfileFormSaving}
               onClick={toggleRequireProfileForm}
@@ -194,6 +195,7 @@ export default function AdminSettingsPage() {
             <button
               type="button"
               role="switch"
+              aria-label="Bật/Tắt Tự động duyệt tài khoản"
               aria-checked={autoApprove === true}
               disabled={autoApprove === null || autoApproveSaving}
               onClick={toggleAutoApprove}

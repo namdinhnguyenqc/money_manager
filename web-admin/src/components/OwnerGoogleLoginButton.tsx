@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Loader2 } from "lucide-react";
+import Button from "@/components/ui/Button";
 import { API_URL } from "@/lib/api";
 import { setClientSession } from "@/utils/session";
 
@@ -72,12 +73,13 @@ export default function OwnerGoogleLoginButton({ disabled = false, onBlockedClic
       localStorage.setItem("trocare.demoMode", "1");
       sessionStorage.setItem("justLoggedIn", "true");
       router.replace("/owner/dashboard");
-    } catch (err: any) {
+    } catch {
       setError("Không thể đăng nhập bằng tài khoản này.");
       setLoading(false);
     }
   };
 
+  const completeLoginRef = useRef<(googleIdToken: string) => Promise<void>>(async () => {});
   const completeLogin = async (googleIdToken: string) => {
     if (disabledRef.current) {
       onBlockedClick?.();
@@ -130,6 +132,7 @@ export default function OwnerGoogleLoginButton({ disabled = false, onBlockedClic
       setLoading(false);
     }
   };
+  completeLoginRef.current = completeLogin;
 
   useEffect(() => {
     setIsLocalDev(["localhost", "127.0.0.1"].includes(window.location.hostname));
@@ -149,7 +152,7 @@ export default function OwnerGoogleLoginButton({ disabled = false, onBlockedClic
         window.google.accounts.id.initialize({
           client_id: GOOGLE_CLIENT_ID,
           callback: (response: any) => {
-            if (response?.credential) completeLogin(response.credential);
+            if (response?.credential) completeLoginRef.current(response.credential);
           },
         });
         window.google.accounts.id.renderButton(container, {
@@ -190,7 +193,11 @@ export default function OwnerGoogleLoginButton({ disabled = false, onBlockedClic
             renderGoogleButton();
           }
         }, 200);
-        setTimeout(() => clearInterval(poll), 10000);
+        const stopTimer = setTimeout(() => clearInterval(poll), 10000);
+        return () => {
+          clearInterval(poll);
+          clearTimeout(stopTimer);
+        };
       }
     }
   }, []);
@@ -234,7 +241,7 @@ export default function OwnerGoogleLoginButton({ disabled = false, onBlockedClic
         </button>
       )}
 
-      {showFakeAccountChooser && (
+      {showFakeAccountChooser && process.env.NODE_ENV !== "production" && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm">
           <div className="bg-white rounded-3xl w-full max-w-sm overflow-hidden border border-slate-200 shadow-2xl p-6 relative animate-in zoom-in-95 duration-200">
             <button 
@@ -250,14 +257,14 @@ export default function OwnerGoogleLoginButton({ disabled = false, onBlockedClic
                 <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"/>
                 <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/>
               </svg>
-              <h3 className="text-base font-extrabold text-slate-800">Chọn tài khoản</h3>
-              <p className="text-xs text-slate-400 mt-1">để tiếp tục đăng nhập TrọCare</p>
+              <h3 className="text-base font-extrabold text-slate-800">Chọn tài khoản (Dev)</h3>
+              <p className="text-xs text-slate-400 mt-1">Chế độ phát triển cục bộ</p>
             </div>
             
             <div className="space-y-2">
               {[
-                { name: "Nguyễn Đình Hà Nam", email: "nam.nguyen@trocare.com", avatar: "N" },
-                { name: "Khách hàng Demo", email: "demo.guest@gmail.com", avatar: "D" },
+                { name: "Chủ trọ Demo", email: "demo.owner@trocare.local", avatar: "C" },
+                { name: "Khách hàng Demo", email: "demo.guest@trocare.local", avatar: "D" },
               ].map((acc, idx) => (
                 <div 
                   key={idx}
@@ -292,14 +299,16 @@ export default function OwnerGoogleLoginButton({ disabled = false, onBlockedClic
       )}
 
       {isLocalDev && (
-        <button
+        <Button
           type="button"
+          variant="outline"
+          size="lg"
           onClick={() => completeLogin("mock-owner-google-token")}
           disabled={loading || disabled}
-          className="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm font-semibold text-slate-700 transition hover:border-blue-200 hover:bg-blue-50 hover:text-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
+          className="w-full"
         >
           Đăng nhập dev local
-        </button>
+        </Button>
       )}
     </div>
   );

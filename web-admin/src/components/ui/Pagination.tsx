@@ -2,6 +2,7 @@
 
 import React from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
+import Button from "@/components/ui/Button";
 
 type PaginationProps = {
   page: number;
@@ -25,27 +26,31 @@ export default function Pagination({ page, pageSize, total, onPageChange }: Pagi
         <span className="font-semibold text-slate-700">{total}</span> dòng
       </div>
       <div className="flex items-center gap-2">
-        <button
+        <Button
           type="button"
+          variant="outline"
+          size="sm"
           aria-label="Trang trước"
           onClick={() => onPageChange(currentPage - 1)}
           disabled={currentPage === 1}
-          className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
+          className="w-9 px-0"
         >
           <ChevronLeft size={16} />
-        </button>
+        </Button>
         <div className="min-w-20 text-center font-semibold text-slate-700">
           Trang {currentPage}/{pageCount}
         </div>
-        <button
+        <Button
           type="button"
+          variant="outline"
+          size="sm"
           aria-label="Trang sau"
           onClick={() => onPageChange(currentPage + 1)}
           disabled={currentPage === pageCount}
-          className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
+          className="w-9 px-0"
         >
           <ChevronRight size={16} />
-        </button>
+        </Button>
       </div>
     </div>
   );

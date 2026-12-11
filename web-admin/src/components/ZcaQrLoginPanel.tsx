@@ -27,7 +27,6 @@ type ZcaStatus = {
 
 export default function ZcaQrLoginPanel() {
   const [status, setStatus] = useState<ZcaStatus | null>(null);
-  const [loading, setLoading] = useState(true);
   const [starting, setStarting] = useState(false);
   const [disconnecting, setDisconnecting] = useState(false);
   const [error, setError] = useState("");
@@ -40,8 +39,6 @@ export default function ZcaQrLoginPanel() {
       setError("");
     } catch (err: any) {
       setError(err?.message || "Không tải được trạng thái Zalo.");
-    } finally {
-      setLoading(false);
     }
   }, []);
 

@@ -8,11 +8,7 @@ import Logo from "@/components/ui/Logo";
 import {
   Building2,
   Receipt,
-  ShieldCheck,
   QrCode,
-  Bot,
-  Sparkles,
-  Cpu,
   Check,
   Menu,
   X,
@@ -78,7 +74,7 @@ export default function LandingPageClient() {
             image: art.image_url || "/blog/room-management.png",
             description: art.description || "Nhấp để xem chi tiết bài viết...",
             source: art.source || "TrọCare & Biên soạn chuyên nghiệp",
-            content: <div dangerouslySetInnerHTML={{ __html: art.content }} />,
+            content: null,
             views: art.views || 0,
           }));
           
@@ -172,6 +168,7 @@ export default function LandingPageClient() {
       if (event.key === "Escape") setIsMobileMenuOpen(false);
     };
 
+    const menuButton = mobileMenuButtonRef.current;
     document.body.style.overflow = "hidden";
     document.addEventListener("keydown", handleKeyDown);
     mobileMenuCloseRef.current?.focus();
@@ -179,7 +176,7 @@ export default function LandingPageClient() {
     return () => {
       document.body.style.overflow = previousOverflow;
       document.removeEventListener("keydown", handleKeyDown);
-      mobileMenuButtonRef.current?.focus();
+      menuButton?.focus();
     };
   }, [isMobileMenuOpen]);
 
@@ -829,10 +826,13 @@ export default function LandingPageClient() {
                 className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-sm hover:shadow-md transition-all flex flex-col h-full"
               >
                 <div className="relative h-48 w-full bg-slate-100">
-                  <img
+                  <Image
                     src={post.image}
                     alt={post.title}
-                    className="w-full h-full object-cover"
+                    fill
+                    sizes="(max-width: 768px) 100vw, (max-width: 1024px) 50vw, 25vw"
+                    className="object-cover"
+                    unoptimized
                   />
                 </div>
                 <div className="p-5 flex flex-col flex-grow">

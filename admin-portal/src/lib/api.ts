@@ -23,11 +23,6 @@ export async function apiClient<T>(
 
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
-    if (res.status === 403 && data?.code === "PROFILE_REQUIRED") {
-      sessionStorage.setItem("profileRequiredMessage", data?.message || "Vui lòng hoàn tất hồ sơ để tiếp tục sử dụng hệ thống.");
-      window.location.href = "/complete-profile";
-      throw new Error(data?.message || "Profile required");
-    }
     throw new Error(data.error || data.message || "API Error");
   }
 

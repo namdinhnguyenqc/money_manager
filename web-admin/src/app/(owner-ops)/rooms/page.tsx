@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState, useEffect } from "react";
+import React, { useCallback, useMemo, useState, useEffect } from "react";
 import Link from "next/link";
 import { useSearchParams, useRouter } from "next/navigation";
 import { Edit3, Trash2, Plus, X, LayoutGrid, List, Search, MoreHorizontal, Banknote, Bell, Wrench, FileText } from "lucide-react";
@@ -14,7 +14,6 @@ import {
   loadBoardingHouses,
   roomStatusMeta,
   deleteRoom,
-  currentPeriod,
   createOwnerRoom,
   forfeitReservationDeposit,
   createFacilityBlock,
@@ -61,11 +60,11 @@ export default function AllRoomsPage() {
     staleTime: 30_000,
   });
 
-  const rooms = roomsQuery.data || [];
-  const houses = housesQuery.data || [];
+  const rooms = useMemo(() => roomsQuery.data || [], [roomsQuery.data]);
+  const houses = useMemo(() => housesQuery.data || [], [housesQuery.data]);
   const currentFacility = facilityIdFilter ? houses.find((h) => String(h.id) === String(facilityIdFilter)) : null;
 
-  const getFacilityId = (room: RentalRoom) =>
+  const getFacilityId = useCallback((room: RentalRoom) =>
     String(
       (room as any).building_id ||
         (room as any).facility_id ||
@@ -74,12 +73,12 @@ export default function AllRoomsPage() {
         (room as any).house_id ||
         (room as any).houseId ||
         ""
-    );
+    ), []);
 
-  const getFacilityName = (room: RentalRoom) => {
+  const getFacilityName = useCallback((room: RentalRoom) => {
     const fid = getFacilityId(room);
     return houses.find((h) => String(h.id) === String(fid))?.name || "";
-  };
+  }, [getFacilityId, houses]);
 
   // Blocks are only meaningful inside one facility: across facilities the same
   // block names repeat and grouping by them says nothing useful. So they are
@@ -111,7 +110,7 @@ export default function AllRoomsPage() {
       if (![room.name, room.tenant_name, getFacilityName(room)].some((value) => String(value || "").toLocaleLowerCase("vi-VN").includes(needle))) return false;
     }
     return true;
-  }), [rooms, roomFilter, facilityIdFilter, blockFilter, search]);
+  }), [rooms, roomFilter, facilityIdFilter, blockFilter, search, getFacilityId, getFacilityName]);
   const visibleRooms = useMemo(() => filteredRooms.slice((page - 1) * pageSize, page * pageSize), [filteredRooms, page]);
 
   useEffect(() => {
@@ -140,7 +139,7 @@ export default function AllRoomsPage() {
 
   const forfeitReservationMutation = useMutation({
     mutationFn: (depositId: string) => forfeitReservationDeposit(depositId),
-    onSuccess: async (_, depositId) => {
+    onSuccess: async () => {
       const room = reservationToForfeit;
       await invalidateOwnerOpsQueries(queryClient, {
         facilityId: room ? getFacilityId(room) : facilityIdFilter || undefined,
@@ -163,7 +162,28 @@ export default function AllRoomsPage() {
             {facilityIdFilter && (
               <Link href="/rooms" className="text-sm font-semibold text-slate-500 hover:text-blue-600 transition-colors">← Tất cả phòng</Link>
             )}
-            <div className="inline-flex w-fit rounded-lg border border-slate-200 bg-white p-1" role="group" aria-label="Chế độ hiển thị"><button aria-pressed={view === "map"} onClick={() => setView("map")} className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-semibold ${view === "map" ? "bg-blue-600 text-white" : "text-slate-600 hover:bg-slate-50"}`}><LayoutGrid size={16} />Sơ đồ phòng</button><button aria-pressed={view === "list"} onClick={() => setView("list")} className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-semibold ${view === "list" ? "bg-blue-600 text-white" : "text-slate-600 hover:bg-slate-50"}`}><List size={16} />Danh sách</button></div>
+            <div className="inline-flex w-fit gap-1 rounded-lg border border-slate-200 bg-white p-1" role="group" aria-label="Chế độ hiển thị">
+              <Button
+                type="button"
+                size="sm"
+                variant={view === "map" ? "primary" : "ghost"}
+                aria-pressed={view === "map"}
+                icon={<LayoutGrid size={16} />}
+                onClick={() => setView("map")}
+              >
+                Sơ đồ phòng
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant={view === "list" ? "primary" : "ghost"}
+                aria-pressed={view === "list"}
+                icon={<List size={16} />}
+                onClick={() => setView("list")}
+              >
+                Danh sách
+              </Button>
+            </div>
             <Button
               variant="primary"
               icon={<Plus size={16} />}
@@ -236,7 +256,7 @@ export default function AllRoomsPage() {
       )}
 
       {!roomsQuery.isLoading && view === "map" && (
-        <RoomMap rooms={visibleRooms} blocks={facilityBlocks} houses={houses} facilityIdFilter={facilityIdFilter} getFacilityName={getFacilityName} getFacilityId={getFacilityId} onForfeit={setReservationToForfeit} onEdit={setRoomToEdit} />
+        <RoomMap rooms={visibleRooms} blocks={facilityBlocks} facilityIdFilter={facilityIdFilter} getFacilityName={getFacilityName} getFacilityId={getFacilityId} onForfeit={setReservationToForfeit} onEdit={setRoomToEdit} />
       )}
       {!roomsQuery.isLoading && view === "list" && (
         <RoomList rooms={visibleRooms} facilityIdFilter={facilityIdFilter} getFacilityId={getFacilityId} getFacilityName={getFacilityName} onForfeit={setReservationToForfeit} onDelete={handleDelete} onEdit={setRoomToEdit} />
@@ -282,7 +302,7 @@ export default function AllRoomsPage() {
   );
 }
 
-function RoomMap({ rooms, blocks, houses, facilityIdFilter, getFacilityName, getFacilityId, onForfeit, onEdit }: { rooms: RentalRoom[]; blocks: any[]; houses: any[]; facilityIdFilter: string; getFacilityName: (room: RentalRoom) => string; getFacilityId: (room: RentalRoom) => string; onForfeit: (room: RentalRoom) => void; onEdit: (room: RentalRoom) => void }) {
+function RoomMap({ rooms, blocks, facilityIdFilter, getFacilityName, getFacilityId, onForfeit, onEdit }: { rooms: RentalRoom[]; blocks: any[]; facilityIdFilter: string; getFacilityName: (room: RentalRoom) => string; getFacilityId: (room: RentalRoom) => string; onForfeit: (room: RentalRoom) => void; onEdit: (room: RentalRoom) => void }) {
   // Across facilities, block headings just repeat the facility name and split a
   // short list into fragments. Show the rooms plainly; grouping starts once the
   // owner has narrowed to one facility.
@@ -327,7 +347,7 @@ function RoomList({ rooms, facilityIdFilter, getFacilityId, getFacilityName, onF
   return <div className="overflow-hidden rounded-xl border border-slate-200 bg-white"><div className="hidden grid-cols-[minmax(100px,1fr)_minmax(150px,1.4fr)_minmax(130px,1fr)_minmax(135px,1fr)_42px] gap-4 border-b border-slate-200 bg-slate-50 px-5 py-3 text-xs font-bold uppercase tracking-wide text-slate-500 md:grid"><span>Phòng</span><span>{facilityIdFilter ? "Khách thuê" : "Cơ sở / khách thuê"}</span><span>Trạng thái</span><span className="text-right">Giá thuê</span><span /></div>{rooms.map((room) => { const meta = roomStatusMeta(room.status, isContractSoonEnding(room), (room as any).is_expired); const facilityId = getFacilityId(room); const facilityName = getFacilityName(room); return <div key={room.id} className="grid gap-2 border-b border-slate-100 px-4 py-4 last:border-b-0 md:grid-cols-[minmax(100px,1fr)_minmax(150px,1.4fr)_minmax(130px,1fr)_minmax(135px,1fr)_42px] md:items-center md:gap-4 md:px-5"><div><button type="button" onClick={() => onEdit(room)} className="font-bold text-slate-900 hover:text-blue-600">{room.name}</button><p className="mt-0.5 text-xs text-slate-500">{getFloorFromRoomName(room.name)} · {getRoomArea(room)} m²</p></div><div className="min-w-0"><p className="truncate text-sm font-medium text-slate-800">{room.tenant_name || "Chưa có khách thuê"}</p>{!facilityIdFilter && <p className="mt-0.5 truncate text-xs text-blue-600">{facilityName || "Chưa chọn cơ sở"}</p>}</div><div><Badge variant={meta.className.includes("green") ? "success" : meta.className.includes("blue") ? "primary" : meta.className.includes("orange") || meta.className.includes("amber") ? "warning" : meta.className.includes("red") ? "danger" : "neutral"}>{meta.label}</Badge></div><p className="text-sm font-bold text-slate-900 md:text-right">{formatMoney(room.price)}<span className="font-normal text-slate-500">/tháng</span></p><div className="justify-self-end"><RoomActionMenu room={room} facilityId={facilityId} onForfeit={onForfeit} onDelete={onDelete} onEdit={onEdit} /></div></div>; })}</div>;
 }
 
-function RoomActionMenu({ room, facilityId, onForfeit, onDelete, onEdit }: { room: RentalRoom; facilityId: string; onForfeit: (room: RentalRoom) => void; onDelete?: (room: RentalRoom) => void; onEdit: (room: RentalRoom) => void }) {
+function RoomActionMenu({ room, onForfeit, onDelete, onEdit }: { room: RentalRoom; facilityId?: string; onForfeit: (room: RentalRoom) => void; onDelete?: (room: RentalRoom) => void; onEdit: (room: RentalRoom) => void }) {
   const status = String(room.status || "vacant").toLowerCase();
   const close = (event: React.MouseEvent<HTMLElement>) => event.currentTarget.closest("details")?.removeAttribute("open");
   return <details className="relative"><summary aria-label={`Thao tác với phòng ${room.name}`} className="list-none cursor-pointer rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-blue-600 [&::-webkit-details-marker]:hidden"><MoreHorizontal size={17} /></summary><div className="absolute right-0 z-20 mt-1 w-44 overflow-hidden rounded-lg border border-slate-200 bg-white py-1 shadow-lg"><button role="menuitem" onClick={(event) => { close(event); onEdit(room); }} className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm font-medium text-slate-700 hover:bg-slate-50"><Edit3 size={14} />Chỉnh sửa phòng</button>{status === "reserved" && room.reservation_deposit_id && <button role="menuitem" onClick={(event) => { close(event); onForfeit(room); }} className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm font-medium text-amber-700 hover:bg-amber-50"><X size={14} />Bỏ cọc giữ chỗ</button>}{status === "occupied" && room.contract_id && <Link onClick={close} href={`/contracts/${room.contract_id}`} className="flex items-center gap-2 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"><FileText size={14} />Xem hợp đồng</Link>}{status === "occupied" && room.contract_id && <Link onClick={close} href={`/contracts/${room.contract_id}?action=terminate`} className="flex items-center gap-2 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"><X size={14} />Trả phòng</Link>}{onDelete && <button role="menuitem" onClick={(event) => { close(event); onDelete(room); }} className="flex w-full items-center gap-2 border-t border-slate-100 px-3 py-2 text-left text-sm font-medium text-red-600 hover:bg-red-50"><Trash2 size={14} />Xóa phòng</button>}</div></details>;
@@ -364,7 +384,7 @@ function AddRoomModal({ houses, defaultFacilityId, onClose, onSaved }: { houses:
         status: "AVAILABLE",
       });
       onSaved();
-    } catch (err) {
+    } catch {
       showToast("Lỗi khi thêm phòng. Vui lòng thử lại!", "error");
     } finally {
       setSaving(false);
@@ -436,15 +456,6 @@ function AddRoomModal({ houses, defaultFacilityId, onClose, onSaved }: { houses:
           </Button>
         </form>
       </div>
-    </div>
-  );
-}
-
-function Info({ label, value }: { label: string; value: React.ReactNode }) {
-  return (
-    <div>
-      <div className="text-xs font-medium text-slate-500">{label}</div>
-      <div className="mt-1 font-medium text-slate-900">{value}</div>
     </div>
   );
 }

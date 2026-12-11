@@ -3,7 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Eye, Clock, ChevronRight, Calendar } from "lucide-react";
 import {
-  getArticleBySlug, getCategories, getPopular, badgeFor, accentFor, coverOf, formatDate, SITE_URL, Article,
+  getArticleBySlug, getCategories, getPopular, accentFor, coverOf, formatDate, SITE_URL, Article,
 } from "@/lib/news";
 import { sanitizeHtml, autoFormatContent } from "@/lib/sanitize";
 import NewsNavbar from "@/components/news/NewsNavbar";
@@ -229,7 +229,7 @@ export default async function ArticleDetailPage({
                   <div className="flex flex-wrap gap-2">
                     {article.tags.map((t) => (
                       <Link key={t.id} href={`/tin-tuc/tag/${t.slug}`}
-                        className="text-xs font-semibold px-2.5 py-1 rounded-full bg-slate-100 text-slate-600 hover:bg-blue-100 hover:text-blue-700 transition-colors">
+                        className="text-xs font-semibold px-2.5 py-1 rounded-full bg-gray-100 text-slate-600 hover:bg-blue-50 hover:text-blue-700 transition-colors">
                         #{t.name}
                       </Link>
                     ))}

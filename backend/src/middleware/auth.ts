@@ -2,7 +2,7 @@ import { createMiddleware } from "hono/factory";
 import type { AppEnv } from "../types.js";
 import type { CurrentUser } from "../types.js";
 import { env } from "../config/env.js";
-import { supabaseAdmin, createUserClient } from "../lib/supabase.js";
+import { supabaseAdmin } from "../lib/supabase.js";
 import { verifyAccessToken } from "../lib/auth.js";
 import { isOwnerAutoApproveEnabled, isOwnerRequireProfileFormEnabled } from "../lib/profileStore.js";
 import { createHash } from "crypto";
@@ -32,6 +32,11 @@ const isSupabaseAuthTokenCandidate = (token: string) => {
   return issuer === `${env.SUPABASE_URL}/auth/v1` || issuer.startsWith(`${env.SUPABASE_URL}/auth/v1`);
 };
 
+const MAX_RATE_LIMIT_ENTRIES = 5000;
+const MAX_TOKEN_CACHE_ENTRIES = 2000;
+const MAX_REVOKED_ENTRIES = 5000;
+const TOKEN_CACHE_MAX_TTL_MS = 5 * 60 * 1000;
+
 const rateLimitMap = new Map<string, { count: number; resetAt: number }>();
 
 const cleanupRateLimitMap = (now: number) => {
@@ -39,13 +44,16 @@ const cleanupRateLimitMap = (now: number) => {
   for (const [key, record] of rateLimitMap.entries()) {
     if (now > record.resetAt) rateLimitMap.delete(key);
   }
+  while (rateLimitMap.size >= MAX_RATE_LIMIT_ENTRIES) {
+    const oldestKey = rateLimitMap.keys().next().value;
+    if (oldestKey === undefined) break;
+    rateLimitMap.delete(oldestKey);
+  }
 };
 
-function checkRateLimit(ip: string, endpoint: string): boolean {
+export function checkRateLimit(ip: string, endpoint: string, maxRequests = 100, windowMs = 60 * 1000): boolean {
   const key = `${ip}:${endpoint}`;
   const now = Date.now();
-  const windowMs = 60 * 1000; // 1 minute
-  const maxRequests = endpoint.includes("google") ? 10 : 100;
 
   cleanupRateLimitMap(now);
 
@@ -63,8 +71,36 @@ function checkRateLimit(ip: string, endpoint: string): boolean {
   return true;
 }
 
+export const publicAuthRateLimit = (endpoint: string, maxRequests = 20, windowMs = 60 * 1000) =>
+  createMiddleware<AppEnv>(async (c, next) => {
+    const ip = getClientIp(c);
+    if (!checkRateLimit(ip, endpoint, maxRequests, windowMs)) {
+      return c.json({ error: "Quá nhiều yêu cầu. Vui lòng thử lại sau ít phút.", code: "RATE_LIMITED" }, 429);
+    }
+    await next();
+  });
+
 const tokenCache = new Map<string, { userContext: any; exp: number; isAppToken: boolean; dbUser?: any; preFetchedProfile?: any }>();
 const revokedAccessTokens = new Map<string, number>();
+
+const setTokenCache = (
+  token: string,
+  entry: { userContext: any; exp: number; isAppToken: boolean; dbUser?: any; preFetchedProfile?: any },
+  now: number,
+) => {
+  if (entry.exp <= now) return;
+  if (tokenCache.size >= MAX_TOKEN_CACHE_ENTRIES) {
+    for (const [k, v] of tokenCache.entries()) {
+      if (v.exp <= now) tokenCache.delete(k);
+    }
+    while (tokenCache.size >= MAX_TOKEN_CACHE_ENTRIES) {
+      const oldestKey = tokenCache.keys().next().value;
+      if (oldestKey === undefined) break;
+      tokenCache.delete(oldestKey);
+    }
+  }
+  tokenCache.set(token, entry);
+};
 
 const hashAccessToken = (token: string) => createHash("sha256").update(token).digest("hex");
 
@@ -72,6 +108,11 @@ const cleanupRevokedTokens = (now: number) => {
   if (revokedAccessTokens.size < 1000) return;
   for (const [hash, exp] of revokedAccessTokens.entries()) {
     if (exp <= now) revokedAccessTokens.delete(hash);
+  }
+  while (revokedAccessTokens.size >= MAX_REVOKED_ENTRIES) {
+    const oldestKey = revokedAccessTokens.keys().next().value;
+    if (oldestKey === undefined) break;
+    revokedAccessTokens.delete(oldestKey);
   }
 };
 
@@ -123,14 +164,6 @@ const logAuthReject = (c: any, reason: string, details: Record<string, any> = {}
 };
 
 export const requireAuth = createMiddleware<AppEnv>(async (c, next) => {
-  // Rate limiting for /auth/google
-  if (c.req.path === "/auth/google") {
-    const ip = c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
-    if (!checkRateLimit(ip, "/auth/google")) {
-      return c.json({ error: "Too many requests. Please try again later." }, 429);
-    }
-  }
-
   const token = extractBearer(c.req.header("Authorization"));
   if (!token) {
     logAuthReject(c, "MISSING_BEARER_TOKEN");
@@ -157,13 +190,9 @@ export const requireAuth = createMiddleware<AppEnv>(async (c, next) => {
     if (cachedAuth.preFetchedProfile) {
       c.set("authPreFetchedProfile", cachedAuth.preFetchedProfile);
     }
-    // If it's an app JWT (our custom token), use supabaseAdmin
-    // If it's a real Supabase token, use the user client
-    if (cachedAuth.isAppToken) {
-      c.set("supabase", supabaseAdmin);
-    } else {
-      c.set("supabase", createUserClient(token));
-    }
+    // Backend already verified the user & scopes queries by user.id; use service_role
+    // consistently so fallback Supabase-Auth tokens match appJwt behavior under strict RLS.
+    c.set("supabase", supabaseAdmin);
     return await next();
   }
 
@@ -183,7 +212,8 @@ export const requireAuth = createMiddleware<AppEnv>(async (c, next) => {
       };
       c.set("user", userContext);
       c.set("supabase", supabaseAdmin);
-      tokenCache.set(token, { userContext, exp: now + 5 * 60 * 1000, isAppToken: true });
+      const tokenExpMs = appJwt.exp ? appJwt.exp * 1000 : now + TOKEN_CACHE_MAX_TTL_MS;
+      setTokenCache(token, { userContext, exp: Math.min(now + TOKEN_CACHE_MAX_TTL_MS, tokenExpMs), isAppToken: true }, now);
       return await next();
     }
 
@@ -258,13 +288,12 @@ export const requireAuth = createMiddleware<AppEnv>(async (c, next) => {
     c.set("authDbUser", dbUser);
     c.set("authPreFetchedProfile", preFetchedProfile);
     c.set("authDbQueryCount", appJwt.sessionId ? 2 : 1);
-    tokenCache.set(token, { userContext, exp: now + 5 * 60 * 1000, isAppToken: true, dbUser, preFetchedProfile });
-
-    if (tokenCache.size > 1000) {
-      for (const [k, v] of tokenCache.entries()) {
-        if (v.exp <= now) tokenCache.delete(k);
-      }
-    }
+    const tokenExpMs = appJwt.exp ? appJwt.exp * 1000 : now + TOKEN_CACHE_MAX_TTL_MS;
+    setTokenCache(
+      token,
+      { userContext, exp: Math.min(now + TOKEN_CACHE_MAX_TTL_MS, tokenExpMs), isAppToken: true, dbUser, preFetchedProfile },
+      now,
+    );
 
     return await next();
   }
@@ -285,13 +314,27 @@ export const requireAuth = createMiddleware<AppEnv>(async (c, next) => {
     return c.json({ error: "Invalid or expired token" }, 401);
   }
 
-  // Lấy thông tin user từ bảng public.users (nếu có)
-  // We select only existing columns and handle potential missing ones
-  let { data: dbUser, error: dbError } = await supabaseAdmin
-    .from("users")
-    .select("*, user_profiles(*)") // Select all to avoid explicitly naming missing columns
-    .or(`id.eq.${supaUser.id},email.eq.${supaUser.email}`)
-    .single();
+  // Look up user safely by id first, then by verified email without string-interpolated .or().
+  let dbUser: any = null;
+  let dbError: any = null;
+  {
+    const byIdRes = await supabaseAdmin
+      .from("users")
+      .select("*, user_profiles(*)")
+      .eq("id", supaUser.id)
+      .maybeSingle();
+    dbUser = byIdRes.data;
+    dbError = byIdRes.error;
+    if (!dbUser && !dbError && supaUser.email && supaUser.email_confirmed_at) {
+      const byEmailRes = await supabaseAdmin
+        .from("users")
+        .select("*, user_profiles(*)")
+        .eq("email", supaUser.email)
+        .maybeSingle();
+      dbUser = byEmailRes.data;
+      dbError = byEmailRes.error;
+    }
+  }
 
   if (dbError && dbError.code !== "PGRST116") {
     console.error("Database error fetching user:", dbError.message);
@@ -299,25 +342,24 @@ export const requireAuth = createMiddleware<AppEnv>(async (c, next) => {
 
   // Auto-create user nếu chưa có trong public.users
   if (!dbUser) {
-    console.log(`User ${supaUser.id} / ${supaUser.email} missing from public.users. Auto-creating...`);
-    const insertPayload: any = {
-      id: supaUser.id,
-      email: supaUser.email,
-      role: "OWNER",
-      status: "ACTIVE",
-      name: supaUser.user_metadata?.full_name || supaUser.user_metadata?.name || null,
-      avatar: supaUser.user_metadata?.avatar_url || null,
-      provider: "GOOGLE",
-    };
-
+    console.log(`User ${supaUser.id} missing from public.users. Auto-creating...`);
     const requireForm = await isOwnerRequireProfileFormEnabled();
     const autoApprove = await isOwnerAutoApproveEnabled();
     const isProfileCompleted = !requireForm;
     const onboardingStep = isProfileCompleted
       ? (autoApprove ? "DONE" : "PENDING_APPROVAL")
       : "COMPLETE_PROFILE";
+    const initialStatus = onboardingStep === "PENDING_APPROVAL" ? "PENDING_APPROVAL" : "ACTIVE";
+    const insertPayload: any = {
+      id: supaUser.id,
+      email: supaUser.email,
+      role: "OWNER",
+      status: initialStatus,
+      name: supaUser.user_metadata?.full_name || supaUser.user_metadata?.name || null,
+      avatar: supaUser.user_metadata?.avatar_url || null,
+      provider: "GOOGLE",
+    };
 
-    // Only add columns if they are expected to exist, or let catch handle it
     const { data: newUser, error: createError } = await supabaseAdmin.from("users").insert({
       ...insertPayload,
       is_profile_completed: isProfileCompleted,
@@ -326,32 +368,36 @@ export const requireAuth = createMiddleware<AppEnv>(async (c, next) => {
 
     if (createError) {
       console.error("Error auto-creating user with extended columns:", createError.message);
-      // Fallback: try inserting without extended columns if they are missing
-      if (createError.code === "42703") { // Column does not exist
-         console.log("Retrying user creation without profile completion columns...");
-         const { data: fallbackUser, error: fallbackError } = await supabaseAdmin.from("users").insert(insertPayload).select().single();
-         if (fallbackError) {
-           console.error("Critical error auto-creating user:", fallbackError.message);
-          return c.json({ error: "[AUTH_MID_001] Lỗi lưu thông tin người dùng: " + fallbackError.message }, 500);
+      if (createError.code === "42703") {
+        const { data: fallbackUser, error: fallbackError } = await supabaseAdmin.from("users").insert(insertPayload).select().single();
+        if (fallbackError || !fallbackUser) {
+          console.error("Critical error auto-creating user:", fallbackError?.message);
+          return c.json({ error: "[AUTH_MID_001] Lỗi lưu thông tin người dùng" }, 500);
         }
-        return c.json({ error: "[AUTH_MID_002] Lỗi lưu thông tin người dùng: " + createError.message }, 500);
+        dbUser = fallbackUser;
+      } else {
+        return c.json({ error: "[AUTH_MID_002] Lỗi lưu thông tin người dùng" }, 500);
       }
     } else {
       dbUser = newUser;
     }
   } else if (dbUser.id !== supaUser.id) {
-    console.log(`Linking existing public user ${dbUser.id} to new auth user ${supaUser.id}`);
+    if (!supaUser.email || !supaUser.email_confirmed_at) {
+      logAuthReject(c, "EMAIL_NOT_VERIFIED_FOR_LINK", { userId: supaUser.id });
+      return c.json({ error: "Email verification required", code: "EMAIL_NOT_VERIFIED" }, 403);
+    }
     const { data: updatedUser, error: updateError } = await supabaseAdmin.from("users")
       .update({ id: supaUser.id })
+      .eq("id", dbUser.id)
       .eq("email", supaUser.email)
       .select()
       .single();
 
-    if (updateError) {
-      console.error("Failed to link user ID:", updateError.message);
-    } else {
-      dbUser = updatedUser;
+    if (updateError || !updatedUser) {
+      console.error("Failed to link user ID:", updateError?.message);
+      return c.json({ error: "Account linking conflict", code: "ACCOUNT_LINK_CONFLICT" }, 409);
     }
+    dbUser = updatedUser;
   }
 
   const role = dbUser?.role || "OWNER";
@@ -390,21 +436,16 @@ export const requireAuth = createMiddleware<AppEnv>(async (c, next) => {
   c.set("user", userContext);
   c.set("authDbUser", dbUser);
   c.set("authPreFetchedProfile", preFetchedProfile);
+  c.set("supabase", supabaseAdmin);
 
-  // ————————————————————————————————————————————————————————
-  // Tạo per-request Supabase client VỚI user token
-  // ————————————————————————————————————————————————————————
-  c.set("supabase", createUserClient(token));
-
-  // Cache for 5 minutes
-  tokenCache.set(token, { userContext, exp: now + 5 * 60 * 1000, isAppToken: false, dbUser, preFetchedProfile });
-
-  // Cleanup old cache occasionally
-  if (tokenCache.size > 1000) {
-    for (const [k, v] of tokenCache.entries()) {
-      if (v.exp <= now) tokenCache.delete(k);
-    }
-  }
+  // Cache up to 5 minutes, never exceeding JWT exp
+  const supaPayload = decodeJwtPayload(token);
+  const supaExpMs = typeof supaPayload?.exp === "number" ? supaPayload.exp * 1000 : now + TOKEN_CACHE_MAX_TTL_MS;
+  setTokenCache(
+    token,
+    { userContext, exp: Math.min(now + TOKEN_CACHE_MAX_TTL_MS, supaExpMs), isAppToken: false, dbUser, preFetchedProfile },
+    now,
+  );
 
   await next();
 });

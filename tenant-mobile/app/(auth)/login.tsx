@@ -6,13 +6,14 @@
 import React, { useState } from 'react';
 import {
   View, Text, StyleSheet, KeyboardAvoidingView, ScrollView,
-  Platform, Alert, TouchableOpacity, Image, ActivityIndicator,
+  Platform, Alert, TouchableOpacity, Image, Linking,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import Colors from '@/constants/Colors';
 import Typography from '@/constants/Typography';
+import Config from '@/constants/Config';
 import Input from '@/components/ui/Input';
 import Button from '@/components/ui/Button';
 import { useAuthStore } from '@/store/authStore';
@@ -27,19 +28,21 @@ export default function LoginScreen() {
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
 
-  const submitLogin = async (loginPhone: string, loginPassword: string) => {
-    if (!loginPhone.trim() || !loginPassword.trim()) {
-      Alert.alert('Thiếu thông tin', 'Vui lòng nhập số điện thoại và mật khẩu.');
-      return;
-    }
+  const openPolicyPage = (path: '/terms' | '/privacy') => {
+    Linking.openURL(`${Config.WEB_URL}${path}`).catch(() => {
+      Alert.alert('Không thể mở liên kết', 'Vui lòng thử lại sau.');
+    });
+  };
 
+  const submitLogin = async (loginPhone: string, loginPassword: string) => {
     try {
       const data = await loginWithPhone(loginPhone.trim(), loginPassword.trim());
       setUser(data.user);
       router.replace('/(tabs)');
     } catch (error: any) {
       const isNetwork =
-        /network request failed|failed to fetch|timeout/i.test(String(error?.message || ''));
+        error?.status === 0 ||
+        /network request failed|failed to fetch|timeout|kết nối/i.test(String(error?.message || ''));
 
       if (isNetwork) {
         Alert.alert(
@@ -55,10 +58,16 @@ export default function LoginScreen() {
   };
 
   const handleLogin = async () => {
+    if (!phone.trim() || !password.trim()) {
+      Alert.alert('Thiếu thông tin', 'Vui lòng nhập số điện thoại và mật khẩu.');
+      return;
+    }
     setLoading(true);
     try {
       await submitLogin(phone, password);
     } catch {
+      // Error alert already presented in submitLogin
+    } finally {
       setLoading(false);
     }
   };
@@ -157,8 +166,8 @@ export default function LoginScreen() {
             </Text>
             <Text style={styles.terms}>
               Bằng việc đăng nhập, bạn đồng ý với{' '}
-              <Text style={styles.termsLink}>Điều khoản dịch vụ</Text> &{' '}
-              <Text style={styles.termsLink}>Chính sách bảo mật</Text>
+              <Text style={styles.termsLink} onPress={() => openPolicyPage('/terms')}>Điều khoản dịch vụ</Text> &{' '}
+              <Text style={styles.termsLink} onPress={() => openPolicyPage('/privacy')}>Chính sách bảo mật</Text>
             </Text>
           </View>
         </ScrollView>

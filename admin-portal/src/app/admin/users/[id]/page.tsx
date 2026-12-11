@@ -7,6 +7,8 @@ import { ArrowLeft, Lock, Trash2, Unlock } from "lucide-react";
 import Button from "@/components/ui/Button";
 import { selectBase } from "@/components/ui/design-tokens";
 import { API_URL } from "@/lib/api";
+import { authFetch } from "@/utils/authFetch";
+import { getStoredAccessToken } from "@/utils/session";
 import { translateUserRole, translateUserStatus } from "@/utils/translate";
 
 type User = {
@@ -52,19 +54,11 @@ export default function UserDetailPage() {
   const [error, setError] = useState<string | null>(null);
   const [actionLoading, setActionLoading] = useState(false);
 
-  const getToken = () =>
-    typeof window !== "undefined" ? localStorage.getItem("accessToken") : null;
-
-  const authHeaders = () => {
-    const token = getToken();
-    return token ? { Authorization: `Bearer ${token}`, "Content-Type": "application/json" } : {};
-  };
-
   const load = async () => {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch(`${API_URL}/admin/users/${userId}`, { headers: authHeaders() as HeadersInit });
+      const res = await authFetch(`${API_URL}/admin/users/${encodeURIComponent(userId)}`);
       if (res.status === 401 || res.status === 403) {
         router.replace("/login");
         return;
@@ -80,7 +74,7 @@ export default function UserDetailPage() {
   };
 
   useEffect(() => {
-    if (!getToken()) {
+    if (!getStoredAccessToken()) {
       router.replace("/login");
       return;
     }
@@ -91,9 +85,8 @@ export default function UserDetailPage() {
     if (!confirm(`Xác nhận đổi trạng thái thành "${status}"?`)) return;
     setActionLoading(true);
     try {
-      const res = await fetch(`${API_URL}/admin/users/${userId}/status`, {
+      const res = await authFetch(`${API_URL}/admin/users/${encodeURIComponent(userId)}/status`, {
         method: "PATCH",
-        headers: authHeaders() as HeadersInit,
         body: JSON.stringify({ status }),
       });
       if (!res.ok) {
@@ -112,9 +105,8 @@ export default function UserDetailPage() {
     if (!confirm(`Xác nhận đổi vai trò thành "${role}"?`)) return;
     setActionLoading(true);
     try {
-      const res = await fetch(`${API_URL}/admin/users/${userId}/role`, {
+      const res = await authFetch(`${API_URL}/admin/users/${encodeURIComponent(userId)}/role`, {
         method: "PATCH",
-        headers: authHeaders() as HeadersInit,
         body: JSON.stringify({ role }),
       });
       if (!res.ok) {
@@ -133,9 +125,8 @@ export default function UserDetailPage() {
     if (!confirm("Xóa mềm người dùng này? Họ sẽ không thể đăng nhập.")) return;
     setActionLoading(true);
     try {
-      const res = await fetch(`${API_URL}/admin/users/${userId}`, {
+      const res = await authFetch(`${API_URL}/admin/users/${encodeURIComponent(userId)}`, {
         method: "DELETE",
-        headers: authHeaders() as HeadersInit,
       });
       if (!res.ok) {
         const data = await res.json();

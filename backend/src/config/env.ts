@@ -50,21 +50,23 @@ export const env = {
   ADMIN_USERNAME: optional("ADMIN_USERNAME", "admin"),
   ADMIN_PASSWORD: optional("ADMIN_PASSWORD", "admin-prod-please-change"),
   JWT_SECRET: jwtSecret,
+  ENCRYPTION_KEY: optional("ENCRYPTION_KEY", ""),
   JWT_EXPIRY_SECONDS: Number(process.env.JWT_EXPIRY_SECONDS || 900), // 15 minutes
   REFRESH_TOKEN_EXPIRY_DAYS: Number(process.env.REFRESH_TOKEN_EXPIRY_DAYS || 30),
   SEPAY_WEBHOOK_SECRET: optional("SEPAY_WEBHOOK_SECRET", ""),
   SEPAY_API_KEY: optional("SEPAY_API_KEY", ""),
   SEPAY_PAYMENT_PREFIX: optional("SEPAY_PAYMENT_PREFIX", "TCINV"),
-  // When ON, reject SePay webhooks that carry no configured secret/api-key at all.
-  // Default OFF: an unconfigured deployment must still accept real payments rather
-  // than 401 them away (losing money). If a secret/api-key IS configured — via env
-  // or the owner's SePay settings — it is still verified strictly regardless.
-  // Set SEPAY_REQUIRE_AUTH=true only after a secret is configured, to harden.
-  SEPAY_REQUIRE_AUTH: (process.env.SEPAY_REQUIRE_AUTH ?? "false").toLowerCase() === "true",
+  // Fail closed in production by default: reject SePay webhooks when no secret
+  // or API key is configured. Can still be overridden explicitly via env var.
+  SEPAY_REQUIRE_AUTH:
+    process.env.SEPAY_REQUIRE_AUTH !== undefined
+      ? process.env.SEPAY_REQUIRE_AUTH.toLowerCase() === "true"
+      : isProduction,
   ZALO_APP_ID: optional("ZALO_APP_ID", ""),
   ZALO_APP_SECRET: optional("ZALO_APP_SECRET", ""),
   ZALO_REDIRECT_URI: optional("ZALO_REDIRECT_URI", ""),
-  WEB_ADMIN_URL: optional("WEB_ADMIN_URL", "http://localhost:3001"),
+  API_BASE_URL: optional("API_BASE_URL", isProduction ? "https://trocare-api.vercel.app" : "http://localhost:8787"),
+  WEB_ADMIN_URL: optional("WEB_ADMIN_URL", isProduction ? "https://trocare-production.vercel.app" : "http://localhost:3001"),
   // Public site (web-admin) that serves /tin-tuc — used to trigger on-demand
   // ISR revalidation right after an article is created/updated/deleted.
   SITE_URL: optional("SITE_URL", "https://trocare-production.vercel.app"),
@@ -77,12 +79,17 @@ export const env = {
   VAPID_PRIVATE_KEY: optional("VAPID_PRIVATE_KEY", ""),
   VAPID_SUBJECT: optional("VAPID_SUBJECT", "mailto:admin@trocare.vn"),
   // CORS: comma-separated list of allowed origins, e.g. "https://admin.yourdomain.com,https://app.yourdomain.com"
-  // The production web-admin domains are always included, even if the CORS_ORIGINS
-  // env var on the host (e.g. Render) is missing or out of date — this is what
-  // caused "fetch failed" / CORS block on tcareproduction.vercel.app when the
-  // Render env var hadn't been updated to match the local .env.
+  // In production, loopback origins are excluded from trustedOrigins automatically.
   CORS_ORIGINS: Array.from(new Set([
-    ...optional("CORS_ORIGINS", "http://localhost:3000,http://localhost:3001,http://localhost:3011,http://localhost:8081,http://localhost:19006").split(",").map(s => s.trim()),
+    ...optional(
+      "CORS_ORIGINS",
+      isProduction
+        ? ""
+        : "http://localhost:3000,http://localhost:3001,http://localhost:3011,http://localhost:8081,http://localhost:19006",
+    )
+      .split(",")
+      .map((s) => s.trim())
+      .filter((s) => Boolean(s) && (!isProduction || !/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(s))),
     "https://trocare-production.vercel.app",
     "https://tcareproduction.vercel.app",
   ])),

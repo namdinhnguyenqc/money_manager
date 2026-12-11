@@ -34,7 +34,6 @@ import { surfacePadding } from "@/components/ui/design-tokens";
 import PageHeader from "@/components/ui/PageHeader";
 import MetricCard from "@/components/ui/MetricCard";
 import Pagination from "@/components/ui/Pagination";
-import { filterPillActive, filterPillInactive } from "@/components/ui/design-tokens";
 import { invalidateOwnerOpsQueries } from "@/utils/queryInvalidation";
 import { useToast } from "@/components/ui/Toast";
 import PageContainer from "@/components/ui/PageContainer";
@@ -68,7 +67,7 @@ export default function OwnerTransactionsPage() {
   const categoriesQuery = useQuery({ queryKey: ["categories"], queryFn: loadCategories, staleTime: 30_000 });
   const txQuery = useQuery({ queryKey: ["transactions", selectedWalletId], queryFn: loadTransactions, staleTime: 30_000 });
 
-  const transactions = txQuery.data ?? [];
+  const transactions = useMemo(() => txQuery.data ?? [], [txQuery.data]);
   const wallets = walletsQuery.data ?? [];
   const categories = categoriesQuery.data ?? [];
 

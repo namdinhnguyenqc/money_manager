@@ -15,11 +15,6 @@ export const requireCompletedProfile = createMiddleware<AppEnv>(async (c, next) 
   }
 
   const requireForm = await isOwnerRequireProfileFormEnabled();
-  if (!requireForm) {
-    // When platform admin disables profile form requirement, bypass profile gate check
-    await next();
-    return;
-  }
 
   const { data: freshUser, error } = await supabaseAdmin
     .from("users")
@@ -41,12 +36,20 @@ export const requireCompletedProfile = createMiddleware<AppEnv>(async (c, next) 
     c.set("user", user);
   }
 
-  if (!user.isProfileCompleted || user.onboardingStep === "COMPLETE_PROFILE") {
+  // Always enforce approval / rejection / block state even when profile form is disabled.
+  if (user.status === "BLOCKED") {
     return c.json({
-      error: "Profile required",
-      code: "PROFILE_REQUIRED",
-      message: "Vui lòng hoàn tất hồ sơ tài khoản trước khi sử dụng hệ thống.",
-      nextStep: "COMPLETE_PROFILE",
+      error: "Account is blocked",
+      code: "ACCOUNT_BLOCKED",
+      message: "Tài khoản của bạn đã bị khóa.",
+    }, 403);
+  }
+
+  if (user.status === "DELETED") {
+    return c.json({
+      error: "Account is deleted",
+      code: "ACCOUNT_DELETED",
+      message: "Tài khoản của bạn đã bị xóa.",
     }, 403);
   }
 
@@ -65,6 +68,15 @@ export const requireCompletedProfile = createMiddleware<AppEnv>(async (c, next) 
       code: "ACCOUNT_PENDING_APPROVAL",
       message: "Hồ sơ của bạn đang chờ admin duyệt.",
       nextStep: "PENDING_APPROVAL",
+    }, 403);
+  }
+
+  if (requireForm && (!user.isProfileCompleted || user.onboardingStep === "COMPLETE_PROFILE")) {
+    return c.json({
+      error: "Profile required",
+      code: "PROFILE_REQUIRED",
+      message: "Vui lòng hoàn tất hồ sơ tài khoản trước khi sử dụng hệ thống.",
+      nextStep: "COMPLETE_PROFILE",
     }, 403);
   }
 

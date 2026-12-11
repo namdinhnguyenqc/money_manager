@@ -1,7 +1,7 @@
 "use client";
 
-import Link from "next/link";
 import Logo from "@/components/ui/Logo";
+import Button from "@/components/ui/Button";
 
 export default function NotFound() {
   return (
@@ -14,18 +14,12 @@ export default function NotFound() {
           Đường dẫn bạn truy cập không tồn tại hoặc đã bị di chuyển. Vui lòng kiểm tra lại địa chỉ hoặc sử dụng các nút dưới đây để quay lại.
         </p>
         <div className="flex flex-col sm:flex-row gap-3 justify-center pt-4 w-full">
-          <Link
-            href="/"
-            className="rounded-xl bg-blue-600 px-6 py-3.5 text-sm font-bold text-white shadow-lg shadow-blue-500/20 hover:bg-blue-700 transition-all flex-1"
-          >
+          <Button href="/" variant="primary" size="lg" className="flex-1">
             Quay về Trang chủ
-          </Link>
-          <Link
-            href="/owner/dashboard"
-            className="rounded-xl border border-slate-200 bg-white px-6 py-3.5 text-sm font-bold text-slate-700 hover:bg-slate-50 transition-all flex-1"
-          >
+          </Button>
+          <Button href="/owner/dashboard" variant="outline" size="lg" className="flex-1">
             Vào Trang quản lý
-          </Link>
+          </Button>
         </div>
       </div>
     </main>

@@ -7,6 +7,9 @@
 
 let workerPromise: Promise<any> | null = null;
 let recognitionQueue: Promise<unknown> = Promise.resolve();
+let pendingQueueCount = 0;
+const MAX_PENDING_OCR = 20;
+const OCR_ITEM_TIMEOUT_MS = 20_000;
 
 // Tesseract worker init (~1-2s, downloads/caches language data) is expensive —
 // reuse a single worker across requests instead of spinning one up per image.
@@ -16,13 +19,19 @@ async function getWorker() {
     // routes that never OCR anything, and on a cold start the unused import was
     // still parsed.
     const { createWorker } = await import("tesseract.js");
-    workerPromise = createWorker("eng").then(async (worker: any) => {
-      await worker.setParameters({
-        tessedit_char_whitelist: "0123456789.",
-        tessedit_pageseg_mode: "7" as any, // PSM_SINGLE_LINE — meter displays are one line of digits
+    workerPromise = createWorker("eng")
+      .then(async (worker: any) => {
+        await worker.setParameters({
+          tessedit_char_whitelist: "0123456789.",
+          tessedit_pageseg_mode: "7" as any, // PSM_SINGLE_LINE — meter displays are one line of digits
+        });
+        return worker;
+      })
+      .catch((err: unknown) => {
+        // Never keep a permanently rejected promise — reset so future calls can recover.
+        workerPromise = null;
+        throw err;
       });
-      return worker;
-    });
   }
   return workerPromise;
 }
@@ -59,11 +68,17 @@ function extractNumber(rawText: string): string | null {
 export async function readMeterNumber(
   imageBuffer: Buffer
 ): Promise<{ rawText: string; number: string | null; confidence: number }> {
+  if (pendingQueueCount >= MAX_PENDING_OCR) {
+    throw new Error("Hệ thống nhận diện đang bận, vui lòng thử lại sau ít giây.");
+  }
+  pendingQueueCount += 1;
   const run = async () => {
     const worker = await getWorker();
     const variants = await preprocessVariants(imageBuffer);
     const candidates: Array<{ rawText: string; number: string | null; confidence: number }> = [];
+    const deadline = Date.now() + OCR_ITEM_TIMEOUT_MS;
     for (const processed of variants) {
+      if (Date.now() > deadline) break;
       const { data } = await worker.recognize(processed);
       const rawText = (data.text || "").trim();
       candidates.push({
@@ -83,7 +98,9 @@ export async function readMeterNumber(
   };
   // A Tesseract worker is stateful. Serialize recognitions so simultaneous
   // rooms cannot corrupt each other's results; keep the queue alive on errors.
-  const result = recognitionQueue.then(run, run);
+  const result = recognitionQueue.then(run, run).finally(() => {
+    pendingQueueCount = Math.max(0, pendingQueueCount - 1);
+  });
   recognitionQueue = result.then(() => undefined, () => undefined);
   return result;
 }

@@ -1,15 +1,13 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { RefreshCw, Trash2, Calendar, ChevronLeft, ChevronRight, FileSpreadsheet, AlertTriangle, Send, X, CheckCircle2 } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import StatusBadge from "@/components/ops/StatusBadge";
 import { 
-  BoardingHouse, 
   Invoice, 
-  RentalRoom, 
   formatMoney, 
   loadBoardingHouses, 
   loadInvoices,
@@ -31,7 +29,7 @@ import { invalidateOwnerOpsQueries } from "@/utils/queryInvalidation";
 const BulkInvoiceModal = dynamic(() => import("@/components/ops/BulkInvoiceModal"), { ssr: false });
 const ExportExcelModal = dynamic(() => import("@/components/ops/ExportExcelModal"), { ssr: false });
 
-const statusTabs = ["Tất cả", "Chưa lập HĐ", "Chưa gửi", "Đã gửi", "Quá hạn", "Đã thanh toán"];
+const statusTabs = ["Tất cả", "Chưa lập HĐ", "Chưa thu", "Chưa gửi", "Đã gửi", "Quá hạn", "Đã thanh toán"];
 const pageSize = 10;
 
 type ZaloBatchItem = {
@@ -93,16 +91,37 @@ const getDisplayInvoiceStatus = (invoice: Invoice, period: { month: number; year
   const isOverdue = invoice.due_date || invoice.dueDate
     ? todayInVietnam() > String(invoice.due_date || invoice.dueDate)
     : isInvoiceBeforePeriod(invoice, period) || isInvoiceBeforeCurrentMonth(invoice);
+  // Merged into a later bill: paid once that bill has collected this debt.
+  if (invoice.mergedInto) return invoice.mergedInto.state === "paid" ? "merged_paid" : "merged";
   if (Number(invoice.carried_forward_amount || 0) > 0) return "carried_forward";
   if (invoice.carriedForward && normalizeInvoiceStatus(invoice) !== "paid") return "carried_forward";
   if (isOverdue && isInvoiceUnpaid(invoice)) return "overdue";
   return normalizeInvoiceStatus(invoice);
 };
 
+/** One line under the room name saying which bills were merged where. */
+function MergeNote({ invoice }: { invoice: Invoice }) {
+  if (invoice.mergedInto) {
+    return (
+      <div className="mt-1 text-xs font-semibold text-blue-700">
+        Đã gộp {formatMoney(invoice.mergedInto.amount)} vào HĐ T{invoice.mergedInto.month}/{invoice.mergedInto.year}
+      </div>
+    );
+  }
+  const from = invoice.mergedFrom ?? [];
+  if (from.length === 0) return null;
+  return (
+    <div className="mt-1 text-xs font-semibold text-blue-700">
+      Gộp nợ {from.map((m) => `T${m.month}/${m.year}`).join(", ")} · {formatMoney(from.reduce((sum, m) => sum + m.amount, 0))}
+    </div>
+  );
+}
+
 const matchesStatus = (invoice: Invoice, filter: string, period: { month: number; year: number }) => {
   if (filter === "Tất cả") return true;
+  if (filter === "Chưa thu") return isInvoiceUnpaid(invoice);
   const status = getDisplayInvoiceStatus(invoice, period);
-  if (filter === "Đã thanh toán") return status === "paid" || status === "partial";
+  if (filter === "Đã thanh toán") return status === "paid" || status === "partial" || status === "merged_paid";
   if (filter === "Đã gửi") return status === "sent" || status === "partial";
   if (filter === "Quá hạn") return status === "overdue";
   if (filter === "Chưa gửi") return status === "draft";
@@ -273,8 +292,15 @@ export default function InvoicesPage() {
   const queryClient = useQueryClient();
   const [selectedHouse, setSelectedHouse] = useState("all");
   const [filter, setFilter] = useState("Tất cả");
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const raw = new URLSearchParams(window.location.search).get("filter");
+    if (raw && statusTabs.includes(raw)) {
+      setFilter(raw);
+    }
+  }, []);
   const [selected, setSelected] = useState<Record<string, boolean>>({});
-  const [generating, setGenerating] = useState(false);
   const [isBulkModalOpen, setIsBulkModalOpen] = useState(false);
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
   const [sendingZalo, setSendingZalo] = useState(false);
@@ -323,7 +349,7 @@ export default function InvoicesPage() {
   });
 
   const houses = housesQuery.data ?? [];
-  const pendingRooms = pendingQuery.data ?? [];
+  const pendingRooms = useMemo(() => pendingQuery.data ?? [], [pendingQuery.data]);
 
   // The period filter stays here rather than in queryFn so the cached response
   // is the raw server list; only the derived view depends on `period`.
@@ -342,10 +368,6 @@ export default function InvoicesPage() {
     (invoicesQuery.error as any)?.message ||
     (pendingQuery.error as any)?.message ||
     "";
-
-  const load = async () => {
-    await invalidateOwnerOpsQueries(queryClient, { facilityId: houseId });
-  };
 
   const handleAutoGenerate = () => {
     setIsBulkModalOpen(true);
@@ -385,7 +407,6 @@ export default function InvoicesPage() {
       await invalidateOwnerOpsQueries(queryClient, {
         facilityId: selectedHouse === "all" ? undefined : selectedHouse,
       });
-      await load();
     }
   };
 
@@ -398,7 +419,6 @@ export default function InvoicesPage() {
         facilityId: selectedHouse === "all" ? undefined : selectedHouse,
         invoiceId: id,
       });
-      await load();
     } catch (err: any) {
       setActionError(err?.message || "Xóa hóa đơn thất bại.");
     }
@@ -512,12 +532,11 @@ export default function InvoicesPage() {
             </Button>
             <Button
               variant="primary"
-              icon={<RefreshCw size={15} className={generating ? "animate-spin" : ""} />}
+              icon={<RefreshCw size={15} />}
               onClick={handleAutoGenerate}
-              disabled={generating || pendingRooms.length === 0}
-              loading={generating}
+              disabled={pendingRooms.length === 0}
             >
-              {generating ? "Đang tạo..." : `Lập hóa đơn (${pendingRooms.length} phòng)`}
+              {`Lập hóa đơn (${pendingRooms.length} phòng)`}
             </Button>
           </div>
         }
@@ -560,21 +579,22 @@ export default function InvoicesPage() {
       </FilterBar>
 
       {overdueCarryCount > 0 && (
-        <button
+        <Button
           type="button"
+          variant="outline"
           onClick={() => setFilter("Quá hạn")}
-          className="mb-4 flex w-full items-start gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-left text-sm text-red-800 shadow-sm transition hover:bg-red-100"
+          className="mb-4 h-auto w-full justify-start items-start gap-3 whitespace-normal rounded-xl border-red-200 bg-red-50 px-4 py-3 text-left text-sm text-red-800 hover:border-red-300 hover:bg-red-100"
         >
           <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white text-red-600">
             <AlertTriangle size={17} />
           </span>
           <span className="flex-1">
             <span className="block font-bold">Có {overdueCarryCount} hóa đơn tháng trước chưa đóng</span>
-            <span className="mt-0.5 block text-red-700">
+            <span className="mt-0.5 block font-normal text-red-700">
               Đã chuyển sang kỳ T{period.month}/{period.year} và đánh dấu quá hạn để thu tiếp.
             </span>
           </span>
-        </button>
+        </Button>
       )}
 
       {selectedCount > 0 && (
@@ -661,6 +681,7 @@ export default function InvoicesPage() {
               <td className="px-4 py-3"><input type="checkbox" checked={Boolean(selected[invoice.id])} onChange={(e) => setSelected((prev) => ({ ...prev, [invoice.id]: e.target.checked }))} /></td>
               <td className="px-4 py-3 font-medium text-slate-900">
                 <div>{invoice.room_name || `Phòng #${invoice.room_id}`}</div>
+                <MergeNote invoice={invoice} />
                 {carriedOverOverdue ? (
                   <div className="mt-1 text-xs font-semibold text-red-600">
                     HĐ T{invoice.month}/{invoice.year} chưa đóng, chuyển sang T{period.month}/{period.year}
@@ -682,7 +703,7 @@ export default function InvoicesPage() {
                 <div className="flex gap-3 items-center">
                   <Link href={`/invoices/${invoice.id}`} className="font-semibold text-blue-700 hover:underline">Xem</Link>
                   {status === "sent" || status === "overdue" || status === "partial" ? <Link href={`/payments/new?invoice_id=${invoice.id}`} className="font-semibold text-blue-700 hover:underline">Thu tiền</Link> : null}
-                  {status !== "paid" && (
+                  {status !== "paid" && status !== "merged" && status !== "merged_paid" && (
                     <Button variant="danger-ghost" size="sm" onClick={() => handleDeleteSingle(invoice.id)}>
                       Xóa
                     </Button>
@@ -736,6 +757,7 @@ export default function InvoicesPage() {
                   <div className="min-w-0">
                     <div className="font-semibold text-slate-900">{invoice.room_name || `Phòng #${invoice.room_id}`}</div>
                     <div className="truncate text-sm text-slate-500">{invoice.tenant_name || "-"}</div>
+                    <MergeNote invoice={invoice} />
                   </div>
                 </div>
                 <StatusBadge status={status} />
@@ -758,7 +780,7 @@ export default function InvoicesPage() {
                 {(status === "sent" || status === "overdue" || status === "partial") && (
                   <Link href={`/payments/new?invoice_id=${invoice.id}`} className="font-semibold text-blue-700">Thu tiền</Link>
                 )}
-                {status !== "paid" && (
+                {status !== "paid" && status !== "merged" && status !== "merged_paid" && (
                   <Button type="button" variant="danger-ghost" size="sm" className="ml-auto" onClick={() => handleDeleteSingle(invoice.id)}>Xóa</Button>
                 )}
               </div>
@@ -769,24 +791,28 @@ export default function InvoicesPage() {
 
       <Pagination page={page} pageSize={pageSize} total={filteredRows.length} onPageChange={setPage} />
 
-      <BulkInvoiceModal
-        isOpen={isBulkModalOpen}
-        onClose={() => setIsBulkModalOpen(false)}
-        onSuccess={() => {
-          setFilter("Chưa gửi");
-          invalidateOwnerOpsQueries(queryClient, {
-            facilityId: selectedHouse === "all" ? undefined : selectedHouse,
-          }).then(load);
-        }}
-        pendingRooms={pendingRooms}
-        period={period}
-      />
+      {isBulkModalOpen && (
+        <BulkInvoiceModal
+          isOpen={isBulkModalOpen}
+          onClose={() => setIsBulkModalOpen(false)}
+          onSuccess={() => {
+            setFilter("Chưa gửi");
+            invalidateOwnerOpsQueries(queryClient, {
+              facilityId: selectedHouse === "all" ? undefined : selectedHouse,
+            });
+          }}
+          pendingRooms={pendingRooms}
+          period={period}
+        />
+      )}
 
-      <ExportExcelModal
-        isOpen={isExportModalOpen}
-        onClose={() => setIsExportModalOpen(false)}
-        selectedHouseId={selectedHouse}
-      />
+      {isExportModalOpen && (
+        <ExportExcelModal
+          isOpen={isExportModalOpen}
+          onClose={() => setIsExportModalOpen(false)}
+          selectedHouseId={selectedHouse}
+        />
+      )}
     </PageContainer>
   );
 }

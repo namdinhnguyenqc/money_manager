@@ -102,6 +102,12 @@ paymentChannelsRoutes.post("/", async (c) => {
       return c.json({ error: error.message || "Không thể kiểm tra tài khoản SePay." }, 500);
     }
   }
+  if (parsed.data.walletId) {
+    const walletCheck = await db.from("wallets").select("id").eq("id", parsed.data.walletId).eq("user_id", user.id).maybeSingle();
+    if (walletCheck.error || !walletCheck.data) {
+      return c.json({ error: "Ví không tồn tại hoặc không thuộc quyền sở hữu." }, 404);
+    }
+  }
   if (parsed.data.isDefault) {
     const { error: defaultError } = await db.from("payment_channels").update({ is_default: false }).eq("user_id", user.id);
     if (defaultError) return c.json({ error: defaultError.message }, 400);
@@ -176,6 +182,12 @@ paymentChannelsRoutes.patch("/:id", async (c) => {
       }
     } catch (error: any) {
       return c.json({ error: error.message || "Không thể kiểm tra tài khoản SePay." }, 500);
+    }
+  }
+  if (parsed.data.walletId) {
+    const walletCheck = await db.from("wallets").select("id").eq("id", parsed.data.walletId).eq("user_id", user.id).maybeSingle();
+    if (walletCheck.error || !walletCheck.data) {
+      return c.json({ error: "Ví không tồn tại hoặc không thuộc quyền sở hữu." }, 404);
     }
   }
   if (parsed.data.isDefault) {

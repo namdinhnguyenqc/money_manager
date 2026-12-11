@@ -14,12 +14,16 @@ type SessionPayload = {
 const COOKIE_MAX_AGE = 60 * 60 * 24 * 7;
 const AUTH_CHANNEL = "trocare-auth";
 
+function cookieSecuritySuffix() {
+  return typeof window !== "undefined" && window.location.protocol === "https:" ? "; secure" : "";
+}
+
 function setCookie(name: string, value: string) {
-  document.cookie = `${name}=${encodeURIComponent(value)}; path=/; max-age=${COOKIE_MAX_AGE}; samesite=lax`;
+  document.cookie = `${name}=${encodeURIComponent(value)}; path=/; max-age=${COOKIE_MAX_AGE}; samesite=lax${cookieSecuritySuffix()}`;
 }
 
 function clearCookie(name: string) {
-  document.cookie = `${name}=; path=/; max-age=0; samesite=lax`;
+  document.cookie = `${name}=; path=/; max-age=0; samesite=lax${cookieSecuritySuffix()}`;
 }
 
 function clearSupabaseAuthStorage() {
@@ -107,6 +111,14 @@ export function clearClientSession(options: ClearSessionOptions = {}) {
   localStorage.removeItem("approvalStatus");
   localStorage.removeItem("isProfileCompleted");
   localStorage.removeItem("onboardingStep");
+  localStorage.removeItem("userPermissions");
+  localStorage.removeItem("push_subscribed");
+  for (let index = localStorage.length - 1; index >= 0; index -= 1) {
+    const key = localStorage.key(index);
+    if (key?.startsWith("owner_dashboard_cache:")) {
+      localStorage.removeItem(key);
+    }
+  }
   clearSupabaseAuthStorage();
 
   clearCookie("accessToken");

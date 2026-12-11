@@ -20,7 +20,7 @@ try {
   GoogleSignin = googleSigninModule.GoogleSignin;
   GoogleStatusCodes = googleSigninModule.statusCodes || {};
 } catch (e) {
-  console.warn('Google Sign-In native module not available.');
+  if (__DEV__) console.warn('Google Sign-In native module not available.');
 }
 
 import Colors from '@/constants/Colors';
@@ -72,12 +72,13 @@ export default function LoginScreen() {
       try {
         GoogleSignin.configure({
           webClientId: Config.GOOGLE_WEB_CLIENT_ID,
+          ...(Config.GOOGLE_IOS_CLIENT_ID ? { iosClientId: Config.GOOGLE_IOS_CLIENT_ID } : {}),
           // androidClientId is read automatically from google-services.json on Android, do not pass here
           offlineAccess: false,
           scopes: ['profile', 'email'],
         });
       } catch (e) {
-        console.warn('Google Sign-in configure failed:', e);
+        if (__DEV__) console.warn('Google Sign-in configure failed:', e);
       }
     }
     apiGet('/health', { auth: false, timeoutMs: 5000 }).catch(() => null);

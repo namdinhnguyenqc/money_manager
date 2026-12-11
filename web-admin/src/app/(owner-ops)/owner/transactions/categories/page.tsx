@@ -8,7 +8,6 @@ import {
   createCategory,
   deleteCategory,
   loadWallets,
-  TransactionCategory,
 } from "@/lib/rentalOps";
 import { useToast } from "@/components/ui/Toast";
 import Button from "@/components/ui/Button";
@@ -42,7 +41,7 @@ export default function CategoriesPage() {
   const categoriesQuery = useQuery({ queryKey: ["categories"], queryFn: loadCategories, staleTime: 30_000 });
   const walletsQuery = useQuery({ queryKey: ["wallets"], queryFn: loadWallets, staleTime: 30_000 });
 
-  const categories = categoriesQuery.data ?? [];
+  const categories = useMemo(() => categoriesQuery.data ?? [], [categoriesQuery.data]);
   const wallets = walletsQuery.data ?? [];
 
   const visible = useMemo(

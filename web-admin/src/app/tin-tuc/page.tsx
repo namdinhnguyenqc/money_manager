@@ -95,7 +95,7 @@ export default async function NewsHomePage({
             <div className="grid sm:grid-cols-[1.4fr_1fr] gap-5">
               <Link
                 href={`/tin-tuc/${hero.slug}`}
-                className="group relative rounded-2xl overflow-hidden bg-slate-900 shadow-lg min-h-[320px] sm:min-h-[420px] flex flex-col justify-end"
+                className="group relative rounded-2xl overflow-hidden bg-zinc-900 shadow-lg min-h-[320px] sm:min-h-[420px] flex flex-col justify-end"
               >
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img

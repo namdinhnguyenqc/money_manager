@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useContext, useEffect, useState } from "react";
+import Image from "next/image";
 
 type BeforeInstallPromptEvent = Event & {
   prompt: () => Promise<void>;
@@ -80,7 +81,7 @@ export default function PWAProvider({ children }: { children?: React.ReactNode }
             whiteSpace: "nowrap",
           }}
         >
-          <img src="/brand/app-icons/app-icon-white-64.png" alt="" width={36} height={36} style={{ borderRadius: 8 }} />
+          <Image src="/brand/app-icons/app-icon-white-64.png" alt="" width={36} height={36} style={{ borderRadius: 8 }} />
           <div style={{ fontSize: 14, color: "#0F172A" }}>
             <strong>Cài TrọCare</strong> như ứng dụng
           </div>

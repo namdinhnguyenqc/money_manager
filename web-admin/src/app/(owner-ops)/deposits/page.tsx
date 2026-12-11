@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
-import { Search, Wallet as WalletIcon, X, Calendar, User, Phone, Home, ArrowRight, ShieldCheck, Filter, MoreVertical, History, Plus } from "lucide-react";
+import { Search, Wallet as WalletIcon, X, Calendar, User, Home, ShieldCheck, MoreVertical, History, Plus } from "lucide-react";
 import Link from "next/link";
 import StatusBadge from "@/components/ops/StatusBadge";
 import LoadingSkeleton from "@/components/ops/LoadingSkeleton";
@@ -63,7 +63,7 @@ export default function DepositsPage() {
     staleTime: 30_000,
   });
 
-  const deposits = depositsQuery.data ?? [];
+  const deposits = useMemo(() => depositsQuery.data ?? [], [depositsQuery.data]);
   const filtered = useMemo(() => {
     let result = deposits;
     if (statusFilter !== "all") {
@@ -345,8 +345,8 @@ function NewDepositModal({ defaultRoomId = "", onClose, onCreated }: { defaultRo
   }, [defaultRoomId]);
 
   React.useEffect(() => {
-    if (walletsQuery.data?.length && !form.walletId) {
-      setForm(prev => ({ ...prev, walletId: walletsQuery.data[0].id }));
+    if (walletsQuery.data?.length) {
+      setForm(prev => (prev.walletId ? prev : { ...prev, walletId: walletsQuery.data[0].id }));
     }
   }, [walletsQuery.data]);
 

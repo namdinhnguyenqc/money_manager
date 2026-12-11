@@ -40,8 +40,8 @@ export default function OwnerTenantsPage() {
 
   const tenantsQuery = useQuery({ queryKey: ["tenants"], queryFn: loadTenants, staleTime: 30_000 });
   const roomsQuery = useQuery({ queryKey: ["rooms", "all"], queryFn: () => loadRentalRooms(), staleTime: 30_000 });
-  const tenants = tenantsQuery.data ?? [];
-  const rooms = roomsQuery.data ?? [];
+  const tenants = useMemo(() => tenantsQuery.data ?? [], [tenantsQuery.data]);
+  const rooms = useMemo(() => roomsQuery.data ?? [], [roomsQuery.data]);
   const loading = tenantsQuery.isLoading || roomsQuery.isLoading;
 
   const [searchQuery, setSearchQuery] = useState("");

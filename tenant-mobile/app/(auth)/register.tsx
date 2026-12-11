@@ -3,12 +3,13 @@
  */
 
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, KeyboardAvoidingView, ScrollView, Platform, Alert, TouchableOpacity, ActivityIndicator } from 'react-native';
+import { View, Text, StyleSheet, KeyboardAvoidingView, ScrollView, Platform, Alert, TouchableOpacity, ActivityIndicator, Linking } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import Colors from '@/constants/Colors';
 import Typography from '@/constants/Typography';
+import Config from '@/constants/Config';
 import Input from '@/components/ui/Input';
 import Button from '@/components/ui/Button';
 import { useAuthStore } from '@/store/authStore';
@@ -28,6 +29,12 @@ export default function RegisterScreen() {
   const [matchedTenantName, setMatchedTenantName] = useState('');
   const [registering, setRegistering] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+
+  const openPolicyPage = (path: '/terms' | '/privacy') => {
+    Linking.openURL(`${Config.WEB_URL}${path}`).catch(() => {
+      Alert.alert('Không thể mở liên kết', 'Vui lòng thử lại sau.');
+    });
+  };
 
   const handleVerifyInvite = async () => {
     if (!inviteCode.trim()) {
@@ -87,6 +94,7 @@ export default function RegisterScreen() {
       router.replace('/(tabs)');
     } catch (error: any) {
       Alert.alert('Đăng ký thất bại', error?.message || 'Có lỗi xảy ra trong quá trình đăng ký.');
+    } finally {
       setRegistering(false);
     }
   };
@@ -245,8 +253,8 @@ export default function RegisterScreen() {
 
             <Text style={styles.terms}>
               Bằng việc đăng ký, bạn đồng ý với{' '}
-              <Text style={styles.termsLink}>Điều khoản dịch vụ</Text> &{' '}
-              <Text style={styles.termsLink}>Chính sách bảo mật</Text>
+              <Text style={styles.termsLink} onPress={() => openPolicyPage('/terms')}>Điều khoản dịch vụ</Text> &{' '}
+              <Text style={styles.termsLink} onPress={() => openPolicyPage('/privacy')}>Chính sách bảo mật</Text>
             </Text>
           </View>
 

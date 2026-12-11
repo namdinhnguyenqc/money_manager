@@ -25,16 +25,10 @@ export function startDemoSession() {
   sessionStorage.setItem("justLoggedIn", "true");
 }
 
+import { clearClientSession } from "@/utils/session";
+
 export function exitDemoSession() {
   if (typeof window === "undefined") return;
   localStorage.removeItem(DEMO_FLAG);
-  localStorage.removeItem("accessToken");
-  localStorage.removeItem("userRole");
-  localStorage.removeItem("userName");
-  localStorage.removeItem("userEmail");
-  localStorage.removeItem("userStatus");
-  localStorage.removeItem("approvalStatus");
-  localStorage.removeItem("isProfileCompleted");
-  localStorage.removeItem("onboardingStep");
-  localStorage.removeItem("userPermissions");
+  clearClientSession({ broadcast: false });
 }

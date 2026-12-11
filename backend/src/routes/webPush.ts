@@ -12,6 +12,34 @@ webPushRoutes.get("/vapid-key", (c) => {
   return c.json({ publicKey: key });
 });
 
+const PRIVATE_HOST_PATTERNS = [
+  /^localhost$/i,
+  /\.local$/i,
+  /^127\./,
+  /^10\./,
+  /^192\.168\./,
+  /^169\.254\./,
+  /^0\./,
+  /^172\.(1[6-9]|2\d|3[0-1])\./,
+  /^\[?::1\]?$/,
+  /^\[?(fc|fd|fe80)/i,
+];
+
+const isSafePushEndpoint = (raw: unknown): raw is string => {
+  if (typeof raw !== "string" || raw.length > 2048) return false;
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== "https:") return false;
+    if (parsed.username || parsed.password) return false;
+    const host = parsed.hostname.toLowerCase();
+    if (!host || !host.includes(".")) return false;
+    if (PRIVATE_HOST_PATTERNS.some((pattern) => pattern.test(host))) return false;
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 // POST /push/subscribe — save browser PushSubscription (requires auth)
 webPushRoutes.post("/subscribe", requireAuth, async (c) => {
   const user = c.get("user");
@@ -20,6 +48,9 @@ webPushRoutes.post("/subscribe", requireAuth, async (c) => {
 
   if (!body?.endpoint || !body?.keys?.p256dh || !body?.keys?.auth) {
     return c.json({ error: "Invalid subscription object" }, 400);
+  }
+  if (!isSafePushEndpoint(body.endpoint)) {
+    return c.json({ error: "Invalid push endpoint URL" }, 400);
   }
 
   const userAgent = c.req.header("user-agent");

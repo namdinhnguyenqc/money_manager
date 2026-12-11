@@ -11,7 +11,7 @@ import {
   User,
 } from "../lib/auth.js";
 import { parseJson } from "../utils/validation.js";
-import { requireAuth, getClientIp, getDeviceInfo, revokeAccessToken } from "../middleware/auth.js";
+import { requireAuth, getClientIp, getDeviceInfo, revokeAccessToken, clearAuthCacheForUser, publicAuthRateLimit } from "../middleware/auth.js";
 import type { AppEnv } from "../types.js";
 import { env } from "../config/env.js";
 import { buildProfileAuthMeta, getUserProfile, isOwnerAutoApproveEnabled, isOwnerRequireProfileFormEnabled } from "../lib/profileStore.js";
@@ -245,7 +245,9 @@ const cleanupRecentRefreshRotations = () => {
 async function logLoginAttempt(
   userId: string | null,
   success: boolean,
-  failReason?: string
+  failReason?: string,
+  ip = "unknown",
+  deviceInfo = "unknown",
 ) {
   // Structured audit log
   console.info(JSON.stringify({
@@ -260,8 +262,8 @@ async function logLoginAttempt(
     provider: "GOOGLE",
     success,
     fail_reason: failReason,
-    ip_address: "unknown",
-    device_info: "unknown",
+    ip_address: ip || "unknown",
+    device_info: deviceInfo || "unknown",
   });
   if (error) console.error("Failed to log login attempt:", error);
 }
@@ -295,26 +297,41 @@ async function handleGoogleAuth(idToken: string, ip: string, deviceInfo: string)
       audience: getGoogleClientAudiences(),
     });
   } catch (e) {
-    await logLoginAttempt(null, false, "TOKEN_INVALID");
+    await logLoginAttempt(null, false, "TOKEN_INVALID", ip, deviceInfo);
     return { error: { code: "TOKEN_INVALID", message: "Xác thực Google thất bại." }, status: 401 };
   }
   const payload = ticket.getPayload();
 
-  if (!payload) {
-    await logLoginAttempt(null, false, "TOKEN_INVALID");
-    return { error: { code: "TOKEN_INVALID", message: "Token payload not found." }, status: 401 };
+  if (!payload || !payload.email || payload.email_verified !== true) {
+    await logLoginAttempt(null, false, "EMAIL_NOT_VERIFIED", ip, deviceInfo);
+    return { error: { code: "TOKEN_INVALID", message: "Email Google chưa được xác minh." }, status: 401 };
   }
 
   const googleId = payload.sub;
-  const email = payload.email!;
+  const email = payload.email.toLowerCase();
   const name = payload.name;
   const avatar = payload.picture;
 
-  let { data: existingUser, error: findError } = await supabaseAdmin
-    .from("users")
-    .select("*, user_profiles(*)")
-    .or(`google_id.eq.${googleId},email.eq.${email}`)
-    .maybeSingle();
+  let existingUser: any = null;
+  let findError: any = null;
+  {
+    const byGoogle = await supabaseAdmin
+      .from("users")
+      .select("*, user_profiles(*)")
+      .eq("google_id", googleId)
+      .maybeSingle();
+    existingUser = byGoogle.data;
+    findError = byGoogle.error;
+    if (!existingUser && !findError) {
+      const byEmail = await supabaseAdmin
+        .from("users")
+        .select("*, user_profiles(*)")
+        .eq("email", email)
+        .maybeSingle();
+      existingUser = byEmail.data;
+      findError = byEmail.error;
+    }
+  }
 
   if (findError && findError.code !== "PGRST116") {
     console.error("Error finding user:", findError);
@@ -328,7 +345,16 @@ async function handleGoogleAuth(idToken: string, ip: string, deviceInfo: string)
   let isNewUser = false;
   if (!existingUser) {
     isNewUser = true;
-    const ownerBasicRoleId = await getRoleId("OWNER_BASIC");
+    const [ownerBasicRoleId, requireForm, autoApprove] = await Promise.all([
+      getRoleId("OWNER_BASIC"),
+      isOwnerRequireProfileFormEnabled(),
+      isOwnerAutoApproveEnabled(),
+    ]);
+    const effectiveIsProfileCompleted = !requireForm;
+    const effectiveStep = effectiveIsProfileCompleted
+      ? (autoApprove ? "DONE" : "PENDING_APPROVAL")
+      : "COMPLETE_PROFILE";
+    const initialStatus = effectiveStep === "PENDING_APPROVAL" ? "PENDING_APPROVAL" : "ACTIVE";
     const { data: newUser, error: createError } = await supabaseAdmin
       .from("users")
       .insert({
@@ -338,8 +364,10 @@ async function handleGoogleAuth(idToken: string, ip: string, deviceInfo: string)
         avatar,
         role: "OWNER",
         role_id: ownerBasicRoleId, // OWNER_BASIC default
-        status: "ACTIVE",
+        status: initialStatus,
         provider: "GOOGLE",
+        is_profile_completed: effectiveIsProfileCompleted,
+        onboarding_step: effectiveStep,
         last_login_at: new Date().toISOString(),
       })
       .select()
@@ -352,17 +380,17 @@ async function handleGoogleAuth(idToken: string, ip: string, deviceInfo: string)
     existingUser = newUser;
   } else {
     if (existingUser.status === "BLOCKED") {
-      await logLoginAttempt(existingUser.id, false, "ACCOUNT_BLOCKED");
+      await logLoginAttempt(existingUser.id, false, "ACCOUNT_BLOCKED", ip, deviceInfo);
       return { error: { code: "ACCOUNT_BLOCKED", message: "Tài khoản của bạn đã bị khóa. Vui lòng liên hệ quản trị viên." }, status: 403 };
     }
 
     if (existingUser.status === "REJECTED") {
-      await logLoginAttempt(existingUser.id, false, "ACCOUNT_REJECTED");
+      await logLoginAttempt(existingUser.id, false, "ACCOUNT_REJECTED", ip, deviceInfo);
       return { error: { code: "ACCOUNT_REJECTED", message: "Tài khoản của bạn chưa được duyệt hoặc đã bị từ chối." }, status: 403 };
     }
 
     if (existingUser.status === "DELETED") {
-      await logLoginAttempt(existingUser.id, false, "ACCOUNT_DELETED");
+      await logLoginAttempt(existingUser.id, false, "ACCOUNT_DELETED", ip, deviceInfo);
       return { error: { code: "ACCOUNT_DELETED", message: "Tài khoản đã bị xóa." }, status: 403 };
     }
 
@@ -404,7 +432,7 @@ async function handleGoogleAuth(idToken: string, ip: string, deviceInfo: string)
     }
   }
 
-  await logLoginAttempt(existingUser.id, true);
+  await logLoginAttempt(existingUser.id, true, undefined, ip, deviceInfo);
   return createAuthResponse(existingUser, isNewUser, preFetchedProfile);
 }
 
@@ -422,22 +450,31 @@ async function upsertOwnerGoogleUser(input: {
   const avatar = input.avatar;
   const isProfileCompleted = input.isProfileCompleted ?? false;
   let existingUser: any = null;
+  let findError: any = null;
 
-  const cleanGoogleId = googleId.replace(/[\\,():.]/g, "");
-  const cleanEmail = email.replace(/[\\,():.]/g, "");
-
-  const { data: matchedUser, error: findError } = await supabaseAdmin
-    .from("users")
-    .select("*, user_profiles(*)")
-    .or(`google_id.eq.${cleanGoogleId},email.eq.${cleanEmail}`)
-    .maybeSingle();
+  {
+    const byGoogle = await supabaseAdmin
+      .from("users")
+      .select("*, user_profiles(*)")
+      .eq("google_id", googleId)
+      .maybeSingle();
+    existingUser = byGoogle.data;
+    findError = byGoogle.error;
+    if (!existingUser && !findError) {
+      const byEmail = await supabaseAdmin
+        .from("users")
+        .select("*, user_profiles(*)")
+        .eq("email", email)
+        .maybeSingle();
+      existingUser = byEmail.data;
+      findError = byEmail.error;
+    }
+  }
 
   if (findError && findError.code !== "PGRST116") {
     console.error("Error finding owner google user:", safeSupabaseError(findError));
     return { error: { code: "SERVER_ERROR", message: "Không thể kiểm tra tài khoản owner." }, status: 500 };
   }
-
-  existingUser = matchedUser;
 
   let preFetchedProfile = existingUser?.user_profiles
     ? (Array.isArray(existingUser.user_profiles) ? existingUser.user_profiles[0] : existingUser.user_profiles)
@@ -594,8 +631,8 @@ async function handleOwnerGoogleAuth(idToken: string | undefined) {
   }
 
   const payload = ticket.getPayload();
-  if (!payload?.email) {
-    return { error: { code: "TOKEN_INVALID", message: "Token payload không hợp lệ." }, status: 400 };
+  if (!payload?.email || payload.email_verified !== true) {
+    return { error: { code: "TOKEN_INVALID", message: "Email Google không hợp lệ hoặc chưa được xác minh." }, status: 401 };
   }
 
   return upsertOwnerGoogleUser({
@@ -658,8 +695,8 @@ async function createAuthResponse(user: any, isNewUser: boolean, preFetchedProfi
 }
 
 
-// POST /auth/login — Generic Email/Username/Password Login for Web/Admin
-authRoutes.post("/login", async (c) => {
+// POST /auth/login — Admin Username/Password Login (password-verified only)
+authRoutes.post("/login", publicAuthRateLimit("/auth/login", 15, 60_000), async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const email = String(body.email || body.username || "").trim();
   const password = String(body.password || "").trim();
@@ -668,16 +705,22 @@ authRoutes.post("/login", async (c) => {
     return c.json({ code: "MISSING_CREDENTIALS", message: "Vui lòng nhập email/tên đăng nhập và mật khẩu." }, 400);
   }
 
-  // The password is only ever compared against the configured one. This used to
-  // also accept the literals "admin" and "admin-prod-please-change" whatever
-  // ADMIN_PASSWORD was set to, which handed a SUPER_ADMIN token to anyone who
-  // knew the API URL and defeated the "default password in production" guard in
-  // config/env.ts outright.
-  const isBuiltinAdmin =
-    (email === env.ADMIN_USERNAME || email === "admin@moneymanager.local" || email === "admin@trocare.vn") &&
-    password === env.ADMIN_PASSWORD;
+  const clientIp = getClientIp(c);
+  const now = Date.now();
+  const lockedForMs = adminLoginLockRemainingMs(clientIp, now);
+  if (lockedForMs > 0) {
+    c.header("Retry-After", String(Math.ceil(lockedForMs / 1000)));
+    return c.json({ code: "TOO_MANY_ATTEMPTS", message: "Đăng nhập sai quá nhiều lần. Vui lòng thử lại sau." }, 429);
+  }
+
+  const isBuiltinAdminUsername =
+    safeEqual(email, env.ADMIN_USERNAME) ||
+    safeEqual(email, "admin@moneymanager.local") ||
+    safeEqual(email, "admin@trocare.vn");
+  const isBuiltinAdmin = isBuiltinAdminUsername && safeEqual(password, env.ADMIN_PASSWORD);
 
   if (isBuiltinAdmin) {
+    adminLoginFailures.delete(clientIp);
     const adminUser = {
       id: "admin-builtin",
       email: "admin@moneymanager.local",
@@ -714,37 +757,9 @@ authRoutes.post("/login", async (c) => {
     });
   }
 
-  const { data: dbUser } = await supabaseAdmin
-    .from("users")
-    .select("id,email,name,avatar,role,status,provider,is_profile_completed,onboarding_step")
-    .eq("email", email)
-    .maybeSingle();
-
-  if (dbUser) {
-    const profileMeta = await buildProfileAuthMeta(dbUser);
-    const accessToken = await generateAccessToken(dbUser, env.JWT_EXPIRY_SECONDS);
-
-    const responseUser = {
-      id: dbUser.id,
-      email: dbUser.email,
-      name: profileMeta.profile?.fullName || dbUser.name || null,
-      avatarUrl: profileMeta.profile?.avatarUrl || dbUser.avatar || null,
-      role: dbUser.role,
-      status: profileMeta.approvalStatus,
-      approvalStatus: profileMeta.approvalStatus,
-      isProfileCompleted: profileMeta.isProfileCompleted,
-      onboardingStep: profileMeta.onboardingStep,
-    };
-
-    return c.json({
-      success: true,
-      accessToken,
-      session: { access_token: accessToken },
-      user: responseUser,
-      nextStep: profileMeta.nextStep,
-    });
-  }
-
+  recordAdminLoginFailure(clientIp, now);
+  auditLog("LOGIN_FAILED", null, { ip: clientIp });
+  await new Promise((resolve) => setTimeout(resolve, ADMIN_LOGIN_FAILURE_DELAY_MS));
   return c.json({ code: "INVALID_CREDENTIALS", message: "Sai email hoặc mật khẩu không chính xác." }, 401);
 });
 
@@ -802,8 +817,8 @@ authRoutes.post("/admin-login", async (c) => {
   });
 });
 
-// POST /auth/google â€” Google Sign-In for Mobile/Web App
-authRoutes.post("/google", async (c) => {
+// POST /auth/google — Google Sign-In for Mobile/Web App
+authRoutes.post("/google", publicAuthRateLimit("/auth/google", 20, 60_000), async (c) => {
   const parsed = await parseJson(c, googleAuthSchema);
   if (!parsed.ok) return parsed.response;
 
@@ -825,8 +840,8 @@ authRoutes.post("/google", async (c) => {
   return c.json(result);
 });
 
-// POST /auth/owner-google â€” Owner-only Google sign-in for web admin
-authRoutes.post("/owner-google", async (c) => {
+// POST /auth/owner-google — Owner-only Google sign-in for web admin
+authRoutes.post("/owner-google", publicAuthRateLimit("/auth/owner-google", 20, 60_000), async (c) => {
   const parsed = await parseJson(c, ownerGoogleAuthSchema);
   if (!parsed.ok) return parsed.response;
 
@@ -900,20 +915,16 @@ authRoutes.post("/refresh", async (c) => {
       return c.json(replayResponse);
     }
 
-    // Check DB grace period for distributed environment (e.g. concurrent requests hitting different processes/instances)
-    const timeSinceRevocationMs = Date.now() - new Date(tokenRecord.revoked_at).getTime();
-    if (timeSinceRevocationMs < 15_000) {
-      auditLog("REFRESH_DB_GRACE", tokenRecord.user_id, { tokenHash, timeSinceRevocationMs });
-      // Proceed to rotate the token normally instead of blocking and logging out
-    } else {
-      await supabaseAdmin
-        .from("refresh_tokens")
-        .update({ revoked_at: new Date().toISOString() })
-        .eq("user_id", tokenRecord.user_id)
-        .is("revoked_at", null);
-      auditLog("REFRESH_FAILED_REUSED", tokenRecord.user_id, { tokenHash });
-      return c.json({ code: "REFRESH_TOKEN_REUSED", message: "Phiên đăng nhập không còn hợp lệ." }, 401);
-    }
+    // Token was already revoked and is not in the in-memory rotation replay grace cache:
+    // reject and revoke all active sessions for this user to stop token reuse / post-logout replay.
+    await supabaseAdmin
+      .from("refresh_tokens")
+      .update({ revoked_at: new Date().toISOString() })
+      .eq("user_id", tokenRecord.user_id)
+      .is("revoked_at", null);
+    clearAuthCacheForUser(tokenRecord.user_id);
+    auditLog("REFRESH_FAILED_REUSED", tokenRecord.user_id);
+    return c.json({ code: "REFRESH_TOKEN_REUSED", message: "Phiên đăng nhập không còn hợp lệ." }, 401);
   }
 
   if (new Date(tokenRecord.expires_at) < new Date()) {
@@ -952,15 +963,19 @@ authRoutes.post("/refresh", async (c) => {
   const expiresAt = addDays(new Date(), env.REFRESH_TOKEN_EXPIRY_DAYS);
   const revokedAt = new Date().toISOString();
 
-  const { error: revokeError } = await supabaseAdmin
+  const { data: revokedRows, error: revokeError } = await supabaseAdmin
     .from("refresh_tokens")
     .update({ revoked_at: revokedAt })
     .eq("token_hash", tokenHash)
-    .is("revoked_at", null);
+    .is("revoked_at", null)
+    .select("id");
 
   if (revokeError) {
     console.error("Error rotating refresh token:", safeSupabaseError(revokeError));
     return c.json({ code: "SESSION_ROTATION_FAILED", message: "Không thể gia hạn phiên đăng nhập." }, 500);
+  }
+  if (!revokedRows || revokedRows.length === 0) {
+    return c.json({ code: "REFRESH_TOKEN_REUSED", message: "Phiên đăng nhập không còn hợp lệ." }, 401);
   }
 
   const { error: insertError } = await supabaseAdmin.from("refresh_tokens").insert({
@@ -1074,11 +1089,47 @@ authRoutes.post("/logout-all", requireAuth, async (c) => {
     .eq("user_id", user.id)
     .is("revoked_at", null);
 
+  clearAuthCacheForUser(user.id);
   clearAuthCookies(c);
   c.header("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
 
   auditLog("LOGOUT_ALL_SUCCESS", user.id, { notes: "User revoked all active sessions" });
   return c.json({ success: true, message: "Logged out from all devices" });
+});
+
+// DELETE /auth/me — Self-service account deletion (App Store & Google Play compliance)
+authRoutes.delete("/me", requireAuth, async (c) => {
+  const user = c.get("user");
+  if (!user || user.id === "admin-builtin") {
+    return c.json({ code: "FORBIDDEN", message: "Không thể tự xóa tài khoản quản trị hệ thống." }, 403);
+  }
+
+  const nowIso = new Date().toISOString();
+  const { error: updateError } = await supabaseAdmin
+    .from("users")
+    .update({ status: "DELETED", updated_at: nowIso })
+    .eq("id", user.id);
+
+  if (updateError) {
+    console.error("Failed to self-delete account:", safeSupabaseError(updateError));
+    return c.json({ code: "DELETE_FAILED", message: "Không thể xóa tài khoản lúc này." }, 500);
+  }
+
+  await supabaseAdmin
+    .from("refresh_tokens")
+    .update({ revoked_at: nowIso })
+    .eq("user_id", user.id)
+    .is("revoked_at", null);
+
+  const authHeader = c.req.header("Authorization");
+  const bearerToken = authHeader?.toLowerCase().startsWith("bearer ") ? authHeader.slice(7).trim() : "";
+  if (bearerToken) revokeAccessToken(bearerToken);
+  clearAuthCacheForUser(user.id);
+  clearAuthCookies(c);
+  c.header("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+
+  auditLog("ACCOUNT_SELF_DELETED", user.id, { role: user.role });
+  return c.json({ success: true, message: "Tài khoản của bạn đã được xóa và đăng xuất khỏi mọi thiết bị." });
 });
 
 // GET /auth/me â€” Get current user info from JWT

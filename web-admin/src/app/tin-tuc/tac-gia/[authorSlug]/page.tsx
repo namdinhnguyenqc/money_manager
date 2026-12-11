@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Facebook, Globe, Linkedin } from "lucide-react";
 import { getAuthorBySlug, getCategories, SITE_URL, Article } from "@/lib/news";

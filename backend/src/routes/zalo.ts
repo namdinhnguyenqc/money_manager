@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import crypto from "node:crypto";
 import { z } from "zod";
 import { supabaseAdmin } from "../lib/supabase.js";
 import { requireAuth } from "../middleware/auth.js";
@@ -97,8 +98,41 @@ zaloRoutes.post("/zca/disconnect", requireAuth, async (c) => {
   return c.json({ success: true, message: "Đã ngắt phiên Zalo cá nhân." });
 });
 
-// Helper: Convert Hono environment parameters
+const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
+
+function signOAuthState(ownerId: string, purpose: "user" | "oa"): string {
+  const payload = Buffer.from(
+    JSON.stringify({ sub: ownerId, purpose, exp: Date.now() + OAUTH_STATE_TTL_MS }),
+    "utf8",
+  ).toString("base64url");
+  const sig = crypto.createHmac("sha256", env.JWT_SECRET).update(payload).digest("base64url");
+  return `${payload}.${sig}`;
+}
+
+function verifyOAuthState(state: string | undefined, expectedPurpose: "user" | "oa"): string | null {
+  if (!state || !state.includes(".")) return null;
+  const [payload, sig] = state.split(".");
+  if (!payload || !sig) return null;
+  const expectedSig = crypto.createHmac("sha256", env.JWT_SECRET).update(payload).digest("base64url");
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expectedSig);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+    if (parsed?.purpose !== expectedPurpose) return null;
+    if (typeof parsed?.sub !== "string" || !parsed.sub) return null;
+    if (typeof parsed?.exp !== "number" || Date.now() > parsed.exp) return null;
+    return parsed.sub;
+  } catch {
+    return null;
+  }
+}
+
+// Helper: Canonical API Base URL (avoid trusting unvalidated Host headers in production)
 function getBaseUrl(c: any): string {
+  if (process.env.NODE_ENV === "production" || env.API_BASE_URL) {
+    return env.API_BASE_URL.replace(/\/+$/, "");
+  }
   const host = c.req.header("host") || "localhost:8787";
   const protocol = host.includes("localhost") || host.includes("127.0.0.1") ? "http" : "https";
   return `${protocol}://${host}`;
@@ -113,19 +147,24 @@ zaloRoutes.get("/auth/zalo/login", async (c) => {
   const baseUrl = getBaseUrl(c);
   const redirectUri = `${baseUrl}/api/auth/zalo/callback`;
 
-  // Try to get token from query param and verify it to pass owner ID in state
-  let state = c.req.query("state") || "login";
-  const token = c.req.query("token");
-  if (token) {
+  let ownerId: string | null = c.get("user")?.id || null;
+  let token = c.req.query("token");
+  if (!token) {
+    const authHeader = c.req.header("Authorization");
+    if (authHeader?.startsWith("Bearer ")) token = authHeader.slice(7).trim();
+  }
+  if (!ownerId && token) {
     const appJwt = await verifyAccessToken(token);
-    if (appJwt) {
-      state = appJwt.sub;
-    }
+    if (appJwt) ownerId = appJwt.sub;
+  }
+  if (!ownerId) {
+    return c.json({ error: "Unauthorized. Token is missing or invalid." }, 401);
   }
 
+  const signedState = signOAuthState(ownerId, "user");
   const oauthUrl = `https://oauth.zalo.me/v2.0/auth?app_id=${ZALO_APP_ID}&redirect_uri=${encodeURIComponent(
     redirectUri
-  )}&state=${state}`;
+  )}&state=${encodeURIComponent(signedState)}`;
   return c.redirect(oauthUrl);
 });
 
@@ -136,6 +175,11 @@ zaloRoutes.get("/auth/zalo/callback", async (c) => {
 
   if (!code) {
     return c.json({ error: "Authorization code is missing from Zalo callback" }, 400);
+  }
+
+  const verifiedOwnerId = verifyOAuthState(state, "user");
+  if (!verifiedOwnerId) {
+    return c.json({ error: "Invalid or expired OAuth state" }, 403);
   }
 
   try {
@@ -173,29 +217,19 @@ zaloRoutes.get("/auth/zalo/callback", async (c) => {
 
     const zaloUserId = profileData.id;
     const name = profileData.name;
-    const avatar = profileData.picture?.data?.url || "";
 
-    // Generate or link session for Admin/Owner portal
-    const currentUser = c.get("user");
-    let ownerId = currentUser?.id;
-    if (!ownerId && state && state !== "login") {
-      ownerId = state;
-    }
+    await saveZaloConnection({
+      owner_id: verifiedOwnerId,
+      connection_type: "USER",
+      zalo_user_id: zaloUserId,
+      access_token_encrypted: encryptToken(accessToken),
+      refresh_token_encrypted: encryptToken(refreshToken),
+      access_token_expires_at: new Date(Date.now() + expiresIn * 1000).toISOString(),
+      refresh_token_expires_at: new Date(Date.now() + 30 * 24 * 3600 * 1000).toISOString(),
+      status: "ACTIVE",
+    });
 
-    if (ownerId) {
-      await saveZaloConnection({
-        owner_id: ownerId,
-        connection_type: "USER",
-        zalo_user_id: zaloUserId,
-        access_token_encrypted: encryptToken(accessToken),
-        refresh_token_encrypted: encryptToken(refreshToken),
-        access_token_expires_at: new Date(Date.now() + expiresIn * 1000).toISOString(),
-        refresh_token_expires_at: new Date(Date.now() + 30 * 24 * 3600 * 1000).toISOString(),
-        status: "ACTIVE",
-      });
-    }
-
-    const clientRedirectUrl = `${process.env.NEXT_PUBLIC_CLIENT_URL || "http://localhost:3001"}/owner/settings?tab=zalo&zalo_login_success=true&name=${encodeURIComponent(name)}&zalo_id=${zaloUserId}`;
+    const clientRedirectUrl = `${env.WEB_ADMIN_URL}/owner/settings?tab=zalo&zalo_login_success=true&name=${encodeURIComponent(name)}&zalo_id=${encodeURIComponent(String(zaloUserId))}`;
     return c.redirect(clientRedirectUrl);
 
   } catch (err: any) {
@@ -255,20 +289,26 @@ zaloRoutes.get("/integrations/zalo-oa/connect", async (c) => {
 
   const baseUrl = getBaseUrl(c);
   const redirectUri = `${baseUrl}/api/integrations/zalo-oa/callback`;
+  const signedState = signOAuthState(userId, "oa");
 
   const oauthUrl = `https://oauth.zalo.me/v2.0/oa/auth?app_id=${ZALO_APP_ID}&redirect_uri=${encodeURIComponent(
     redirectUri
-  )}&state=${userId}`;
+  )}&state=${encodeURIComponent(signedState)}`;
   return c.redirect(oauthUrl);
 });
 
 // GET /zalo/integrations/zalo-oa/callback - Callback nhận mã Token kết nối OA
 zaloRoutes.get("/integrations/zalo-oa/callback", async (c) => {
   const code = c.req.query("code");
-  const ownerId = c.req.query("state");
+  const rawState = c.req.query("state");
 
-  if (!code || !ownerId) {
+  if (!code || !rawState) {
     return c.json({ error: "Code or owner state parameters are missing" }, 400);
+  }
+
+  const ownerId = verifyOAuthState(rawState, "oa");
+  if (!ownerId) {
+    return c.json({ error: "Invalid or expired OAuth state" }, 403);
   }
 
   try {
@@ -326,7 +366,7 @@ zaloRoutes.get("/integrations/zalo-oa/callback", async (c) => {
     await syncActiveOATemplates(ownerId, oaId);
 
     // Redirect client back to settings with success parameter
-    const clientRedirectUrl = `${process.env.NEXT_PUBLIC_CLIENT_URL || "http://localhost:3001"}/owner/settings?tab=zalo&zalo_oa_success=true&oa_name=${encodeURIComponent(oaName)}`;
+    const clientRedirectUrl = `${env.WEB_ADMIN_URL}/owner/settings?tab=zalo&zalo_oa_success=true&oa_name=${encodeURIComponent(oaName || "")}`;
     return c.redirect(clientRedirectUrl);
 
   } catch (err: any) {
@@ -350,10 +390,10 @@ zaloRoutes.get("/integrations/zalo-oa/status", requireAuth, async (c) => {
     templates = await getActiveTemplates(user.id, zaloOAConn.oa_id);
   }
 
-  // Fetch real Connection / Message Event logs for settings auditing
+  // Fetch real Connection / Message Event logs scoped strictly to this owner via inner join
   const { data: dbLogs, error: logsError } = await db
     .from("invoice_zalo_notifications")
-    .select("id, invoice_id, phone_number, template_id, send_status, error_message, sent_at, created_at, invoices(payment_code)")
+    .select("id, invoice_id, phone_number, template_id, send_status, error_message, sent_at, created_at, invoices!inner(payment_code, user_id)")
     .eq("invoices.user_id", user.id)
     .order("created_at", { ascending: false })
     .limit(100);
@@ -626,6 +666,17 @@ zaloRoutes.get("/invoices/:invoiceId/zalo-history", requireAuth, async (c) => {
   const user = c.get("user");
   const invoiceId = c.req.param("invoiceId");
   const db = c.get("supabase");
+
+  const { data: invoice, error: invErr } = await db
+    .from("invoices")
+    .select("id")
+    .eq("id", invoiceId)
+    .eq("user_id", user.id)
+    .maybeSingle();
+
+  if (invErr || !invoice) {
+    return c.json({ error: "Không tìm thấy hóa đơn hoặc không có quyền truy cập." }, 404);
+  }
 
   const { data, error } = await db
     .from("invoice_zalo_notifications")

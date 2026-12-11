@@ -167,10 +167,9 @@ export default function ContractDetailPage() {
       <section className="mt-5 overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-4">
           <h2 className="text-lg font-semibold text-slate-950">Hóa đơn của hợp đồng</h2>
-          <Link href={`/invoices/new?contract_id=${contract.id}`} className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white">
-            <FileText size={16} />
+          <Button href={`/invoices/new?contract_id=${contract.id}`} variant="primary" size="md" icon={<FileText size={16} />}>
             Tạo hóa đơn tháng này
-          </Link>
+          </Button>
         </div>
         <div className="overflow-x-auto">
           <table className="min-w-full text-left text-sm">
@@ -753,16 +752,18 @@ function RefundModal({ contract, onClose, onConfirm }: { contract: any; onClose:
         </div>
         <div role="radiogroup" aria-label={`Cách tính ${item.name}`} className="mt-2 inline-flex rounded-lg border border-slate-200 p-0.5">
           {CHARGE_MODES.map((option) => (
-            <button
+            <Button
               key={option.value}
               type="button"
               role="radio"
               aria-checked={current === option.value}
+              size="sm"
+              variant={current === option.value ? "primary" : "ghost"}
               onClick={() => setModes((prev) => ({ ...prev, [item.key]: option.value }))}
-              className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${current === option.value ? "bg-blue-600 text-white" : "text-slate-600 hover:bg-slate-100"}`}
+              className="h-7 px-2.5"
             >
               {option.label}
-            </button>
+            </Button>
           ))}
         </div>
         {amount < 0 && <div className="mt-1 text-xs text-emerald-700">Hóa đơn tháng đã tính {formatMoney(item.invoiced)}, khoản này được trừ lại cho khách.</div>}
@@ -829,7 +830,7 @@ function RefundModal({ contract, onClose, onConfirm }: { contract: any; onClose:
                     <input type="checkbox" aria-label="Tính khoản này" checked={extra.checked} onChange={() => setExtras((prev) => prev.map((x) => x.id === extra.id ? { ...x, checked: !x.checked } : x))} className="h-4 w-4 accent-blue-600" />
                     <input id={`extra-name-${extra.id}`} className="input min-w-0 flex-1" placeholder="Tên khoản (vd: Sửa cửa, vệ sinh)" value={extra.name} onChange={(e) => setExtras((prev) => prev.map((x) => x.id === extra.id ? { ...x, name: e.target.value } : x))} />
                     <input id={`extra-amount-${extra.id}`} className="input w-32 text-right" type="number" min={0} placeholder="Số tiền" value={extra.amount} onChange={(e) => setExtras((prev) => prev.map((x) => x.id === extra.id ? { ...x, amount: e.target.value } : x))} />
-                    <button type="button" aria-label="Xóa khoản này" className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-red-600" onClick={() => setExtras((prev) => prev.filter((x) => x.id !== extra.id))}><X size={16} /></button>
+                    <Button type="button" variant="danger-ghost" size="sm" aria-label="Xóa khoản này" className="w-8 px-0 text-slate-400" onClick={() => setExtras((prev) => prev.filter((x) => x.id !== extra.id))}><X size={16} /></Button>
                   </div>
                 ))}
               </div>

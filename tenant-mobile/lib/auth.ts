@@ -75,7 +75,7 @@ export async function registerWithInvite(
  */
 export async function validateInviteCode(code: string): Promise<{ valid: boolean; tenantName?: string; message?: string }> {
   try {
-    const res = await apiGet<any>(`/tenant-auth/invite/${code}`);
+    const res = await apiGet<any>(`/tenant-auth/invite/${encodeURIComponent(code.trim())}`, { auth: false, retry: false });
     return res?.data ?? res;
   } catch (err: any) {
     return { valid: false, message: err.message || 'Lỗi kiểm tra mã mời' };
@@ -102,26 +102,43 @@ export async function checkAuthStatus(): Promise<AuthUser | null> {
       authProvider: 'PHONE',
     };
   } catch (error) {
-    if (error instanceof ApiClientError && ![400, 401, 403].includes(error.status)) {
-      throw error;
+    if (error instanceof ApiClientError && [400, 401, 403].includes(error.status)) {
+      return null;
     }
-    return null;
+    throw error;
   }
 }
 
 /**
- * Logout — clears tokens and deregisters FCM on backend.
+ * Logout — revokes tokens on backend, deregisters FCM, and clears local storage.
  */
 export async function logoutTenant(fcmToken?: string): Promise<void> {
   try {
+    const refreshToken = await getRefreshToken();
+    const tasks: Promise<unknown>[] = [
+      apiPost<any>(
+        '/tenant-auth/logout',
+        refreshToken ? { refreshToken } : {},
+        { retry: false }
+      ).catch(() => null),
+    ];
     if (fcmToken) {
-      await apiDelete<any>('/tenant/fcm/unregister');
+      tasks.push(apiDelete<any>('/tenant/fcm/unregister', { retry: false }).catch(() => null));
     }
+    await Promise.all(tasks);
   } catch {
-    // Silently ignore server unregister errors to guarantee local logout
+    // Silently ignore server logout errors to guarantee local logout
   } finally {
     await clearTokens();
   }
+}
+
+/**
+ * Self-service account deletion (App Store & Play Store requirement).
+ */
+export async function deleteMyTenantAccount(): Promise<void> {
+  await apiDelete<any>('/tenant-auth/me', { retry: false });
+  await clearTokens();
 }
 
 /**

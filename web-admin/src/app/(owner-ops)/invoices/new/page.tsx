@@ -11,7 +11,7 @@ import {
   currentPeriod,
   formatMoney,
   loadContract,
-  loadPreviousDebt,
+  loadMergeableDebts,
   previewInvoice,
   type InvoiceDraftLine,
   type InvoiceInputs,
@@ -75,11 +75,11 @@ export default function NewInvoicePage() {
   // draft no longer includes the amount, so it is read here to keep showing it.
   const previousDebtQuery = useQuery({
     queryKey: ["previous-debt", contract?.room_id, period.month, period.year],
-    queryFn: () => loadPreviousDebt(String(contract?.room_id), period.month, period.year),
+    queryFn: () => loadMergeableDebts(String(contract?.room_id), period.month, period.year),
     enabled: Boolean(contract?.room_id),
     staleTime: 30_000,
   });
-  const previousDebt = previousDebtQuery.data || 0;
+  const previousDebt = previousDebtQuery.data?.amount || 0;
 
   const inputs: InvoiceInputs | null = useMemo(() => {
     // Priced from the contract id alone, so the draft loads alongside the
@@ -117,6 +117,8 @@ export default function NewInvoicePage() {
     retry: false,
   });
   const draft = previewQuery.data;
+  // The draft lists what it really merges; before it loads, use the lookup.
+  const mergeSources = draft?.mergeSources ?? previousDebtQuery.data?.sources ?? [];
   const isStale = previewQuery.isFetching || inputs !== debouncedInputs;
   const previewError = previewQuery.error ? (previewQuery.error as Error).message : "";
 
@@ -253,16 +255,18 @@ export default function NewInvoicePage() {
               <span className="font-semibold">Dịch vụ (nước, rác, wifi…):</span>
               <div role="radiogroup" aria-label="Cách tính dịch vụ tháng đầu" className="inline-flex rounded-md border border-blue-200 bg-white p-0.5">
                 {[{ value: true, label: `Theo ngày ở (${proration.stayedDays}/${proration.daysInMonth})` }, { value: false, label: "Cả tháng" }].map((option) => (
-                  <button
+                  <Button
                     key={String(option.value)}
                     type="button"
                     role="radio"
                     aria-checked={prorateServices === option.value}
+                    size="sm"
+                    variant={prorateServices === option.value ? "primary" : "ghost"}
                     onClick={() => setProrateServices(option.value)}
-                    className={`rounded px-2 py-0.5 font-semibold ${prorateServices === option.value ? "bg-blue-600 text-white" : "text-blue-700 hover:bg-blue-50"}`}
+                    className="h-7 px-2.5"
                   >
                     {option.label}
-                  </button>
+                  </Button>
                 ))}
               </div>
             </div>
@@ -423,12 +427,21 @@ export default function NewInvoicePage() {
               />
               <span className="min-w-0">
                 <span className="block text-sm font-semibold text-amber-900">
-                  Cấn công nợ kỳ trước: {formatMoney(previousDebt)}
+                  Gộp nợ cũ vào hóa đơn này: {formatMoney(previousDebt)}
                 </span>
-                <span className="mt-0.5 block text-xs text-amber-700">
+                {mergeSources.length > 0 && (
+                  <span className="mt-1.5 flex flex-wrap gap-1.5">
+                    {mergeSources.map((m) => (
+                      <span key={m.id} className="rounded-full border border-amber-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+                        HĐ T{m.month}/{m.year} · {formatMoney(m.amount)}
+                      </span>
+                    ))}
+                  </span>
+                )}
+                <span className="mt-1 block text-xs text-amber-700">
                   {applyPreviousDebt
-                    ? "Khoản này được cộng vào hóa đơn tháng này để thu một lần."
-                    : "Bỏ tích: hóa đơn tháng này không cộng nợ, khoản cũ vẫn nằm ở hóa đơn kỳ trước để thu riêng."}
+                    ? "Khách quét một QR trả hết. Tiền về thì các hóa đơn cũ cũng tự chuyển sang “Đã thanh toán”."
+                    : "Bỏ tích: không gộp, các hóa đơn cũ giữ nguyên để thu riêng."}
                 </span>
               </span>
             </label>

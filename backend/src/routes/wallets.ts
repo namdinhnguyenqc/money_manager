@@ -108,9 +108,16 @@ walletsRoutes.patch("/:id", async (c) => {
   if (parsed.data.active !== undefined) updatePayload.active = parsed.data.active;
 
   const db = c.get("supabase");
-  const { data, error } = await db.from("wallets").update(updatePayload).eq("id", id).select("*").single();
+  const { data, error } = await db
+    .from("wallets")
+    .update(updatePayload)
+    .eq("id", id)
+    .eq("user_id", user.id)
+    .select("*")
+    .maybeSingle();
 
   if (error) return c.json({ error: error.message }, 400);
+  if (!data) return c.json({ error: "Wallet not found" }, 404);
   return c.json({ data });
 });
 
@@ -119,19 +126,30 @@ walletsRoutes.get("/:id/stats", async (c) => {
   const id = toId(c.req.param("id"));
   if (!id) return c.json({ error: "Invalid wallet id" }, 400);
 
-  const month = c.req.query("month");
-  const year = c.req.query("year");
-  const hasPeriod = Boolean(month && year);
-  const prefix = hasPeriod ? `${year}-${String(month).padStart(2, "0")}` : null;
+  const monthRaw = c.req.query("month");
+  const yearRaw = c.req.query("year");
+  const monthNum = monthRaw ? Number(monthRaw) : NaN;
+  const yearNum = yearRaw ? Number(yearRaw) : NaN;
+  const hasPeriod =
+    Number.isInteger(monthNum) &&
+    monthNum >= 1 &&
+    monthNum <= 12 &&
+    Number.isInteger(yearNum) &&
+    yearNum >= 2000 &&
+    yearNum <= 2100;
 
   const db = c.get("supabase");
+  const walletCheck = await db.from("wallets").select("id").eq("id", id).eq("user_id", user.id).maybeSingle();
+  if (walletCheck.error || !walletCheck.data) return c.json({ error: "Wallet not found" }, 404);
 
-  let incomeQuery = db.from("transactions").select("amount").eq("wallet_id", id).eq("type", "income");
-  let expenseQuery = db.from("transactions").select("amount").eq("wallet_id", id).eq("type", "expense");
+  let incomeQuery = db.from("transactions").select("amount").eq("user_id", user.id).eq("wallet_id", id).eq("type", "income");
+  let expenseQuery = db.from("transactions").select("amount").eq("user_id", user.id).eq("wallet_id", id).eq("type", "expense");
 
-  if (prefix) {
-    incomeQuery = incomeQuery.gte("date", `${prefix}-01`).lte("date", `${prefix}-31`);
-    expenseQuery = expenseQuery.gte("date", `${prefix}-01`).lte("date", `${prefix}-31`);
+  if (hasPeriod) {
+    const prefix = `${yearNum}-${String(monthNum).padStart(2, "0")}`;
+    const lastDay = String(new Date(yearNum, monthNum, 0).getDate()).padStart(2, "0");
+    incomeQuery = incomeQuery.gte("date", `${prefix}-01`).lte("date", `${prefix}-${lastDay}`);
+    expenseQuery = expenseQuery.gte("date", `${prefix}-01`).lte("date", `${prefix}-${lastDay}`);
   }
 
   const [incomeRes, expenseRes] = await Promise.all([incomeQuery, expenseQuery]);
@@ -154,10 +172,14 @@ walletsRoutes.delete("/:id", async (c) => {
   const walletCheck = await db.from("wallets").select("id").eq("id", id).eq("user_id", user.id).single();
   if (walletCheck.error || !walletCheck.data) return c.json({ error: "Wallet not found" }, 404);
 
-  const txCheck = await db.from("transactions").select("id", { count: 'exact', head: true }).eq("wallet_id", id);
+  const txCheck = await db
+    .from("transactions")
+    .select("id", { count: "exact", head: true })
+    .eq("user_id", user.id)
+    .eq("wallet_id", id);
   if (txCheck.count && txCheck.count > 0) return c.json({ error: "Cannot delete wallet with existing transactions" }, 400);
 
-  const { error } = await db.from("wallets").delete().eq("id", id);
+  const { error } = await db.from("wallets").delete().eq("id", id).eq("user_id", user.id);
   if (error) return c.json({ error: error.message }, 400);
   return c.json({ ok: true });
 });

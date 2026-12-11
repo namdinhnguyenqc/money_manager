@@ -1,5 +1,6 @@
 "use client";
 import React, { useState } from 'react'
+import Button from '@/components/ui/Button'
 
 type Props = {
   onSubmit: (payload: any) => void | Promise<void>
@@ -48,9 +49,9 @@ export default function LeadForm({ onSubmit, title = 'Submit Lead', submitLabel 
       </div>
       <textarea className="mt-2 w-full rounded-[8px] border border-slate-300 px-3 py-2.5 text-sm outline-none transition focus:border-blue-500" placeholder="Nội dung quan tâm" value={message} onChange={e=>setMessage(e.target.value)} rows={4} />
       {error && <div className="mt-2 text-sm text-red-600">{error}</div>}
-      <button className="mt-3 inline-flex rounded-[8px] bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-60" type="submit" disabled={submitting}>
+      <Button className="mt-3" variant="primary" size="md" type="submit" loading={submitting} disabled={submitting}>
         {submitting ? 'Đang gửi...' : submitLabel}
-      </button>
+      </Button>
     </form>
   )
 }

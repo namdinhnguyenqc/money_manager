@@ -84,7 +84,13 @@ export default function InvoiceDetailScreen() {
   const outstanding = Math.max(0, total - paid);
   // A bill whose remainder moved to the next invoice can end at 0 ₫ and is settled.
   const settled = outstanding <= 0 && (total > 0 || Number(invoice.carried_forward_amount || 0) > 0 || String(invoice.status || '').toLowerCase() === 'paid');
-  const status = settled ? 'paid' : paid > 0 ? 'partial' : 'sent';
+  // Gộp hóa đơn: merged into a later bill (pay that bill's QR), or took over earlier ones.
+  const mergedInto = invoice.mergedInto ?? null;
+  const mergedFrom: any[] = invoice.mergedFrom ?? [];
+  const payVia = invoice.paymentInvoice ?? null;
+  const status = mergedInto
+    ? (mergedInto.state === 'paid' ? 'paid' : 'merged')
+    : settled ? 'paid' : paid > 0 ? 'partial' : 'sent';
   const items = invoice.items || [];
   // Account, amount and QR are resolved by the server: the same as the owner's
   // invoice screen and Zalo message, and none once nothing is left to pay.
@@ -96,8 +102,10 @@ export default function InvoiceDetailScreen() {
   const accountNo = payment?.account?.accountNo ?? (channel?.account_no || channel?.accountNo || '');
   const accountName = payment?.account?.accountName ?? (channel?.account_name || channel?.accountName || '');
   const previousDebt = Number(invoice.previous_debt || 0);
-  const currentPayable = Math.max(0, total - previousDebt);
-  const depositReturn = 0;
+  const previousCredit = Number(invoice.previous_credit || 0);
+  const carriedForward = Number(invoice.carried_forward_amount || 0);
+  const currentPayable = Math.max(0, total - previousDebt + previousCredit);
+  const hasBankTransferInfo = Boolean(bankId && accountNo);
 
   const qrUrl: string | null = payment
     ? payment.qrUrl
@@ -116,6 +124,7 @@ export default function InvoiceDetailScreen() {
       detail: item.detail || '',
       amount: Number(item.amount || 0),
     })),
+    ...mergedFrom.map((m: any) => ({ name: 'Nợ cũ', detail: `Gộp từ HĐ T${m.month}/${m.year}`, amount: Number(m.amount || 0) })),
   ];
 
   const copyToClipboard = async (text: string, label: string) => {
@@ -186,7 +195,9 @@ export default function InvoiceDetailScreen() {
               <View style={styles.recipientCell}>
                 <Text style={styles.recipientLabel}>Trạng thái:</Text>
                 <Text style={[styles.statusText, status === 'paid' && styles.statusPaid]}>
-                  {status === 'paid' ? 'Đã thanh toán' : status === 'partial' ? 'Còn thiếu' : 'Chưa thanh toán'}
+                  {status === 'merged'
+                    ? `Đã gộp vào HĐ T${mergedInto?.month}/${mergedInto?.year}`
+                    : status === 'paid' ? 'Đã thanh toán' : status === 'partial' ? 'Còn thiếu' : 'Chưa thanh toán'}
                 </Text>
               </View>
             </View>
@@ -217,15 +228,25 @@ export default function InvoiceDetailScreen() {
             <View style={styles.paymentSection}>
               <View style={styles.paymentLeft}>
                 <Text style={styles.paymentTitle}>Phần Thanh toán:</Text>
-                <PaymentLine label="Số tiền còn nợ tháng trước:" value={formatMoney(previousDebt)} />
+                {previousDebt > 0 && (
+                  <PaymentLine label="Số tiền còn nợ tháng trước:" value={formatMoney(previousDebt)} />
+                )}
+                {previousCredit > 0 && (
+                  <PaymentLine label="Dư có tháng trước (khấu trừ):" value={`-${formatMoney(previousCredit)}`} />
+                )}
                 <PaymentLine label="Phải trả tháng này:" value={formatMoney(currentPayable)} />
-                <PaymentLine label="Trả cọc:" value={formatMoney(depositReturn)} />
+                {paid > 0 && (
+                  <PaymentLine label="Đã thanh toán:" value={formatMoney(paid)} />
+                )}
+                {carriedForward > 0 && (
+                  <PaymentLine label="Đã chuyển sang kỳ sau:" value={formatMoney(carriedForward)} />
+                )}
                 <View style={styles.payableLine}>
                   <Text style={styles.payableLabel}>Thành tiền phải trả:</Text>
                   <Text style={styles.payableValue}>{formatMoney(outstanding)}</Text>
                 </View>
 
-                {channel ? (
+                {hasBankTransferInfo ? (
                   <View style={styles.bankLines}>
                     <TouchableOpacity onPress={() => copyToClipboard(paymentCode, 'mã QR chuyển khoản')}>
                       <Text style={styles.bankText}>Mã QR Code: <Text style={styles.bankStrong}>{paymentCode || '-'}</Text></Text>
@@ -247,13 +268,46 @@ export default function InvoiceDetailScreen() {
                 ) : (
                   <View style={styles.receiptQrPlaceholder}>
                     <Ionicons name="qr-code-outline" size={30} color={Colors.textMuted} />
-                    <Text style={styles.qrPlaceholderText}>Chưa có QR</Text>
+                    <Text style={styles.qrPlaceholderText}>{status === 'paid' ? 'Đã thanh toán' : 'Chưa có QR'}</Text>
                   </View>
                 )}
+                {payVia && qrUrl ? (
+                  <Text style={styles.qrViaText}>QR của HĐ T{payVia.month}/{payVia.year}</Text>
+                ) : null}
               </View>
             </View>
           </Card>
         </View>
+
+        {mergedInto && (
+          <Card style={styles.mergeCard}>
+            <Text style={styles.mergeTitle}>
+              {mergedInto.state === 'paid'
+                ? `Đã thanh toán qua hóa đơn T${mergedInto.month}/${mergedInto.year}`
+                : `Khoản ${formatMoney(mergedInto.amount)} của hóa đơn này đã được gộp vào hóa đơn T${mergedInto.month}/${mergedInto.year}`}
+            </Text>
+            {mergedInto.state !== 'paid' && (
+              <Text style={styles.mergeText}>
+                Bạn chỉ cần quét mã QR ở trên (cũng là QR của hóa đơn T{mergedInto.payVia?.month}/{mergedInto.payVia?.year}) để trả một lần cho cả hai hóa đơn.
+              </Text>
+            )}
+            <TouchableOpacity onPress={() => router.push(`/invoice/${mergedInto.payVia?.id ?? mergedInto.id}`)}>
+              <Text style={styles.mergeLink}>Xem hóa đơn T{mergedInto.payVia?.month ?? mergedInto.month}/{mergedInto.payVia?.year ?? mergedInto.year}</Text>
+            </TouchableOpacity>
+          </Card>
+        )}
+        {mergedFrom.length > 0 && (
+          <Card style={styles.mergeCard}>
+            <Text style={styles.mergeTitle}>Hóa đơn này đã gộp nợ cũ</Text>
+            <Text style={styles.mergeText}>Một lần chuyển khoản trả hết. Khi tiền về, các hóa đơn dưới đây cũng được tính là đã thanh toán.</Text>
+            {mergedFrom.map((m: any) => (
+              <TouchableOpacity key={m.id} style={styles.mergeRow} onPress={() => router.push(`/invoice/${m.id}`)}>
+                <Text style={styles.mergeLink}>Hóa đơn T{m.month}/{m.year}</Text>
+                <Text style={styles.mergeAmount}>{formatMoney(m.amount)} · {m.state === 'paid' ? 'Đã trả' : m.state === 'partial' ? 'Trả một phần' : 'Chờ trả'}</Text>
+              </TouchableOpacity>
+            ))}
+          </Card>
+        )}
 
         {/* Actions */}
         <View style={styles.actions}>
@@ -283,6 +337,13 @@ function PaymentLine({ label, value }: { label: string; value: string }) {
 }
 
 const styles = StyleSheet.create({
+  mergeCard: { padding: 14, borderRadius: 10, borderWidth: 1, borderColor: '#BFDBFE', backgroundColor: '#F5F9FF', gap: 6 },
+  mergeTitle: { fontSize: 13, fontFamily: Typography.fontFamily.bold, color: '#111827' },
+  mergeText: { fontSize: 12, lineHeight: 17, fontFamily: Typography.fontFamily.medium, color: '#475569' },
+  mergeLink: { fontSize: 13, fontFamily: Typography.fontFamily.bold, color: '#2563EB' },
+  mergeRow: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 6 },
+  mergeAmount: { fontSize: 12, fontFamily: Typography.fontFamily.semibold, color: '#334155' },
+  qrViaText: { marginTop: 4, maxWidth: 140, textAlign: 'center', fontSize: 10, fontFamily: Typography.fontFamily.semibold, color: '#2563EB' },
   container: { flex: 1, backgroundColor: Colors.background },
   scroll: { padding: 12, paddingBottom: 40, gap: 12 },
   paperCard: { padding: 14, borderRadius: 8, backgroundColor: '#FFFEFB' },

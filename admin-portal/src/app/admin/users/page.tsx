@@ -7,6 +7,8 @@ import ConfirmDialog from "@/components/ConfirmDialog";
 import Button from "@/components/ui/Button";
 import { buttonSizes, buttonVariants } from "@/components/ui/design-tokens";
 import { API_URL } from "@/lib/api";
+import { authFetch } from "@/utils/authFetch";
+import { getStoredAccessToken } from "@/utils/session";
 import { translateUserRole, translateUserStatus } from "@/utils/translate";
 
 type User = {
@@ -61,10 +63,7 @@ export default function UsersPage() {
     setLoading(true);
     setError(null);
     try {
-      const token = getToken();
-      const res = await fetch(`${API_URL}/admin/users?page=${page}&limit=${limit}`, {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-      });
+      const res = await authFetch(`${API_URL}/admin/users?page=${page}&limit=${limit}`);
       if (!res.ok) throw new Error("Không thể tải danh sách người dùng.");
       const data = await res.json();
       const rows = data.data || [];
@@ -102,8 +101,7 @@ export default function UsersPage() {
   };
 
   const handleConfirm = async () => {
-    const token = getToken();
-    if (!token || !pendingAction) {
+    if (!getStoredAccessToken() || !pendingAction) {
       setConfirmOpen(false);
       setPendingAction(null);
       return;
@@ -112,27 +110,18 @@ export default function UsersPage() {
     try {
       let res: Response | null = null;
       if (pendingAction.action === "status") {
-        res = await fetch(`${API_URL}/admin/users/${pendingAction.id}/status`, {
+        res = await authFetch(`${API_URL}/admin/users/${encodeURIComponent(pendingAction.id)}/status`, {
           method: "PATCH",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
-          },
           body: JSON.stringify({ status: pendingAction.value }),
         });
       } else if (pendingAction.action === "role") {
-        res = await fetch(`${API_URL}/admin/users/${pendingAction.id}/role`, {
+        res = await authFetch(`${API_URL}/admin/users/${encodeURIComponent(pendingAction.id)}/role`, {
           method: "PATCH",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
-          },
           body: JSON.stringify({ role: pendingAction.value }),
         });
       } else if (pendingAction.action === "delete") {
-        res = await fetch(`${API_URL}/admin/users/${pendingAction.id}`, {
+        res = await authFetch(`${API_URL}/admin/users/${encodeURIComponent(pendingAction.id)}`, {
           method: "DELETE",
-          headers: { Authorization: `Bearer ${token}` },
         });
       }
 

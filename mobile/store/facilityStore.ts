@@ -6,26 +6,26 @@
 
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
-import * as SecureStore from 'expo-secure-store';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { apiGet } from '@/lib/api';
 
-// ─── Custom SecureStore Adapter for Zustand Persist ───
-const secureStorage = {
+// Use AsyncStorage for non-secret facility lists (SecureStore has a strict 2KB limit).
+const facilityStorage = {
   getItem: async (name: string): Promise<string | null> => {
     try {
-      return (await SecureStore.getItemAsync(name)) || null;
+      return (await AsyncStorage.getItem(name)) || null;
     } catch {
       return null;
     }
   },
   setItem: async (name: string, value: string): Promise<void> => {
     try {
-      await SecureStore.setItemAsync(name, value);
+      await AsyncStorage.setItem(name, value);
     } catch {}
   },
   removeItem: async (name: string): Promise<void> => {
     try {
-      await SecureStore.deleteItemAsync(name);
+      await AsyncStorage.removeItem(name);
     } catch {}
   },
 };
@@ -150,12 +150,21 @@ export const useFacilityStore = create<FacilityState>()(
             rooms: roomsData,
           };
 
-          // Cache individual rooms in room cache
-          roomsData.forEach((room: any) => {
-            get().setRoomDetail(room.id, room);
+          // Batch-update all rooms + facility detail in a single Zustand set()
+          set((prev) => {
+            const nextRooms = { ...prev.rooms };
+            for (const room of roomsData) {
+              nextRooms[room.id] = room;
+            }
+            return {
+              rooms: nextRooms,
+              facilityDetails: {
+                ...prev.facilityDetails,
+                [facilityId]: detailedFacility,
+              },
+              lastUpdated: Date.now(),
+            };
           });
-
-          get().setFacilityDetail(facilityId, detailedFacility);
           return detailedFacility;
         } catch (error) {
           if (cached) {
@@ -190,8 +199,8 @@ export const useFacilityStore = create<FacilityState>()(
       },
     }),
     {
-      name: 'trocare_facility_cache_v2',
-      storage: createJSONStorage(() => secureStorage),
+      name: 'trocare_facility_cache_v3',
+      storage: createJSONStorage(() => facilityStorage),
       // SecureStore is reserved for small sensitive values. Do not persist room
       // payloads here; they can exceed its safe value size and are refetched.
       partialize: (state) => ({

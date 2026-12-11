@@ -165,21 +165,21 @@ export default function BulkInvoiceScreen() {
       setBillingStates(initialState);
       setSelectedRoomIds(newSelectedRoomIds);
 
-      // Load contract details and previous readings for each room in parallel
-      await Promise.all(
-        pending.map(async (room) => {
-          try {
-            const [contractData, readings] = await Promise.all([
-              loadContract(room.contract_id!, requestOptions),
-              loadLatestMeterReadings(room.id, requestOptions),
-            ]);
-
-            setBillingStates((prev) => {
-              if (!prev[room.id]) return prev;
+      // Load contract details and previous readings in bounded batches (4 rooms at a time)
+      // and commit one merged state update per batch to avoid a 2xN request & re-render storm.
+      const BATCH_SIZE = 4;
+      for (let i = 0; i < pending.length; i += BATCH_SIZE) {
+        const slice = pending.slice(i, i + BATCH_SIZE);
+        const batchUpdates = await Promise.all(
+          slice.map(async (room) => {
+            try {
+              const [contractData, readings] = await Promise.all([
+                loadContract(room.contract_id!, requestOptions),
+                loadLatestMeterReadings(room.id, requestOptions),
+              ]);
               return {
-                ...prev,
-                [room.id]: {
-                  ...prev[room.id],
+                roomId: room.id,
+                patch: {
                   contract: contractData || undefined,
                   elecOld: Number(readings.elec_old || 0),
                   waterOld: Number(readings.water_old || 0),
@@ -187,22 +187,22 @@ export default function BulkInvoiceScreen() {
                   loading: false,
                 },
               };
-            });
-          } catch (e) {
-            setBillingStates((prev) => {
-              if (!prev[room.id]) return prev;
+            } catch {
               return {
-                ...prev,
-                [room.id]: {
-                  ...prev[room.id],
-                  error: 'Không tải được dịch vụ',
-                  loading: false,
-                },
+                roomId: room.id,
+                patch: { error: 'Không tải được dịch vụ', loading: false },
               };
-            });
+            }
+          }),
+        );
+        setBillingStates((prev) => {
+          const next = { ...prev };
+          for (const item of batchUpdates) {
+            if (next[item.roomId]) next[item.roomId] = { ...next[item.roomId], ...item.patch };
           }
-        })
-      );
+          return next;
+        });
+      }
     } catch (e: any) {
       showToast(e?.message || 'Lỗi tải danh sách lập hóa đơn.', 'error', 'Không tải được dữ liệu');
     } finally {
@@ -213,19 +213,10 @@ export default function BulkInvoiceScreen() {
   }, [period.month, period.year, draftKey, router, showToast]);
 
   useFocusEffect(useCallback(() => {
-    void initData(true);
+    if (!hasLoadedRef.current) {
+      void initData(true);
+    }
   }, [initData]));
-
-  useEffect(() => {
-    let previousState = AppState.currentState;
-    const subscription = AppState.addEventListener('change', (nextState) => {
-      if (previousState !== 'active' && nextState === 'active') {
-        void initData(true);
-      }
-      previousState = nextState;
-    });
-    return () => subscription.remove();
-  }, [initData]);
 
   const onRefresh = () => {
     setRefreshing(true);
@@ -315,6 +306,13 @@ export default function BulkInvoiceScreen() {
     });
   };
 
+  const parseDecimalReading = (raw: string): number | null => {
+    const cleaned = raw.trim().replace(',', '.');
+    if (!cleaned) return null;
+    const parsed = Number(cleaned);
+    return Number.isFinite(parsed) ? parsed : null;
+  };
+
   // Every room's invoice is priced by the server (/invoices/preview-bulk) and
   // bulk create bills exactly that draft; this screen only collects readings.
   const inputsFor = useCallback((state: RoomBillingState): InvoiceInputs | null => {
@@ -324,8 +322,8 @@ export default function BulkInvoiceScreen() {
       contractId: String(state.contract.id),
       month: period.month,
       year: period.year,
-      elecNew: state.elecNew ? Number(state.elecNew) : null,
-      waterNew: state.waterNew ? Number(state.waterNew) : null,
+      elecNew: parseDecimalReading(state.elecNew),
+      waterNew: parseDecimalReading(state.waterNew),
     };
   }, [period.month, period.year]);
 
@@ -603,8 +601,20 @@ export default function BulkInvoiceScreen() {
           filteredStates.map((state) => {
             const isChecked = selectedRoomIds.has(state.room.id);
             const services = state.contract?.applied_services_snapshot || [];
-            const hasElec = services.some((s) => s.name.toLowerCase().includes('điện'));
-            const hasWater = services.some((s) => s.name.toLowerCase().includes('nước'));
+            const isMeteredService = (s: any) => {
+              const t = String(s.type || '').toLowerCase();
+              return t === 'meter' || t === 'metered';
+            };
+            const hasElec = services.some((s: any) => {
+              const cat = String(s.category || '').toLowerCase();
+              const name = String(s.name || '').toLowerCase();
+              return (cat === 'electricity' || name.includes('điện') || name.includes('dien') || name.includes('electric')) && (!s.type || isMeteredService(s));
+            });
+            const hasWater = services.some((s: any) => {
+              const cat = String(s.category || '').toLowerCase();
+              const name = String(s.name || '').toLowerCase();
+              return (cat === 'water' || name.includes('nước') || name.includes('nuoc') || name.includes('water')) && (!s.type || isMeteredService(s));
+            });
 
             return (
               <View
@@ -668,7 +678,7 @@ export default function BulkInvoiceScreen() {
                     ) : null}
                     {(drafts[state.room.id]?.draft?.previousDebt ?? 0) > 0 ? (
                       <Text style={{ color: Colors.textSecondary, fontSize: 12, marginTop: 6 }}>
-                        Gồm nợ kỳ trước {formatMoney(drafts[state.room.id]?.draft?.previousDebt)}
+                        Gộp nợ {drafts[state.room.id]?.draft?.mergeSources?.map((m) => `T${m.month}`).join(', ') || 'kỳ trước'}: {formatMoney(drafts[state.room.id]?.draft?.previousDebt)}
                       </Text>
                     ) : null}
 

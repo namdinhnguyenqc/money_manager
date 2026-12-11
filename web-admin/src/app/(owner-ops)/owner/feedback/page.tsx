@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import Image from "next/image";
 import { 
   AlertCircle,
   HelpCircle, 
@@ -8,7 +9,6 @@ import {
   RefreshCw, 
   Send, 
   MessageSquare, 
-  ChevronRight, 
   Image as ImageIcon,
   CheckCircle,
   XCircle,
@@ -16,7 +16,6 @@ import {
   ExternalLink,
   X
 } from "lucide-react";
-import { motion, AnimatePresence } from "framer-motion";
 import { apiGet, apiPost } from "@/utils/apiClient";
 import PageHeader from "@/components/ui/PageHeader";
 import Button from "@/components/ui/Button";
@@ -374,15 +373,14 @@ export default function OwnerFeedbackPage() {
       )}
 
       {/* CREATE REPORT MODAL */}
-      <AnimatePresence>
-        {showCreateModal && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-sm">
-            <motion.div 
-              initial={{ scale: 0.95, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.95, opacity: 0 }}
-              className="bg-white rounded-xl w-full max-w-lg overflow-hidden border border-slate-200 shadow-2xl flex flex-col max-h-[90vh]"
-            >
+      {showCreateModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Tạo báo cáo lỗi / Góp ý"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-sm animate-fade-in"
+        >
+          <div className="bg-white rounded-xl w-full max-w-lg overflow-hidden border border-slate-200 shadow-2xl flex flex-col max-h-[90vh]">
               <div className="p-6 border-b border-slate-100 flex items-center justify-between">
                 <div>
                   <h3 className="text-lg font-black text-slate-900 tracking-tight">Tạo báo cáo lỗi / Góp ý</h3>
@@ -479,7 +477,7 @@ export default function OwnerFeedbackPage() {
                   <div className="flex flex-wrap gap-2.5 items-center">
                     {attachments.map((att, idx) => (
                       <div key={idx} className="relative w-16 h-16 rounded-xl overflow-hidden border border-slate-200">
-                        <img src={att.fileUrl} alt="Preview" className="w-full h-full object-cover" />
+                        <Image src={att.fileUrl} alt="Preview" width={64} height={64} unoptimized className="w-full h-full object-cover" />
                         <Button type="button" variant="danger-ghost" size="sm" aria-label="Gỡ ảnh" className="absolute right-0 top-0 h-5 w-5 min-h-0 rounded-bl-lg p-0" onClick={() => setAttachments(prev => prev.filter((_, i) => i !== idx))}><X size={11} /></Button>
                       </div>
                     ))}
@@ -501,22 +499,19 @@ export default function OwnerFeedbackPage() {
                   </Button>
                 </div>
               </form>
-            </motion.div>
           </div>
-        )}
-      </AnimatePresence>
+        </div>
+      )}
 
       {/* DETAIL WORKFLOW MODAL */}
-      <AnimatePresence>
-        {selectedReport && (
-          <div className="fixed inset-0 z-50 flex items-center justify-end p-0 bg-slate-900/30 backdrop-blur-xs">
-            <motion.div 
-              initial={{ x: "100%" }}
-              animate={{ x: 0 }}
-              exit={{ x: "100%" }}
-              transition={{ type: "spring", stiffness: 300, damping: 30 }}
-              className="bg-white h-screen w-full max-w-xl border-l border-slate-200 shadow-2xl flex flex-col"
-            >
+      {selectedReport && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Chi tiết báo cáo"
+          className="fixed inset-0 z-50 flex items-center justify-end p-0 bg-slate-900/30 backdrop-blur-xs animate-fade-in"
+        >
+          <div className="bg-white h-screen w-full max-w-xl border-l border-slate-200 shadow-2xl flex flex-col">
               {/* Header */}
               <div className="p-6 border-b border-slate-100 bg-slate-50/50 flex items-center justify-between">
                 <div>
@@ -563,7 +558,7 @@ export default function OwnerFeedbackPage() {
                       <div className="flex flex-wrap gap-2 mt-2">
                         {selectedReport.attachments.map((att) => (
                           <a href={att.file_url} target="_blank" rel="noopener noreferrer" key={att.id} className="w-16 h-16 rounded-xl overflow-hidden border border-slate-200/60 hover:opacity-80 transition-opacity">
-                            <img src={att.file_url} alt="Attachment" className="w-full h-full object-cover" />
+                            <Image src={att.file_url} alt="Attachment" width={64} height={64} unoptimized className="w-full h-full object-cover" />
                           </a>
                         ))}
                       </div>
@@ -652,7 +647,7 @@ export default function OwnerFeedbackPage() {
                           >
                             <div className="w-8 h-8 rounded-full bg-slate-200 flex items-center justify-center shrink-0 overflow-hidden border border-slate-100 shadow-xs">
                               {cmt.senderAvatar ? (
-                                <img src={cmt.senderAvatar} alt="avatar" className="w-full h-full object-cover" />
+                                <Image src={cmt.senderAvatar} alt="avatar" width={32} height={32} unoptimized className="w-full h-full object-cover" />
                               ) : (
                                 <span className="text-xs font-bold text-slate-500 uppercase">
                                   {cmt.senderName.slice(0, 1)}
@@ -708,10 +703,9 @@ export default function OwnerFeedbackPage() {
                   </Button>
                 </form>
               )}
-            </motion.div>
           </div>
-        )}
-      </AnimatePresence>
+        </div>
+      )}
       {confirmCloseReport && (
         <ConfirmDialog
           title="Đóng báo cáo?"

@@ -2,6 +2,7 @@
 
 import React from "react";
 import { Plus, Trash2 } from "lucide-react";
+import Button from "@/components/ui/Button";
 
 type FacilityBlocksFieldProps = {
   value: string[];
@@ -38,14 +39,16 @@ export default function FacilityBlocksField({ value, onChange, dense = false }: 
             Bỏ qua nếu cơ sở không cần phân dãy. Bạn luôn có thể thêm hoặc chuyển phòng vào dãy sau này.
           </p>
         </div>
-        <button
+        <Button
           type="button"
+          variant="outline"
+          size="sm"
+          icon={<Plus size={15} />}
           onClick={add}
-          className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm font-semibold text-blue-700 hover:bg-blue-100"
+          className="shrink-0 border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100"
         >
-          <Plus size={16} />
           Thêm dãy
-        </button>
+        </Button>
       </div>
 
       {value.length > 0 ? (
