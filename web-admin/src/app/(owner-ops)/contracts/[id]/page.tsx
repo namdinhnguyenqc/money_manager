@@ -105,7 +105,12 @@ export default function ContractDetailPage() {
             <Info label="Phòng" value={contract.room_name} />
             <Info label="Thời hạn" value={`${contract.start_date || "-"} → ${contract.end_date || "-"}`} />
             <Info label="Tiền thuê/tháng" value={formatMoney(contract.rent_amount)} />
-            <Info label="Tiền cọc" value={formatMoney(contract.deposit_amount)} />
+            <Info
+              label="Tiền cọc"
+              value={contract.deposit_mismatch
+                ? `${formatMoney(contract.deposit_amount)} (theo sổ cọc; hợp đồng ghi ${formatMoney(contract.contract_deposit)})`
+                : formatMoney(contract.deposit_amount)}
+            />
             <Info label="Ngày thu" value={`Ngày ${contract.billing_day || 5} hàng tháng`} />
             <Info label="Số người ở" value={contract.occupant_count ?? "-"} />
           </div>
@@ -842,6 +847,11 @@ function RefundModal({ contract, onClose, onConfirm }: { contract: any; onClose:
             <div className="rounded-xl border border-slate-200 p-4 text-sm">
               <div className="flex justify-between py-1"><span className="text-slate-600">Tổng chi phí</span><span className="font-semibold tabular-nums">{formatMoney(totalCharges)}</span></div>
               <div className="flex justify-between py-1"><span className="text-slate-600">Tiền cọc đang giữ</span><span className="font-semibold tabular-nums">− {formatMoney(deposit)}</span></div>
+              {preview?.depositMismatch && (
+                <p className="pb-1 text-xs text-amber-700">
+                  Theo sổ Tiền cọc (tiền thực thu). Hợp đồng đang ghi {formatMoney(preview.contractDeposit)}, sẽ được cập nhật theo số này khi trả phòng.
+                </p>
+              )}
               <div className={`mt-2 flex items-center justify-between rounded-lg px-3 py-3 text-base font-bold ${refundToTenant > 0 ? "bg-amber-50 text-amber-900" : tenantPays > 0 ? "bg-emerald-50 text-emerald-800" : "bg-slate-100 text-slate-700"}`}>
                 <span>{refundToTenant > 0 ? "Bạn hoàn lại cho khách" : tenantPays > 0 ? "Khách trả thêm cho bạn" : "Hai bên không phải trả thêm"}</span>
                 {!(refundToTenant === 0 && tenantPays === 0) && <span className="tabular-nums">{formatMoney(refundToTenant || tenantPays)}</span>}

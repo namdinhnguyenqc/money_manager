@@ -9,6 +9,7 @@ import { updateWalletBalance } from "../utils/wallet.js";
 import { summarizeRoomInvoices, buildAppliedServicesSnapshot, applyDuePriceChanges, forgetDuePriceCheck, vnToday, syncActiveContractSnapshots, refreshActiveContractSnapshot, refreshContractSnapshots } from "../utils/billing.js";
 import { env } from "../config/env.js";
 import { buildCheckoutPreview } from "../utils/checkoutSettlement.js";
+import { heldDeposit, loadHeldDeposits, setContractDepositInLedger, syncContractDepositFromLedger, type HeldDeposit } from "../utils/contractDeposit.js";
 import { generateDepositPaymentCode } from "../utils/paymentCodes.js";
 import { buildDepositPayment, publicAccountFields, resolvePaymentAccount } from "../utils/paymentAccount.js";
 import { applyDepositPayment } from "../services/depositPayments.js";
@@ -16,6 +17,23 @@ import { applyDepositPayment } from "../services/depositPayments.js";
 
 const formatMoney = (value: number) => 
   new Intl.NumberFormat("vi-VN").format(Math.round(value)) + " ₫";
+
+
+/**
+ * Deposit fields every contract response carries. A running contract shows the
+ * deposit the ledger says is held (what move-out refunds); an ended one keeps
+ * the figure it ended with.
+ */
+const depositFields = (contract: any, held?: HeldDeposit) => {
+  const live = String(contract.status || "") === "active" && held;
+  const amount = live ? held!.held : Number(contract.deposit || 0);
+  return {
+    deposit: amount,
+    deposit_amount: amount,
+    contract_deposit: Number(contract.deposit || 0),
+    deposit_mismatch: Boolean(live && held!.mismatch),
+  };
+};
 
 const rentalRoutes = new Hono<AppEnv>();
 
@@ -268,7 +286,7 @@ rentalRoutes.get("/rooms", async (c) => {
     roomsQuery = roomsQuery.eq("boarding_house_id", buildingId);
   }
 
-  const [roomsRes, contractsRes, tenantsRes, reservationsRes, invoicesRes, carriedDebtRes] = await Promise.all([
+  const [roomsRes, contractsRes, tenantsRes, reservationsRes, invoicesRes, carriedDebtRes, contractDepositsRes] = await Promise.all([
     roomsQuery,
     db.from("contracts").select("*").eq("user_id", user.id).eq("status", "active"),
     db.from("tenants").select("*").eq("user_id", user.id),
@@ -294,6 +312,12 @@ rentalRoutes.get("/rooms", async (c) => {
       .select("previous_debt_source_invoice_id")
       .eq("user_id", user.id)
       .not("previous_debt_source_invoice_id", "is", null),
+    // Deposit ledger of the running contracts: the deposit each one really holds.
+    db.from("deposits")
+      .select("id,contract_id,type,status,amount,paid_amount,created_at")
+      .eq("user_id", user.id)
+      .eq("type", "contract")
+      .not("contract_id", "is", null),
   ]);
 
   if (roomsRes.error) return c.json({ error: roomsRes.error.message }, 500);
@@ -347,7 +371,7 @@ rentalRoutes.get("/rooms", async (c) => {
       return {
         ...baseRoom,
         contractId: contract.id, contract_id: contract.id,
-        deposit: contract.deposit,
+        deposit: heldDeposit(contract, (contractDepositsRes.data ?? []).filter((row: any) => String(row.contract_id) === String(contract.id))).held,
         startDate: contract.start_date, start_date: contract.start_date,
         endDate: contract.end_date, end_date: contract.end_date,
         tenantId: tenant?.id ?? null, tenant_id: tenant?.id ?? null,
@@ -922,6 +946,9 @@ rentalRoutes.patch("/deposits/:id", async (c) => {
     .single();
 
   if (error) return c.json({ error: error.message }, 400);
+
+  // A contract's deposit row changed: the contract shows what is really held.
+  await syncContractDepositFromLedger(db, user.id, data?.contract_id);
 
   // If cancelled or refunded, and there's no active contract, set room back to vacant
   if (status && ["cancelled", "refunded"].includes(status)) {
@@ -1738,13 +1765,14 @@ rentalRoutes.get("/contracts", async (c) => {
   const roomIds = [...new Set(contracts.map((contract) => contract.room_id).filter(Boolean))];
   const tenantIds = [...new Set(contracts.map((contract) => contract.tenant_id).filter(Boolean))];
 
-  const [roomsRes, tenantsRes] = await Promise.all([
+  const [roomsRes, tenantsRes, heldDeposits] = await Promise.all([
     roomIds.length > 0
       ? db.from("rooms").select("*").eq("user_id", user.id).in("id", roomIds)
       : Promise.resolve({ data: [], error: null }),
     tenantIds.length > 0
       ? db.from("tenants").select("*").eq("user_id", user.id).in("id", tenantIds)
       : Promise.resolve({ data: [], error: null }),
+    loadHeldDeposits(db, user.id, contracts.filter((contract) => contract.status === "active")),
   ]);
 
   if (roomsRes.error) return c.json({ error: roomsRes.error.message }, 500);
@@ -1758,7 +1786,7 @@ rentalRoutes.get("/contracts", async (c) => {
     const tenant = tenants.find((x) => String(x.id) === String(contract.tenant_id));
     return {
       ...contract,
-      deposit_amount: contract.deposit,
+      ...depositFields(contract, heldDeposits.get(String(contract.id))),
       startDate: contract.start_date,
       endDate: contract.end_date,
       billingDay: contract.billing_day,
@@ -1813,7 +1841,10 @@ rentalRoutes.get("/contracts/active", async (c) => {
   const activeContracts = Array.from(uniqueContractsMap.values());
   // Invoice screens in installed app versions price from this snapshot, so it
   // must carry the owner's current service prices.
-  await refreshContractSnapshots(db, user.id, activeContracts, rooms);
+  const [, heldDeposits] = await Promise.all([
+    refreshContractSnapshots(db, user.id, activeContracts, rooms),
+    loadHeldDeposits(db, user.id, activeContracts),
+  ]);
 
   const data = activeContracts
     .map((contract) => {
@@ -1821,7 +1852,7 @@ rentalRoutes.get("/contracts/active", async (c) => {
       const tenant = tenants.find((x) => String(x.id) === String(contract.tenant_id));
       return {
         ...contract,
-        deposit_amount: contract.deposit,
+        ...depositFields(contract, heldDeposits.get(String(contract.id))),
         startDate: contract.start_date,
         roomName: room?.name ?? "", room_name: room?.name ?? "",
         roomPrice: room?.price ?? 0, room_price: room?.price ?? 0,
@@ -1855,10 +1886,11 @@ rentalRoutes.get("/contracts/:id", async (c) => {
 
   if (error || !contract) return c.json({ error: "Contract not found" }, 404);
 
-  const [roomRes, tenantRes, refreshedSnapshot] = await Promise.all([
+  const [roomRes, tenantRes, refreshedSnapshot, heldDeposits] = await Promise.all([
     db.from("rooms").select("*").eq("id", contract.room_id).eq("user_id", user.id).maybeSingle(),
     db.from("tenants").select("*").eq("id", contract.tenant_id).eq("user_id", user.id).maybeSingle(),
     refreshActiveContractSnapshot(db, user.id, contract),
+    loadHeldDeposits(db, user.id, [contract]),
   ]);
 
   const room = roomRes.data;
@@ -1918,7 +1950,7 @@ rentalRoutes.get("/contracts/:id", async (c) => {
     data: {
       ...contract,
       applied_services_snapshot: appliedServicesSnapshot ?? [],
-      deposit_amount: contract.deposit,
+      ...depositFields(contract, heldDeposits.get(String(contract.id))),
       startDate: contract.start_date,
       endDate: contract.end_date,
       billingDay: contract.billing_day,
@@ -2259,6 +2291,18 @@ rentalRoutes.patch("/contracts/:id", async (c) => {
 
   if (updateRes.error) return c.json({ error: updateRes.error.message }, 400);
 
+  // The deposits page and move-out read the ledger, so it follows the contract.
+  if (parsed.data.deposit !== undefined && String(contract.status) === "active") {
+    const tenantRow = contract.tenant_id
+      ? (await db.from("tenants").select("name,phone").eq("id", contract.tenant_id).eq("user_id", user.id).maybeSingle()).data
+      : null;
+    await setContractDepositInLedger(db, user.id, contract, Number(parsed.data.deposit), {
+      tenantName: tenantRow?.name,
+      tenantPhone: tenantRow?.phone,
+      roomName: room?.name,
+    });
+  }
+
   // 4. Update contract_services mapping table
   if (parsed.data.serviceIds !== undefined) {
     await db.from("contract_services").delete().eq("contract_id", id).eq("user_id", user.id);
@@ -2405,6 +2449,16 @@ rentalRoutes.post("/contracts/:id/terminate", async (c) => {
     .single();
 
   if (cErr || !contract) return c.json({ error: "Contract not found" }, 404);
+
+  // The move-out screen settles against the deposit the ledger holds. Write
+  // that onto the contract first, so the refund record and the transactions
+  // below (and in terminate_contract_atomic) use the same figure.
+  const held = (await loadHeldDeposits(db, user.id, [contract])).get(String(contract.id));
+  if (held && held.source === "ledger" && held.mismatch) {
+    const syncRes = await db.from("contracts").update({ deposit: held.held, updated_at: new Date().toISOString() }).eq("id", id).eq("user_id", user.id);
+    if (syncRes.error) return c.json({ error: syncRes.error.message }, 400);
+    contract.deposit = held.held;
+  }
 
   // Prefer the database transaction when the additive migration is deployed.
   // During a rolling deploy, older databases may not have the RPC yet; only in
@@ -2641,16 +2695,24 @@ rentalRoutes.get("/contracts/:id/settlement-preview", async (c) => {
     : { data: [], error: null };
   if (periodItemsRes.error) return c.json({ error: periodItemsRes.error.message }, 500);
 
+  // Refund what the deposit ledger says is held, not a figure typed on the contract.
+  const held = (await loadHeldDeposits(db, user.id, [contract])).get(String(contract.id));
   const preview = buildCheckoutPreview({
     moveOutDate,
-    contract,
+    contract: { ...contract, deposit: held?.held ?? contract.deposit },
     roomPrice: room?.price,
     services,
     invoices: (invoicesRes.data ?? []) as any[],
     periodInvoiceItems: (periodItemsRes.data ?? []) as any[],
   });
 
-  return c.json({ data: preview });
+  return c.json({
+    data: {
+      ...preview,
+      contractDeposit: held?.contractDeposit ?? Number(contract.deposit || 0),
+      depositMismatch: Boolean(held?.mismatch),
+    },
+  });
 });
 
 rentalRoutes.get("/contracts/:id/refund", async (c) => {

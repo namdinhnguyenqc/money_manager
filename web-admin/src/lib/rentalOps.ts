@@ -141,6 +141,9 @@ export type ContractView = {
   end_date?: string | null;
   rent_amount: number;
   deposit_amount?: number;
+  /** Figure typed on the contract; deposit_amount is what the deposit ledger holds. */
+  contract_deposit?: number;
+  deposit_mismatch?: boolean;
   billing_day?: number;
   electric_start?: number;
   water_start?: number;
@@ -519,7 +522,9 @@ const toContractViewFromApi = (contract: any): ContractView => ({
   start_date: contract.start_date || null,
   end_date: contract.end_date || null,
   rent_amount: Number(contract.rent_amount || contract.room_price || 0),
-  deposit_amount: Number(contract.deposit || contract.deposit_amount || 0),
+  deposit_amount: Number(contract.deposit_amount ?? contract.deposit ?? 0),
+  contract_deposit: Number(contract.contract_deposit ?? contract.deposit ?? 0),
+  deposit_mismatch: Boolean(contract.deposit_mismatch),
   billing_day: Number(contract.billing_day || 5),
   electric_start: contract.electric_start != null ? Number(contract.electric_start) : 0,
   water_start: contract.water_start != null ? Number(contract.water_start) : 0,
@@ -699,7 +704,11 @@ export async function renewContract(
 export type CheckoutMeter = { name: string; unit: string; unitPrice: number; lastReading: number };
 export type CheckoutPreview = {
   moveOutDate: string;
+  /** The deposit actually held (deposit ledger), which move-out refunds. */
   deposit: number;
+  /** What the contract says, when it differs from the ledger. */
+  contractDeposit?: number;
+  depositMismatch?: boolean;
   rent: { alreadyInvoiced: boolean; monthlyRent: number; daysInMonth: number; stayedDays: number; fromDate: string; proratedAmount: number; invoicedAmount: number };
   meters: { electricity: CheckoutMeter | null; water: CheckoutMeter | null };
   services: { key: string; name: string; type: string; monthlyAmount: number; proratedAmount: number; invoicedAmount: number }[];
