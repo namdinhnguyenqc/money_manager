@@ -67,12 +67,39 @@ const num = (value: unknown) => {
 const round = (value: number) => Math.round(value * 100) / 100;
 const isMetered = (type: unknown) => ["metered", "meter"].includes(String(type || "").toLowerCase());
 
+const foldName = (text: unknown) =>
+  String(text ?? "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/g, "d").trim();
+
+/** "Tiền điện", "Điện", "Điện tiêu thụ", "Nước sinh hoạt"... — but not "Sửa ổ điện". */
+function utilityByName(name: unknown): Utility | null {
+  const n = foldName(name);
+  if (/^(tien\s+)?dien\b/.test(n)) return "electricity";
+  if (/^(tien\s+)?nuoc\b/.test(n)) return "water";
+  return null;
+}
+
+function utilityByUnit(unit: unknown): Utility | null {
+  const u = String(unit ?? "").toLowerCase().trim();
+  if (u === "kwh") return "electricity";
+  if (u === "m³" || u === "m3" || u === "khối" || u === "khoi") return "water";
+  return null;
+}
+
 /** Electricity, water, or neither for one invoice line. */
 export function utilityOfItem(item: UtilityItem): Utility | null {
   const snapshot = item.service_snapshot ?? {};
-  // Lines typed by hand on one invoice ("Sửa ổ điện") are not the utility.
-  if (!item.service_id && !isMetered(item.calculation_type) && !snapshot.category) return null;
-  const category = serviceCategory({ category: snapshot.category, unit: item.unit ?? snapshot.unit, name: item.name });
+  const explicit = String(snapshot.category || "").toLowerCase();
+  if (explicit === "electricity" || explicit === "water") return explicit;
+  // Older services carry no category, or the default "other": fall back to the
+  // unit (kWh / m³) and the line's name ("Tiền điện"). One-off lines typed by
+  // hand ("Sửa ổ điện", "Tiền điện bù") stay out unless they carry a kWh / m³ unit.
+  const unit = item.unit ?? snapshot.unit;
+  const byUnit = utilityByUnit(unit);
+  if (byUnit && (item.service_id || isMetered(item.calculation_type) || utilityByName(item.name) === byUnit)) return byUnit;
+  const byName = utilityByName(item.name);
+  if (byName && (item.service_id || isMetered(item.calculation_type))) return byName;
+  if (!item.service_id && !isMetered(item.calculation_type) && !explicit) return null;
+  const category = serviceCategory({ category: explicit === "other" ? "" : snapshot.category, unit, name: item.name });
   return category === "other" ? null : category;
 }
 

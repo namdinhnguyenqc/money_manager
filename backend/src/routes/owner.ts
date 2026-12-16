@@ -287,39 +287,61 @@ ownerRoutes.get("/utilities", async (c) => {
   const year = Number.isInteger(requestedYear) && requestedYear >= 2000 && requestedYear <= 2100 ? requestedYear : new Date().getFullYear();
   const facilityId = c.req.query("facilityId") || null;
 
+  // Supabase returns at most 1000 rows per request: read every page, or months
+  // whose invoice lines fall past the cut silently show no revenue.
+  const PAGE = 1000;
+  const readAll = async (page: (from: number, to: number) => PromiseLike<{ data: any[] | null; error: { message: string } | null }>) => {
+    const rows: any[] = [];
+    for (let from = 0; ; from += PAGE) {
+      const { data, error } = await page(from, from + PAGE - 1);
+      if (error) return { rows, error };
+      rows.push(...(data ?? []));
+      if (!data || data.length < PAGE) return { rows, error: null };
+    }
+  };
+
   const [invoicesRes, roomsRes, expensesRes] = await Promise.all([
-    db.from("invoices").select("*").eq("user_id", user.id).eq("year", year),
-    db.from("rooms").select("id,boarding_house_id").eq("user_id", user.id),
+    readAll((from, to) => db.from("invoices").select("id,month,year,room_id,status,cancelled_at").eq("user_id", user.id).eq("year", year).order("id").range(from, to)),
+    readAll((from, to) => db.from("rooms").select("id,boarding_house_id").eq("user_id", user.id).order("id").range(from, to)),
     // A bill's month can differ from the day it was paid, so read a little either side.
-    db.from("transactions")
-      .select("id,amount,date,description,metadata,categories(name),wallets(name)")
-      .eq("user_id", user.id)
-      .eq("type", "expense")
-      .gte("date", `${year - 1}-11-01`)
-      .lte("date", `${year + 1}-02-28`),
+    readAll((from, to) =>
+      db.from("transactions")
+        .select("id,amount,date,description,metadata,categories(name),wallets(name)")
+        .eq("user_id", user.id)
+        .eq("type", "expense")
+        .gte("date", `${year - 1}-11-01`)
+        .lte("date", `${year + 1}-02-28`)
+        .order("id")
+        .range(from, to),
+    ),
   ]);
   if (invoicesRes.error) return c.json({ error: invoicesRes.error.message }, 500);
   if (roomsRes.error) return c.json({ error: roomsRes.error.message }, 500);
   if (expensesRes.error) return c.json({ error: expensesRes.error.message }, 500);
 
-  const invoices = invoicesRes.data ?? [];
+  const invoices = invoicesRes.rows;
   const ids = invoices.map((inv: any) => inv.id);
   const items: any[] = [];
   for (let i = 0; i < ids.length; i += 200) {
-    const itemsRes = await db
-      .from("invoice_items")
-      .select("invoice_id,service_id,name,unit,amount,calculation_type,usage_value,start_reading,end_reading,service_snapshot")
-      .eq("user_id", user.id)
-      .in("invoice_id", ids.slice(i, i + 200));
+    const batch = ids.slice(i, i + 200);
+    const itemsRes = await readAll((from, to) =>
+      db
+        .from("invoice_items")
+        .select("id,invoice_id,service_id,name,unit,amount,calculation_type,usage_value,start_reading,end_reading,service_snapshot")
+        .eq("user_id", user.id)
+        .in("invoice_id", batch)
+        .order("id")
+        .range(from, to),
+    );
     if (itemsRes.error) return c.json({ error: itemsRes.error.message }, 500);
-    items.push(...(itemsRes.data ?? []));
+    items.push(...itemsRes.rows);
   }
 
   const roomFacility = new Map<string, string | null>(
-    (roomsRes.data ?? []).map((room: any) => [String(room.id), room.boarding_house_id ? String(room.boarding_house_id) : null]),
+    roomsRes.rows.map((room: any) => [String(room.id), room.boarding_house_id ? String(room.boarding_house_id) : null]),
   );
   return c.json({
-    data: buildUtilityBalance({ year, facilityId, invoices, items, roomFacility, expenses: (expensesRes.data ?? []) as any[] }),
+    data: buildUtilityBalance({ year, facilityId, invoices, items, roomFacility, expenses: expensesRes.rows as any[] }),
   });
 });
 

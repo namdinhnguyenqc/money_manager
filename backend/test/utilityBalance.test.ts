@@ -71,6 +71,16 @@ describe("cân đối điện nước", () => {
     expect(periodOfExpense({ id: 1, date: "2026-06-30", description: "Trả EVN" })).toEqual({ month: 6, year: 2026 });
   });
 
+  it("counts electricity / water lines whose service has no category or the default \"other\"", () => {
+    expect(utilityOfItem({ service_id: "s1", name: "Tiền điện", unit: "kWh", calculation_type: "metered", service_snapshot: { category: "other" } })).toBe("electricity");
+    expect(utilityOfItem({ service_id: "s2", name: "Nước sinh hoạt", unit: "người", calculation_type: "per_person", service_snapshot: { category: "other" } })).toBe("water");
+    expect(utilityOfItem({ service_id: null, name: "Điện tháng 5", unit: "kWh", calculation_type: null })).toBe("electricity");
+    // Not the utility: hand-typed repairs and other services.
+    expect(utilityOfItem({ service_id: null, name: "Sửa ổ điện", calculation_type: null })).toBeNull();
+    expect(utilityOfItem({ service_id: "s3", name: "Wifi", unit: "tháng", calculation_type: "fixed", service_snapshot: { category: "other" } })).toBeNull();
+    expect(utilityOfItem({ service_id: "s4", name: "Rác", unit: "phòng", calculation_type: "fixed", service_snapshot: { category: "other" } })).toBeNull();
+  });
+
   it("leaves cancelled invoices out", () => {
     const r = buildUtilityBalance({
       year: 2026,
