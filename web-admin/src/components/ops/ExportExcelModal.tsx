@@ -134,7 +134,7 @@ export default function ExportExcelModal({ isOpen, onClose, selectedHouseId }: E
                 <FileSpreadsheet size={18} />
               </div>
               <div>
-                <h3 id="export-excel-modal-title" className="text-base font-bold text-slate-800">Xuất hóa đơn ra Excel</h3>
+                <h3 id="export-excel-modal-title" className="text-base font-semibold text-slate-800">Xuất hóa đơn ra Excel</h3>
                 <p className="text-xs text-slate-500">Tải tệp Excel báo cáo doanh thu & chỉ số định dạng chuẩn</p>
               </div>
             </div>
@@ -171,7 +171,7 @@ export default function ExportExcelModal({ isOpen, onClose, selectedHouseId }: E
               <button
                 type="button"
                 onClick={() => setExportMode("current")}
-                className={`flex-1 rounded-lg py-2 text-center text-sm font-bold transition-all ${
+                className={`flex-1 rounded-lg py-2 text-center text-sm font-semibold transition-all ${
                   exportMode === "current"
                     ? "bg-white text-blue-700 shadow-sm"
                     : "text-slate-500 hover:text-slate-800"
@@ -182,7 +182,7 @@ export default function ExportExcelModal({ isOpen, onClose, selectedHouseId }: E
               <button
                 type="button"
                 onClick={() => setExportMode("multi")}
-                className={`flex-1 rounded-lg py-2 text-center text-sm font-bold transition-all ${
+                className={`flex-1 rounded-lg py-2 text-center text-sm font-semibold transition-all ${
                   exportMode === "multi"
                     ? "bg-white text-blue-700 shadow-sm"
                     : "text-slate-500 hover:text-slate-800"
@@ -198,8 +198,8 @@ export default function ExportExcelModal({ isOpen, onClose, selectedHouseId }: E
                 <div className="mb-2.5 flex items-center justify-between text-xs text-slate-500">
                   <span className="font-semibold">Chọn các tháng xuất tệp:</span>
                   <div className="flex gap-3">
-                    <button type="button" onClick={selectAll} className="text-blue-600 hover:underline font-bold">Chọn tất cả</button>
-                    <button type="button" onClick={selectNone} className="text-slate-500 hover:underline font-bold">Bỏ chọn</button>
+                    <button type="button" onClick={selectAll} className="text-blue-600 hover:underline font-semibold">Chọn tất cả</button>
+                    <button type="button" onClick={selectNone} className="text-slate-500 hover:underline font-semibold">Bỏ chọn</button>
                   </div>
                 </div>
 
@@ -213,7 +213,7 @@ export default function ExportExcelModal({ isOpen, onClose, selectedHouseId }: E
                         onClick={() => togglePeriod(opt.key)}
                         className={`flex items-center gap-2 rounded-lg border p-2 text-left text-xs font-semibold transition-all ${
                           selected
-                            ? "border-blue-500 bg-blue-50/50 text-blue-700 font-bold"
+                            ? "border-blue-500 bg-blue-50/50 text-blue-700 font-semibold"
                             : "border-slate-200 bg-white text-slate-600 hover:border-slate-300"
                         }`}
                       >

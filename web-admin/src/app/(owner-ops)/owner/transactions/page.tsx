@@ -1,25 +1,23 @@
 "use client";
 
-import React, { useEffect, useState, useMemo } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowDownLeft,
   ArrowUpRight,
-  Plus,
-  Search,
-  Wallet as WalletIcon,
-  Trash2,
   Calendar,
   History,
-  TrendingDown,
-  TrendingUp
+  Plus,
+  Search,
+  Trash2,
+  Wallet as WalletIcon,
 } from "lucide-react";
-import { 
-  loadTransactions, 
-  loadWallets, 
+import {
+  loadTransactions,
+  loadWallets,
   loadCategories,
   createCategory,
-  formatMoney, 
+  formatMoney,
   deleteTransaction,
   createTransaction,
   TransactionCategory,
@@ -27,12 +25,13 @@ import {
 import LoadingSkeleton from "@/components/ops/LoadingSkeleton";
 import EmptyState from "@/components/ops/EmptyState";
 import Button from "@/components/ui/Button";
-import Card from "@/components/ui/Card";
 import Badge from "@/components/ui/Badge";
 import Input, { Label, Select } from "@/components/ui/Input";
-import { surfacePadding } from "@/components/ui/design-tokens";
 import PageHeader from "@/components/ui/PageHeader";
-import MetricCard from "@/components/ui/MetricCard";
+import MetricStrip from "@/components/ui/MetricStrip";
+import FilterToolbar, { type FilterTabItem } from "@/components/ui/FilterToolbar";
+import SegmentedControl from "@/components/ui/SegmentedControl";
+import DataTable from "@/components/ui/DataTable";
 import Pagination from "@/components/ui/Pagination";
 import { invalidateOwnerOpsQueries } from "@/utils/queryInvalidation";
 import { useToast } from "@/components/ui/Toast";
@@ -40,24 +39,17 @@ import PageContainer from "@/components/ui/PageContainer";
 import ConfirmDialog from "@/components/ops/ConfirmDialog";
 
 const pageSize = 10;
-const currentMonthRange = () => {
-  const now = new Date();
-  const year = now.getFullYear();
-  const month = String(now.getMonth() + 1).padStart(2, "0");
-  return {
-    from: `${year}-${month}-01`,
-    to: `${year}-${month}-${String(new Date(year, now.getMonth() + 1, 0).getDate()).padStart(2, "0")}`,
-  };
-};
+type TypeFilter = "all" | "income" | "expense";
 
 export default function OwnerTransactionsPage() {
-  const initialRange = useMemo(currentMonthRange, []);
   const queryClient = useQueryClient();
   const { showToast } = useToast();
   const [search, setSearch] = useState("");
+  const [typeFilter, setTypeFilter] = useState<TypeFilter>("all");
   const [selectedWalletId, setSelectedWalletId] = useState("all");
-  const [from, setFrom] = useState(initialRange.from);
-  const [to, setTo] = useState(initialRange.to);
+  // Default open date range so existing cashflow entries never hide behind an empty 0 ₫ month
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
   const [page, setPage] = useState(1);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -65,41 +57,72 @@ export default function OwnerTransactionsPage() {
 
   const walletsQuery = useQuery({ queryKey: ["wallets"], queryFn: loadWallets, staleTime: 60_000 });
   const categoriesQuery = useQuery({ queryKey: ["categories"], queryFn: loadCategories, staleTime: 30_000 });
-  const txQuery = useQuery({ queryKey: ["transactions", selectedWalletId], queryFn: loadTransactions, staleTime: 30_000 });
+  const txQuery = useQuery({
+    queryKey: ["transactions", selectedWalletId],
+    queryFn: loadTransactions,
+    staleTime: 30_000,
+  });
 
   const transactions = useMemo(() => txQuery.data ?? [], [txQuery.data]);
   const wallets = walletsQuery.data ?? [];
   const categories = categoriesQuery.data ?? [];
 
-  const filteredTxs = useMemo(() => {
+  const scopedTxs = useMemo(() => {
     let result = transactions;
     if (selectedWalletId !== "all") {
-      result = result.filter(tx => String(tx.wallet_id) === String(selectedWalletId));
+      result = result.filter((tx) => String(tx.wallet_id) === String(selectedWalletId));
     }
-    if (from) result = result.filter(tx => tx.date >= from);
-    if (to) result = result.filter(tx => tx.date <= to);
+    if (from) result = result.filter((tx) => tx.date >= from);
+    if (to) result = result.filter((tx) => tx.date <= to);
     if (search.trim()) {
       const q = search.toLowerCase();
-      result = result.filter(tx => 
-        tx.description?.toLowerCase().includes(q) || 
-        tx.wallet_name?.toLowerCase().includes(q) ||
-        tx.category_name?.toLowerCase().includes(q)
+      result = result.filter(
+        (tx) =>
+          tx.description?.toLowerCase().includes(q) ||
+          tx.wallet_name?.toLowerCase().includes(q) ||
+          tx.category_name?.toLowerCase().includes(q),
       );
     }
     return result;
   }, [transactions, selectedWalletId, search, from, to]);
-  const visibleTxs = useMemo(() => filteredTxs.slice((page - 1) * pageSize, page * pageSize), [filteredTxs, page]);
 
-  useEffect(() => setPage(1), [search, selectedWalletId, from, to]);
+  const filteredTxs = useMemo(
+    () => (typeFilter === "all" ? scopedTxs : scopedTxs.filter((tx) => tx.type === typeFilter)),
+    [scopedTxs, typeFilter],
+  );
+
+  const visibleTxs = useMemo(
+    () => filteredTxs.slice((page - 1) * pageSize, page * pageSize),
+    [filteredTxs, page],
+  );
+
+  useEffect(() => setPage(1), [search, selectedWalletId, from, to, typeFilter]);
 
   const summary = useMemo(() => {
-    return filteredTxs.reduce((acc, tx) => {
-      const amount = Number(tx.amount || 0);
-      if (tx.type === "income") acc.income += amount;
-      else acc.expense += amount;
-      return acc;
-    }, { income: 0, expense: 0 });
-  }, [filteredTxs]);
+    return scopedTxs.reduce(
+      (acc, tx) => {
+        const amount = Number(tx.amount || 0);
+        if (tx.type === "income") acc.income += amount;
+        else acc.expense += amount;
+        return acc;
+      },
+      { income: 0, expense: 0 },
+    );
+  }, [scopedTxs]);
+
+  const typeTabs: FilterTabItem<TypeFilter>[] = [
+    { label: "Tất cả", value: "all", count: scopedTxs.length },
+    {
+      label: "Khoản thu",
+      value: "income",
+      count: scopedTxs.filter((t) => t.type === "income").length,
+    },
+    {
+      label: "Khoản chi",
+      value: "expense",
+      count: scopedTxs.filter((t) => t.type === "expense").length,
+    },
+  ];
 
   const handleDelete = (id: string) => setConfirmDeleteId(id);
 
@@ -118,115 +141,216 @@ export default function OwnerTransactionsPage() {
     }
   };
 
-  if (txQuery.isLoading || walletsQuery.isLoading || categoriesQuery.isLoading) return <div className="p-8"><LoadingSkeleton rows={12} /></div>;
+  if (txQuery.isLoading || walletsQuery.isLoading || categoriesQuery.isLoading) {
+    return (
+      <div className="p-6">
+        <LoadingSkeleton rows={10} />
+      </div>
+    );
+  }
 
   return (
-    <PageContainer width="wide" className="animate-in fade-in duration-500">
+    <PageContainer width="wide">
       <PageHeader
-        subtitle="Lịch sử tài chính"
-        title="Giao dịch"
-        description="Quản lý dòng tiền, thu chi và biến động số dư các ví."
+        title="Sổ thu chi"
+        description="Quản lý dòng tiền vận hành, các khoản thu chi phát sinh và biến động số dư ví."
         actions={
-          <div className="flex items-center gap-2">
-            <Button variant="primary" icon={<Plus size={16} />} onClick={() => setFormOpen(true)}>
-              Thêm giao dịch
-            </Button>
+          <Button variant="primary" size="md" icon={<Plus size={15} />} onClick={() => setFormOpen(true)}>
+            Thêm giao dịch
+          </Button>
+        }
+      />
+
+      <MetricStrip
+        items={[
+          { label: "Tổng khoản thu", value: formatMoney(summary.income), tone: "success" },
+          { label: "Tổng khoản chi", value: formatMoney(summary.expense), tone: "danger" },
+          {
+            label: "Chênh lệch thu - chi",
+            value: formatMoney(summary.income - summary.expense),
+            tone: "primary",
+          },
+        ]}
+      />
+
+      <FilterToolbar
+        tabs={typeTabs}
+        activeTab={typeFilter}
+        onTabChange={setTypeFilter}
+        actions={
+          <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+            <div className="w-full sm:w-60">
+              <Input
+                icon={<Search size={14} />}
+                placeholder="Tìm mô tả, ví, danh mục..."
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+            </div>
+            <Select
+              aria-label="Tài khoản ví"
+              className="w-full sm:w-44"
+              value={selectedWalletId}
+              onChange={(e) => setSelectedWalletId(e.target.value)}
+            >
+              <option value="all">Tất cả ví ({wallets.length})</option>
+              {wallets.map((w) => (
+                <option key={w.id} value={w.id}>
+                  {w.name}
+                </option>
+              ))}
+            </Select>
+            <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto">
+              <Input
+                type="date"
+                aria-label="Từ ngày"
+                value={from}
+                onChange={(e) => setFrom(e.target.value)}
+                className="sm:w-36"
+              />
+              <Input
+                type="date"
+                aria-label="Đến ngày"
+                value={to}
+                onChange={(e) => setTo(e.target.value)}
+                className="sm:w-36"
+              />
+            </div>
           </div>
         }
       />
 
-      {/* Summary Stats */}
-      <div className="mb-8 grid gap-4 sm:grid-cols-3">
-        <MetricCard label="Tổng thu nhập" value={formatMoney(summary.income)} description="Trong kỳ báo cáo hiện tại" icon={<TrendingUp size={20} />} tone="success" />
-        <MetricCard label="Tổng chi phí" value={formatMoney(summary.expense)} description="Tiền điện, nước, vận hành" icon={<TrendingDown size={20} />} tone="danger" />
-        <MetricCard label="Số dư hiện tại" value={formatMoney(summary.income - summary.expense)} description="Thặng dư khả dụng" icon={<WalletIcon size={20} />} tone="primary" />
-      </div>
-
-      <Card className={`mb-6 ${surfacePadding}`}>
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <div>
-            <Label>Tìm kiếm</Label>
-            <Input
-              icon={<Search size={16} />}
-              placeholder="Mô tả, ví, hạng mục..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
-          </div>
-          <div>
-            <Label>Từ ngày</Label>
-            <Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
-          </div>
-          <div>
-            <Label>Đến ngày</Label>
-            <Input type="date" value={to} onChange={(e) => setTo(e.target.value)} />
-          </div>
-          <div>
-            <Label>Tài khoản ví</Label>
-            <Select value={selectedWalletId} onChange={(e) => setSelectedWalletId(e.target.value)}>
-              <option value="all">Tất cả ví ({wallets.length})</option>
-              {wallets.map((w) => (
-                <option key={w.id} value={w.id}>{w.name}</option>
-              ))}
-            </Select>
-          </div>
-        </div>
-      </Card>
-
-      {/* Transaction List */}
-      <div className="space-y-4">
-        {filteredTxs.length === 0 ? (
-          <EmptyState
-            icon={<History size={32} />}
-            message="Không tìm thấy giao dịch"
-            action={<span className="text-sm text-slate-500">Thử thay đổi bộ lọc hoặc tìm kiếm khác</span>}
-          />
-        ) : (
-          visibleTxs.map((tx) => (
-            <Card 
-              key={tx.id} 
-              hover
-              className="group relative overflow-hidden p-5"
-            >
-              <div className={`absolute top-0 left-0 w-1.5 h-full ${tx.type === 'income' ? 'bg-emerald-500' : 'bg-rose-500'}`}></div>
-              
-              <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
-                <div className="flex items-center gap-4">
-                  <div className={`flex h-12 w-12 items-center justify-center rounded-xl ${tx.type === 'income' ? 'bg-emerald-50 text-emerald-600' : 'bg-rose-50 text-rose-600'}`}>
-                    {tx.type === 'income' ? <ArrowDownLeft size={24} /> : <ArrowUpRight size={24} />}
+      {filteredTxs.length === 0 ? (
+        <EmptyState
+          icon={<History size={28} />}
+          message="Không tìm thấy giao dịch"
+          action={<span className="text-xs text-slate-500">Thử điều chỉnh bộ lọc hoặc thêm giao dịch mới</span>}
+        />
+      ) : (
+        <>
+          {/* Desktop clean DataTable (replaces thick colored left-stripe cards) */}
+          <DataTable
+            className="hidden lg:block"
+            headers={["Ngày", "Nội dung giao dịch", "Danh mục", "Ví", "Số tiền", "Thao tác"]}
+          >
+            {visibleTxs.map((tx) => (
+              <tr key={tx.id} className="transition-colors hover:bg-[#F7F8F7]">
+                <td className="px-3.5 py-3 text-xs tabular-nums text-slate-600 whitespace-nowrap">
+                  {/^(\d{4})-(\d{2})-(\d{2})/.test(String(tx.date || ""))
+                    ? String(tx.date).replace(/^(\d{4})-(\d{2})-(\d{2}).*/, "$3/$2/$1")
+                    : tx.date}
+                </td>
+                <td className="px-3.5 py-3">
+                  <div className="flex items-center gap-2.5">
+                    <span
+                      className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${
+                        tx.type === "income"
+                          ? "bg-emerald-50 text-emerald-600"
+                          : "bg-rose-50 text-rose-600"
+                      }`}
+                    >
+                      {tx.type === "income" ? <ArrowDownLeft size={15} /> : <ArrowUpRight size={15} />}
+                    </span>
+                    <span className="font-medium text-[#0B1220]">
+                      {tx.description || "Giao dịch không tên"}
+                    </span>
                   </div>
-                  <div>
-                    <div className="flex items-center gap-2">
-                       <div className="text-base font-bold text-slate-900">{tx.description || "Giao dịch không tên"}</div>
-                       {tx.category_name && (
-                         <Badge variant="neutral">{tx.category_name}</Badge>
-                       )}
-                    </div>
-                    <div className="mt-1 flex items-center gap-2 text-xs font-medium text-slate-500">
-                      <Calendar size={14} /> {tx.date}
-                      <span className="h-1 w-1 rounded-full bg-slate-300"></span>
-                      <WalletIcon size={14} /> {tx.wallet_name || "Ví chính"}
-                    </div>
-                  </div>
-                </div>
-                
-                <div className="flex items-center justify-between gap-6 md:justify-end">
-                  <div className="text-right">
-                    <div className={`text-lg font-black ${tx.type === 'income' ? 'text-emerald-600' : 'text-rose-600'}`}>
-                      {tx.type === 'income' ? '+' : '-'}{formatMoney(tx.amount)}
-                    </div>
-                    <div className="text-[10px] font-bold uppercase tracking-widest text-slate-400">Số tiền {tx.type === 'income' ? 'thu' : 'chi'}</div>
-                  </div>
-                  <Button type="button" variant="danger-ghost" size="sm" onClick={() => handleDelete(tx.id)}>
-                    <Trash2 size={18} />
+                </td>
+                <td className="px-3.5 py-3">
+                  {tx.category_name ? (
+                    <Badge variant="neutral">{tx.category_name}</Badge>
+                  ) : (
+                    <span className="text-xs text-slate-400">—</span>
+                  )}
+                </td>
+                <td className="px-3.5 py-3 text-xs font-normal text-slate-600 whitespace-nowrap">
+                  {tx.wallet_name || "Ví chính"}
+                </td>
+                <td
+                  className={`px-3.5 py-3 font-medium tabular-nums whitespace-nowrap ${
+                    tx.type === "income" ? "text-emerald-700" : "text-rose-700"
+                  }`}
+                >
+                  {tx.type === "income" ? "+" : "-"}
+                  {formatMoney(tx.amount)}
+                </td>
+                <td className="px-3.5 py-3">
+                  <Button
+                    type="button"
+                    variant="danger-ghost"
+                    size="xs"
+                    aria-label="Xóa giao dịch"
+                    onClick={() => handleDelete(tx.id)}
+                  >
+                    <Trash2 size={14} />
                   </Button>
+                </td>
+              </tr>
+            ))}
+          </DataTable>
+
+          {/* Mobile compact list */}
+          <div className="space-y-2.5 lg:hidden">
+            {visibleTxs.map((tx) => (
+              <div key={tx.id} className="rounded-xl border border-slate-200/90 bg-white p-3.5">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex min-w-0 items-start gap-2.5">
+                    <span
+                      className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${
+                        tx.type === "income"
+                          ? "bg-emerald-50 text-emerald-600"
+                          : "bg-rose-50 text-rose-600"
+                      }`}
+                    >
+                      {tx.type === "income" ? <ArrowDownLeft size={14} /> : <ArrowUpRight size={14} />}
+                    </span>
+                    <div className="min-w-0">
+                      <div className="truncate text-sm font-semibold text-slate-900">
+                        {tx.description || "Giao dịch không tên"}
+                      </div>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
+                        <span className="inline-flex items-center gap-1 tabular-nums">
+                          <Calendar size={11} />{" "}
+                          {/^(\d{4})-(\d{2})-(\d{2})/.test(String(tx.date || ""))
+                            ? String(tx.date).replace(/^(\d{4})-(\d{2})-(\d{2}).*/, "$3/$2/$1")
+                            : tx.date}
+                        </span>
+                        <span>·</span>
+                        <span className="inline-flex items-center gap-1">
+                          <WalletIcon size={11} /> {tx.wallet_name || "Ví chính"}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <div
+                      className={`text-sm font-semibold tabular-nums whitespace-nowrap ${
+                        tx.type === "income" ? "text-emerald-700" : "text-rose-700"
+                      }`}
+                    >
+                      {tx.type === "income" ? "+" : "-"}
+                      {formatMoney(tx.amount)}
+                    </div>
+                    <Button
+                      type="button"
+                      variant="danger-ghost"
+                      size="xs"
+                      aria-label="Xóa giao dịch"
+                      onClick={() => handleDelete(tx.id)}
+                    >
+                      <Trash2 size={14} />
+                    </Button>
+                  </div>
                 </div>
               </div>
-            </Card>
-          ))
-        )}
-      </div>
+            ))}
+          </div>
+        </>
+      )}
+
       <Pagination page={page} pageSize={pageSize} total={filteredTxs.length} onPageChange={setPage} />
+
       {formOpen ? (
         <TransactionForm
           wallets={wallets}
@@ -238,6 +362,7 @@ export default function OwnerTransactionsPage() {
           }}
         />
       ) : null}
+
       {confirmDeleteId && (
         <ConfirmDialog
           title="Xoá giao dịch?"
@@ -263,7 +388,14 @@ function TransactionForm({
   onSaved: () => void;
 }) {
   const today = new Date().toISOString().slice(0, 10);
-  const [form, setForm] = useState({ type: "expense" as "income" | "expense", amount: "", description: "", categoryId: "", walletId: String(wallets[0]?.id || ""), date: today });
+  const [form, setForm] = useState({
+    type: "expense" as "income" | "expense",
+    amount: "",
+    description: "",
+    categoryId: "",
+    walletId: String(wallets[0]?.id || ""),
+    date: today,
+  });
   const [availableCategories, setAvailableCategories] = useState(categories);
   const [categoryFormOpen, setCategoryFormOpen] = useState(false);
   const [categoryName, setCategoryName] = useState("");
@@ -279,7 +411,12 @@ function TransactionForm({
     setSaving(true);
     setError("");
     try {
-      await createTransaction({ ...form, amount, categoryId: form.categoryId || undefined, description: form.description.trim() });
+      await createTransaction({
+        ...form,
+        amount,
+        categoryId: form.categoryId || undefined,
+        description: form.description.trim(),
+      });
       onSaved();
     } catch (err: any) {
       setError(err?.message || "Không tạo được giao dịch.");
@@ -320,50 +457,133 @@ function TransactionForm({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4">
-      <form onSubmit={save} className="w-full max-w-lg rounded-lg border border-slate-200 bg-white p-6 shadow-2xl">
-        <div className="mb-5 flex items-start justify-between gap-4">
+      <form
+        onSubmit={save}
+        className="w-full max-w-lg rounded-xl border border-slate-200 bg-white p-5 shadow-xl"
+      >
+        <div className="mb-4 flex items-start justify-between gap-4">
           <div>
-            <h2 className="text-xl font-semibold text-slate-950">Thêm thu chi</h2>
-            <p className="mt-1 text-sm text-slate-500">Ghi một khoản thu hoặc chi vào ví.</p>
+            <h2 className="text-lg font-semibold text-slate-950">Thêm thu chi</h2>
+            <p className="mt-0.5 text-xs text-slate-500">Ghi một khoản thu hoặc chi vào ví.</p>
           </div>
-          <Button type="button" variant="outline" size="sm" onClick={onClose}>Đóng</Button>
+          <Button type="button" variant="outline" size="xs" onClick={onClose}>
+            Đóng
+          </Button>
         </div>
-        {error ? <div className="mb-4 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div> : null}
-        <div className="mb-4 grid grid-cols-2 gap-2">
-          {(["income", "expense"] as const).map((type) => (
-            <button key={type} type="button" onClick={() => setForm((prev) => ({ ...prev, type, categoryId: "" }))} className={`rounded-lg border px-3 py-2 text-sm font-semibold ${form.type === type ? "border-blue-600 bg-blue-50 text-blue-700" : "border-slate-200 text-slate-600"}`}>
-              {type === "income" ? "Khoản thu" : "Khoản chi"}
-            </button>
-          ))}
+
+        {error ? (
+          <div className="mb-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
+            {error}
+          </div>
+        ) : null}
+
+        <div className="mb-3.5">
+          <SegmentedControl
+            fullWidth
+            size="md"
+            ariaLabel="Loại giao dịch"
+            value={form.type}
+            onChange={(type) => setForm((prev) => ({ ...prev, type, categoryId: "" }))}
+            options={[
+              { value: "income", label: "Khoản thu" },
+              { value: "expense", label: "Khoản chi" },
+            ]}
+          />
         </div>
-        <div className="grid gap-4 sm:grid-cols-2">
-          <label><span className="mb-1 block text-sm font-medium text-slate-700">Số tiền *</span><Input type="number" min="1" value={form.amount} onChange={(e) => setForm((prev) => ({ ...prev, amount: e.target.value }))} /></label>
-          <label><span className="mb-1 block text-sm font-medium text-slate-700">Ngày *</span><Input type="date" value={form.date} onChange={(e) => setForm((prev) => ({ ...prev, date: e.target.value }))} /></label>
-          <label className="sm:col-span-2"><span className="mb-1 block text-sm font-medium text-slate-700">Ví *</span><select className="input" value={form.walletId} onChange={(e) => setForm((prev) => ({ ...prev, walletId: e.target.value }))}>{wallets.map((wallet) => <option key={wallet.id} value={wallet.id}>{wallet.name}</option>)}</select></label>
-          <div className="sm:col-span-2">
-            <div className="mb-1 flex items-center justify-between gap-3">
-              <span className="block text-sm font-medium text-slate-700">Danh mục</span>
-              <Button type="button" variant="ghost" size="sm" onClick={() => setCategoryFormOpen((open) => !open)}>
+
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <Label>Số tiền *</Label>
+            <Input
+              type="number"
+              min="1"
+              value={form.amount}
+              onChange={(e) => setForm((prev) => ({ ...prev, amount: e.target.value }))}
+            />
+          </div>
+          <div>
+            <Label>Ngày *</Label>
+            <Input
+              type="date"
+              value={form.date}
+              onChange={(e) => setForm((prev) => ({ ...prev, date: e.target.value }))}
+            />
+          </div>
+          <div className="col-span-2">
+            <Label>Ví *</Label>
+            <Select
+              value={form.walletId}
+              onChange={(e) => setForm((prev) => ({ ...prev, walletId: e.target.value }))}
+            >
+              {wallets.map((wallet) => (
+                <option key={wallet.id} value={wallet.id}>
+                  {wallet.name}
+                </option>
+              ))}
+            </Select>
+          </div>
+          <div className="col-span-2">
+            <div className="mb-1 flex items-center justify-between gap-2">
+              <Label className="mb-0">Danh mục</Label>
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                onClick={() => setCategoryFormOpen((open) => !open)}
+              >
                 + Thêm danh mục
               </Button>
             </div>
-            <select className="input" value={form.categoryId} onChange={(e) => setForm((prev) => ({ ...prev, categoryId: e.target.value }))}>
+            <Select
+              value={form.categoryId}
+              onChange={(e) => setForm((prev) => ({ ...prev, categoryId: e.target.value }))}
+            >
               <option value="">— Không chọn —</option>
-              {filteredCategories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}
-            </select>
+              {filteredCategories.map((category) => (
+                <option key={category.id} value={category.id}>
+                  {category.name}
+                </option>
+              ))}
+            </Select>
             {categoryFormOpen ? (
-              <div className="mt-3 flex flex-col gap-2 rounded-lg border border-blue-100 bg-blue-50 p-3 sm:flex-row">
-                <Input value={categoryName} onChange={(e) => setCategoryName(e.target.value)} placeholder={`Tên danh mục ${form.type === "income" ? "thu" : "chi"}`} />
-                <Button type="button" variant="primary" loading={creatingCategory} disabled={creatingCategory} onClick={addCategory} className="shrink-0">Thêm</Button>
+              <div className="mt-2 flex gap-2 rounded-lg border border-blue-100 bg-blue-50/60 p-2.5">
+                <div className="flex-1">
+                  <Input
+                    value={categoryName}
+                    onChange={(e) => setCategoryName(e.target.value)}
+                    placeholder={`Tên danh mục ${form.type === "income" ? "thu" : "chi"}`}
+                  />
+                </div>
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="md"
+                  loading={creatingCategory}
+                  disabled={creatingCategory}
+                  onClick={addCategory}
+                >
+                  Thêm
+                </Button>
               </div>
             ) : null}
-            {filteredCategories.length === 0 && !categoryFormOpen ? <p className="mt-1 text-xs text-slate-500">Chưa có danh mục {form.type === "income" ? "thu" : "chi"}; thêm nhanh một mục để dễ theo dõi.</p> : null}
           </div>
-          <label className="sm:col-span-2"><span className="mb-1 block text-sm font-medium text-slate-700">Mô tả</span><Input value={form.description} onChange={(e) => setForm((prev) => ({ ...prev, description: e.target.value }))} /></label>
+          <div className="col-span-2">
+            <Label>Mô tả</Label>
+            <Input
+              value={form.description}
+              onChange={(e) => setForm((prev) => ({ ...prev, description: e.target.value }))}
+              placeholder="VD: Mua bóng đèn hành lang..."
+            />
+          </div>
         </div>
-        <div className="mt-5 flex justify-end gap-2">
-          <Button type="button" variant="outline" onClick={onClose}>Hủy</Button>
-          <Button type="submit" variant="primary" disabled={saving} loading={saving}>Lưu giao dịch</Button>
+
+        <div className="mt-4 flex justify-end gap-2">
+          <Button type="button" variant="outline" onClick={onClose}>
+            Hủy
+          </Button>
+          <Button type="submit" variant="primary" disabled={saving} loading={saving}>
+            Lưu giao dịch
+          </Button>
         </div>
       </form>
     </div>

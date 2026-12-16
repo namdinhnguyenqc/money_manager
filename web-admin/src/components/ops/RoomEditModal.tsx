@@ -108,7 +108,7 @@ export default function RoomEditModal({
         className="flex max-h-[90vh] w-full max-w-2xl flex-col rounded-xl bg-white shadow-2xl animate-in zoom-in-95 duration-300"
       >
         <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
-          <h2 id="room-edit-title" className="text-xl font-bold text-slate-900">Phòng {room.name}</h2>
+          <h2 id="room-edit-title" className="text-xl font-semibold text-slate-900">Phòng {room.name}</h2>
           <Button
             type="button"
             variant="ghost"
@@ -293,7 +293,7 @@ function RoomServicesSection({ roomId }: { roomId: string }) {
     <div className="space-y-6">
       <section>
         <div className="mb-4 flex items-center justify-between">
-          <h3 className="text-lg font-black text-slate-900">Dịch vụ đang sử dụng</h3>
+          <h3 className="text-lg font-semibold text-slate-900">Dịch vụ đang sử dụng</h3>
           <Button type="button" size="sm" icon={<Plus size={14} />} onClick={() => setAddServiceOpen(true)}>Thêm dịch vụ</Button>
         </div>
         {roomServicesQuery.isLoading ? (
@@ -309,7 +309,7 @@ function RoomServicesSection({ roomId }: { roomId: string }) {
                   <td className="px-4 py-3 text-sm font-semibold text-slate-800">{rs.services?.name || "-"}</td>
                   <td className="px-4 py-3 text-sm text-slate-600">{rs.quantity}</td>
                   <td className="px-4 py-3 text-sm text-slate-600">{formatMoneyOrFree(unitPrice)}</td>
-                  <td className={`px-4 py-3 text-sm font-bold ${unitPrice ? "text-slate-900" : "text-emerald-600"}`}>{formatMoneyOrFree(unitPrice * rs.quantity)}</td>
+                  <td className={`px-4 py-3 text-sm font-semibold ${unitPrice ? "text-slate-900" : "text-emerald-600"}`}>{formatMoneyOrFree(unitPrice * rs.quantity)}</td>
                   <td className="px-4 py-3 text-sm text-slate-500">{rs.start_date}</td>
                   <td className="px-4 py-3">
                     <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${rs.status === "active" ? "bg-emerald-100 text-emerald-700" : "bg-slate-100 text-slate-500"}`}>
@@ -336,7 +336,7 @@ function RoomServicesSection({ roomId }: { roomId: string }) {
 
       <section>
         <div className="mb-4 flex items-center justify-between">
-          <h3 className="text-lg font-black text-slate-900">Phí phát sinh theo kỳ</h3>
+          <h3 className="text-lg font-semibold text-slate-900">Phí phát sinh theo kỳ</h3>
           <Button type="button" size="sm" variant="outline" icon={<Plus size={14} />} onClick={() => setAddFeeOpen(true)}>Thêm phí phát sinh</Button>
         </div>
         {adjustmentsQuery.isLoading ? (
@@ -348,7 +348,7 @@ function RoomServicesSection({ roomId }: { roomId: string }) {
             {pendingAdjustments.map((a) => (
               <tr key={a.id} className="border-t border-slate-100">
                 <td className="px-4 py-3 text-sm font-semibold text-slate-800">{a.label}</td>
-                <td className="px-4 py-3 text-sm font-bold text-slate-900">{formatMoney(a.amount)}</td>
+                <td className="px-4 py-3 text-sm font-semibold text-slate-900">{formatMoney(a.amount)}</td>
                 <td className="px-4 py-3 text-sm text-slate-500">T{a.period_month}/{a.period_year}</td>
                 <td className="px-4 py-3 text-sm text-slate-500">{a.note || "-"}</td>
                 <td className="px-4 py-3 text-right">
@@ -366,7 +366,7 @@ function RoomServicesSection({ roomId }: { roomId: string }) {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 p-4" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget) setAddServiceOpen(false); }}>
           <div role="dialog" aria-modal="true" className="w-full max-w-md rounded-xl bg-white p-5 shadow-xl sm:p-6">
             <div className="mb-5 flex items-start justify-between gap-4">
-              <h2 className="text-xl font-bold text-slate-950">Thêm dịch vụ vào phòng</h2>
+              <h2 className="text-xl font-semibold text-slate-950">Thêm dịch vụ vào phòng</h2>
               <Button type="button" variant="ghost" size="sm" onClick={() => setAddServiceOpen(false)} aria-label="Đóng" className="w-8 px-0"><X size={18} /></Button>
             </div>
             <form onSubmit={handleAddService} className="space-y-4">
@@ -404,7 +404,7 @@ function RoomServicesSection({ roomId }: { roomId: string }) {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 p-4" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget) setAddFeeOpen(false); }}>
           <div role="dialog" aria-modal="true" className="w-full max-w-md rounded-xl bg-white p-5 shadow-xl sm:p-6">
             <div className="mb-5 flex items-start justify-between gap-4">
-              <h2 className="text-xl font-bold text-slate-950">Thêm phí phát sinh</h2>
+              <h2 className="text-xl font-semibold text-slate-950">Thêm phí phát sinh</h2>
               <Button type="button" variant="ghost" size="sm" onClick={() => setAddFeeOpen(false)} aria-label="Đóng" className="w-8 px-0"><X size={18} /></Button>
             </div>
             <form onSubmit={handleAddFee} className="space-y-4">

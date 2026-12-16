@@ -5,9 +5,11 @@ import Link from "next/link";
 import { Plus, Trash2 } from "lucide-react";
 import ConfirmDialog from "@/components/ops/ConfirmDialog";
 import Button from "@/components/ui/Button";
+import { Select } from "@/components/ui/Input";
+import DataTable from "@/components/ui/DataTable";
+import FilterToolbar from "@/components/ui/FilterToolbar";
 import PageHeader from "@/components/ui/PageHeader";
 import PageContainer from "@/components/ui/PageContainer";
-import FilterBar from "@/components/ui/FilterBar";
 import {
   RentalRoom,
   ServiceConfig,
@@ -97,54 +99,36 @@ export default function OwnerContractsPage() {
         }
       />
 
-      <FilterBar>
-        {filters.map((item) => (
-          <Button
-            key={item}
-            type="button"
-            size="sm"
-            variant={filter === item ? "primary" : "outline"}
-            onClick={() => setFilter(item)}
-            className="rounded-full"
-          >
-            {item}
-          </Button>
-        ))}
-      </FilterBar>
+      <FilterToolbar
+        tabs={filters.map((item) => ({ label: item, value: item }))}
+        activeTab={filter}
+        onTabChange={setFilter}
+      />
 
-      {toast && <div className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">{toast}</div>}
-      {error && <div className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
+      {toast && <div className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-semibold text-emerald-700">{toast}</div>}
+      {error && <div className="mb-4 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-semibold text-red-700">{error}</div>}
 
-      <div className="overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm">
-        <div className="overflow-x-auto">
-          <table className="min-w-full text-left text-sm">
-            <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
-              <tr>{["Phòng", "Khách thuê", "Ngày bắt đầu", "Ngày kết thúc", "Số tiền thuê/tháng", "Trạng thái", "Thao tác"].map((header) => <th key={header} className="px-4 py-3 font-semibold">{header}</th>)}</tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {loading ? <tr><td colSpan={7} className="px-4 py-8 text-center text-slate-500">Đang tải hợp đồng...</td></tr> : rows.length === 0 ? <tr><td colSpan={7} className="px-4 py-8 text-center text-slate-500">Không có hợp đồng phù hợp.</td></tr> : rows.map((room) => {
-                const meta = roomStatusMeta(room.status, isContractSoonEnding(room));
-                return (
-                  <tr key={room.contract_id} className="hover:bg-slate-50">
-                    <td className="px-4 py-3 font-medium text-slate-900">{room.name}</td>
-                    <td className="px-4 py-3 text-slate-600">{room.tenant_name || "-"}</td>
-                    <td className="px-4 py-3 text-slate-600">{room.start_date || "-"}</td>
-                    <td className="px-4 py-3 text-slate-600">{room.end_date || "Chưa cấu hình"}</td>
-                    <td className="px-4 py-3 font-semibold text-slate-900">{formatMoney(room.price)}</td>
-                    <td className="px-4 py-3"><span className={`rounded-full border px-2.5 py-1 text-xs font-semibold ${meta.className}`}>{meta.label === "Đang thuê" ? "Hiệu lực" : meta.label}</span></td>
-                    <td className="px-4 py-3 flex items-center gap-4">
-                      <Button href={`/contracts/${room.contract_id}`} variant="ghost" size="sm">Xem</Button>
-                      <Button variant="danger-ghost" size="sm" onClick={() => removeContract(room.contract_id!)} title="Xóa hợp đồng" aria-label="Xóa hợp đồng">
-                        <Trash2 size={16} />
-                      </Button>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      </div>
+      <DataTable headers={["Phòng", "Khách thuê", "Ngày bắt đầu", "Ngày kết thúc", "Số tiền thuê/tháng", "Trạng thái", "Thao tác"]}>
+        {loading ? <tr><td colSpan={7} className="px-4 py-8 text-center text-slate-500">Đang tải hợp đồng...</td></tr> : rows.length === 0 ? <tr><td colSpan={7} className="px-4 py-8 text-center text-slate-500">Không có hợp đồng phù hợp.</td></tr> : rows.map((room) => {
+          const meta = roomStatusMeta(room.status, isContractSoonEnding(room));
+          return (
+            <tr key={room.contract_id} className="hover:bg-slate-50/80 transition-colors">
+              <td className="px-3.5 py-3 font-semibold text-slate-900">{room.name}</td>
+              <td className="px-3.5 py-3 text-slate-600">{room.tenant_name || "-"}</td>
+              <td className="px-3.5 py-3 text-slate-600 tabular-nums">{room.start_date || "-"}</td>
+              <td className="px-3.5 py-3 text-slate-600 tabular-nums">{room.end_date || "Chưa cấu hình"}</td>
+              <td className="px-3.5 py-3 font-semibold tabular-nums text-slate-900">{formatMoney(room.price)}</td>
+              <td className="px-3.5 py-3"><span className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${meta.className}`}>{meta.label === "Đang thuê" ? "Hiệu lực" : meta.label}</span></td>
+              <td className="px-3.5 py-3 flex items-center gap-2">
+                <Button href={`/contracts/${room.contract_id}`} variant="outline" size="xs">Xem</Button>
+                <Button variant="danger-ghost" size="xs" onClick={() => removeContract(room.contract_id!)} title="Xóa hợp đồng" aria-label="Xóa hợp đồng">
+                  <Trash2 size={15} />
+                </Button>
+              </td>
+            </tr>
+          );
+        })}
+      </DataTable>
 
       {formOpen && <ContractDrawer rooms={rooms} onClose={() => setFormOpen(false)} onSaved={onSaved} />}
       {confirmDeleteContractId && (
@@ -253,9 +237,9 @@ function ContractDrawer({ rooms, onClose, onSaved }: { rooms: RentalRoom[]; onCl
         <form onSubmit={submit} className="space-y-4">
           {error ? <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div> : null}
           <Field label="Phòng trống">
-            <select className="input" value={form.roomId} onChange={(e) => setForm((prev) => ({ ...prev, roomId: e.target.value }))}>
+            <Select value={form.roomId} onChange={(e) => setForm((prev) => ({ ...prev, roomId: e.target.value }))}>
               {vacantRooms.map((room) => <option key={room.id} value={room.id}>{room.name} · {formatMoney(room.price)}</option>)}
-            </select>
+            </Select>
           </Field>
           <div className="grid gap-3 md:grid-cols-2">
             <Field label="Họ tên *"><input className="input" value={form.tenantName} onChange={(e) => setForm((prev) => ({ ...prev, tenantName: e.target.value }))} required /></Field>
@@ -288,7 +272,7 @@ function ContractDrawer({ rooms, onClose, onSaved }: { rooms: RentalRoom[]; onCl
                 <p className="mt-1 text-xs leading-5 text-amber-800">
                   Hợp đồng này sẽ chỉ thu tiền phòng. Hóa đơn sẽ không tự tính được tiền điện, nước.
                 </p>
-                <Link href="/owner/services" className="mt-2 inline-block text-xs font-bold text-blue-700 hover:underline">
+                <Link href="/owner/services" className="mt-2 inline-block text-xs font-semibold text-blue-700 hover:underline">
                   Tạo bộ dịch vụ mẫu →
                 </Link>
               </div>

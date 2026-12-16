@@ -123,7 +123,7 @@ export default function BulkInvoiceModal({ isOpen, onClose, onSuccess, pendingRo
         {/* Header */}
         <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/50">
           <div>
-            <h3 className="text-xl font-bold text-slate-800">Lập hóa đơn hàng loạt</h3>
+            <h3 className="text-xl font-semibold text-slate-800">Lập hóa đơn hàng loạt</h3>
             <p className="text-sm text-slate-500 mt-1">
               Tháng {period.month}/{period.year} • {billableRooms.length} phòng đang chờ
             </p>
@@ -148,11 +148,11 @@ export default function BulkInvoiceModal({ isOpen, onClose, onSuccess, pendingRo
           <table className="w-full text-left border-collapse">
             <thead className="sticky top-0 bg-white shadow-sm z-10">
               <tr className="border-b border-slate-100 italic">
-                <th className="px-6 py-3 text-xs font-bold text-slate-400 uppercase tracking-wider">Phòng / Khách thuê</th>
-                <th className="px-6 py-3 text-xs font-bold text-slate-400 uppercase tracking-wider w-40">Chỉ số Điện</th>
-                <th className="px-6 py-3 text-xs font-bold text-slate-400 uppercase tracking-wider w-40">Chỉ số Nước</th>
-                <th className="px-6 py-3 text-xs font-bold text-slate-400 uppercase tracking-wider text-right">Tiền phòng</th>
-                <th className="px-6 py-3 text-xs font-bold text-slate-400 uppercase tracking-wider text-right">Tổng dự tính</th>
+                <th className="px-6 py-3 text-xs font-semibold text-slate-400 uppercase tracking-wider">Phòng / Khách thuê</th>
+                <th className="px-6 py-3 text-xs font-semibold text-slate-400 uppercase tracking-wider w-40">Chỉ số Điện</th>
+                <th className="px-6 py-3 text-xs font-semibold text-slate-400 uppercase tracking-wider w-40">Chỉ số Nước</th>
+                <th className="px-6 py-3 text-xs font-semibold text-slate-400 uppercase tracking-wider text-right">Tiền phòng</th>
+                <th className="px-6 py-3 text-xs font-semibold text-slate-400 uppercase tracking-wider text-right">Tổng dự tính</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-50">
@@ -166,7 +166,7 @@ export default function BulkInvoiceModal({ isOpen, onClose, onSuccess, pendingRo
                 const meterInput = (line: typeof elec, field: keyof Readings, old: number | undefined, tone: string, icon: React.ReactNode) =>
                   line?.metered ? (
                     <div className="flex flex-col gap-1">
-                      <div className={`flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-tight ${tone}`}>
+                      <div className={`flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-tight ${tone}`}>
                         {icon} Cũ: {old ?? "…"}
                       </div>
                       <input
@@ -175,7 +175,7 @@ export default function BulkInvoiceModal({ isOpen, onClose, onSuccess, pendingRo
                         value={values[field]}
                         onChange={(e) => handleInputChange(room.id, field, e.target.value)}
                         placeholder="Số mới"
-                        className="w-full px-3 py-1.5 text-sm border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none font-bold"
+                        className="w-full px-3 py-1.5 text-sm border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none font-semibold"
                       />
                     </div>
                   ) : (
@@ -185,7 +185,7 @@ export default function BulkInvoiceModal({ isOpen, onClose, onSuccess, pendingRo
                 return (
                   <tr key={room.id} className="hover:bg-slate-50/50 transition-colors align-top">
                     <td className="px-6 py-4">
-                      <div className="font-bold text-slate-800">{room.name}</div>
+                      <div className="font-semibold text-slate-800">{room.name}</div>
                       <div className="text-xs text-slate-500 uppercase tracking-tighter font-semibold">{room.tenant_name || "Trống"}</div>
                       {rowError && <div className="mt-1 text-xs font-semibold text-red-600">{rowError}</div>}
                       {/* What the total includes, straight from the server's draft */}
@@ -222,7 +222,7 @@ export default function BulkInvoiceModal({ isOpen, onClose, onSuccess, pendingRo
                       <div className="text-sm font-semibold text-slate-700">{draft ? formatMoney(draft.rent.amount) : "…"}</div>
                     </td>
                     <td className="px-6 py-4 text-right">
-                      <div className={`text-lg font-bold text-blue-600 ${isStale ? "opacity-60" : ""}`}>{draft ? formatMoney(draft.total) : "…"}</div>
+                      <div className={`text-lg font-semibold text-blue-600 ${isStale ? "opacity-60" : ""}`}>{draft ? formatMoney(draft.total) : "…"}</div>
                     </td>
                   </tr>
                 );

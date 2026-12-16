@@ -2,6 +2,15 @@
 
 import { z } from "zod";
 import { apiGet, apiPost, apiDelete, apiPatch } from "@/utils/apiClient";
+import {
+  CoTenant,
+  encodeNoteWithCoTenants,
+  extractCoTenants,
+  sanitizeCoTenants,
+  stripCoTenantsFromNote,
+} from "@/lib/coTenants";
+
+export type { CoTenant };
 import type { ContractStatus, InvoiceStatus, RoomStatus } from "@/components/ops/StatusBadge";
 
 export type TenantInput = {
@@ -148,6 +157,7 @@ export type ContractView = {
   electric_start?: number;
   water_start?: number;
   occupant_count?: number | null;
+  co_tenants?: CoTenant[];
   applied_services_snapshot?: AppliedServiceSnapshot[] | null;
   note?: string;
   status: ContractStatus;
@@ -529,8 +539,9 @@ const toContractViewFromApi = (contract: any): ContractView => ({
   electric_start: contract.electric_start != null ? Number(contract.electric_start) : 0,
   water_start: contract.water_start != null ? Number(contract.water_start) : 0,
   occupant_count: contract.occupant_count != null ? Number(contract.occupant_count) : Number(contract.num_people || 1),
+  co_tenants: extractCoTenants(contract),
   applied_services_snapshot: normalizeAppliedServicesSnapshot(contract.applied_services_snapshot),
-  note: contract.note || "",
+  note: stripCoTenantsFromNote(contract.note),
   status: ["terminated", "ended", "cancelled"].includes(String(contract.status || "").toLowerCase())
     ? "ended"
     : contract.is_expired ? "expired" as any : "active",
@@ -818,7 +829,7 @@ export async function loadTransactions() {
   return (res?.data ?? []) as Transaction[];
 }
 
-export async function createTransaction(input: { type: "income" | "expense"; amount: number; description: string; categoryId?: string; walletId: string; date: string }) {
+export async function createTransaction(input: { type: "income" | "expense"; amount: number; description: string; categoryId?: string; walletId: string; date: string; metadata?: Record<string, unknown> }) {
   const res = await apiPost<any>("/transactions", input);
   return res?.data ?? res;
 }
@@ -880,10 +891,17 @@ export async function createContract(input: {
   waterStart: number;
   occupantCount: number;
   note?: string;
+  coTenants?: CoTenant[];
   serviceIds?: string[];
   walletId?: string;
 }) {
-  const res = await apiPost<any>("/rental/contracts", input);
+  const cleanedCoTenants = sanitizeCoTenants(input.coTenants);
+  const payload = {
+    ...input,
+    note: encodeNoteWithCoTenants(input.note, cleanedCoTenants),
+    coTenants: cleanedCoTenants,
+  };
+  const res = await apiPost<any>("/rental/contracts", payload);
   return res?.data;
 }
 
@@ -1048,7 +1066,13 @@ export async function updateRoom(id: string, input: Partial<RentalRoom>) {
 }
 
 export async function updateContract(id: string, input: any) {
-  const res = await apiPatch<any>(`/rental/contracts/${id}`, input);
+  const payload = { ...input };
+  if (input?.coTenants !== undefined) {
+    const cleaned = sanitizeCoTenants(input.coTenants);
+    payload.coTenants = cleaned;
+    payload.note = encodeNoteWithCoTenants(input.note, cleaned);
+  }
+  const res = await apiPatch<any>(`/rental/contracts/${id}`, payload);
   return res?.data;
 }
 
@@ -1424,4 +1448,81 @@ export async function createCategory(input: { name: string; icon?: string; color
 
 export async function deleteCategory(id: string) {
   return apiDelete<any>(`/categories/${id}`);
+}
+
+// ── Cân đối điện nước ─────────────────────────────────────────────────────────
+
+export type UtilityKind = "electricity" | "water";
+
+export type UtilityFigures = {
+  revenue: number;
+  usage: number;
+  invoices: number;
+  expense: number;
+  expenseUsage: number;
+  profit: number;
+};
+
+export type UtilityBill = {
+  id: string;
+  utility: UtilityKind;
+  month: number;
+  year: number;
+  amount: number;
+  usage: number | null;
+  facilityId: string | null;
+  description: string;
+  date: string;
+  walletName: string;
+  source: "bill" | "matched";
+};
+
+export type UtilityBalance = {
+  year: number;
+  facilityId: string | null;
+  months: Array<{ month: number; electricity: UtilityFigures; water: UtilityFigures; profit: number }>;
+  totals: { electricity: UtilityFigures; water: UtilityFigures; profit: number };
+  bills: UtilityBill[];
+};
+
+export async function loadUtilityBalance(year: number, facilityId?: string) {
+  const qs = new URLSearchParams({ year: String(year) });
+  if (facilityId) qs.set("facilityId", facilityId);
+  const res = await apiGet<any>(`/owner/utilities?${qs.toString()}`);
+  return (res?.data ?? res) as UtilityBalance;
+}
+
+/** Records what the owner paid EVN / the water company for one month. */
+export async function recordUtilityBill(input: {
+  utility: UtilityKind;
+  month: number;
+  year: number;
+  amount: number;
+  usage?: number | null;
+  facilityId?: string | null;
+  facilityName?: string;
+  walletId: string;
+  date: string;
+  note?: string;
+}) {
+  const label = input.utility === "electricity" ? "Tiền điện" : "Tiền nước";
+  const description = [
+    `${label} tháng ${input.month}/${input.year}`,
+    input.facilityName ? `– ${input.facilityName}` : "",
+    input.note ? `(${input.note})` : "",
+  ].filter(Boolean).join(" ");
+  return createTransaction({
+    type: "expense",
+    amount: input.amount,
+    description,
+    walletId: input.walletId,
+    date: input.date,
+    metadata: {
+      utility: input.utility,
+      month: input.month,
+      year: input.year,
+      usage: input.usage ?? null,
+      facilityId: input.facilityId || null,
+    },
+  });
 }

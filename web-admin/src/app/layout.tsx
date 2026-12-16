@@ -4,10 +4,11 @@ import "./globals.css";
 import QueryProvider from "@/components/QueryProvider";
 import PWAProvider from "@/components/PWAProvider";
 import { ToastProvider } from "@/components/ui/Toast";
+import SystemErrorProvider from "@/components/ui/SystemErrorProvider";
 
 const beVietnamPro = Be_Vietnam_Pro({
   subsets: ["latin", "vietnamese"],
-  weight: ["400", "500", "600", "700", "800", "900"],
+  weight: ["400", "500", "600", "700"],
   display: "swap",
   variable: "--font-be-vietnam-pro",
 });
@@ -68,7 +69,9 @@ export default function RootLayout({
       <body className={beVietnamPro.className}>
         <PWAProvider>
           <ToastProvider>
-            <QueryProvider>{children}</QueryProvider>
+            <QueryProvider>
+              <SystemErrorProvider>{children}</SystemErrorProvider>
+            </QueryProvider>
           </ToastProvider>
         </PWAProvider>
       </body>

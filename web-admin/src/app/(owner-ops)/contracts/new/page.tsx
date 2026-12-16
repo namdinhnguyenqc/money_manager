@@ -7,12 +7,14 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, CalendarDays, Home, UserRound, WalletCards } from "lucide-react";
 import { z } from "zod";
 import LoadingSkeleton from "@/components/ops/LoadingSkeleton";
-import { createContract, createTenant, describeServiceType, formatMoney, formatMoneyOrFree, getFloorFromRoomName, getRoomArea, getServiceCategory, getServiceUnitLabel, loadRentalRooms, loadRoom, loadServiceConfigs, normalizeRoomStatus, onlyDigits, loadDeposits, loadWallets, Wallet, loadBoardingHouses, seedDefaultServices } from "@/lib/rentalOps";
+import { createContract, createTenant, describeServiceType, formatMoney, formatMoneyOrFree, getFloorFromRoomName, getRoomArea, getServiceCategory, getServiceUnitLabel, loadRentalRooms, loadRoom, loadServiceConfigs, normalizeRoomStatus, onlyDigits, loadDeposits, loadWallets, Wallet, loadBoardingHouses, seedDefaultServices, type CoTenant } from "@/lib/rentalOps";
+import CoTenantsEditor from "@/components/ops/CoTenantsEditor";
 import StatusBadge from "@/components/ops/StatusBadge";
 import { invalidateOwnerOpsQueries } from "@/utils/queryInvalidation";
 import OperationStatusPopup from "@/components/ui/OperationStatusPopup";
 import { useToast } from "@/components/ui/Toast";
 import Button from "@/components/ui/Button";
+import { Select } from "@/components/ui/Input";
 import PageContainer from "@/components/ui/PageContainer";
 
 const tenantSchema = z.object({
@@ -50,6 +52,7 @@ export default function NewContractPage() {
   const [error, setError] = useState("");
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [tenant, setTenant] = useState({ full_name: "", phone: "", id_number: "", email: "" });
+  const [coTenants, setCoTenants] = useState<CoTenant[]>([]);
 
   const [contract, setContract] = useState({
     start_date: today,
@@ -199,6 +202,7 @@ export default function NewContractPage() {
           waterStart: Number(contract.water_start),
           occupantCount: Number(contract.occupant_count || 1),
           note: contract.note,
+          coTenants,
           serviceIds: selectedServiceIds,
           walletId: contract.walletId || undefined,
         });
@@ -277,7 +281,7 @@ export default function NewContractPage() {
         <div className="rounded-xl border border-slate-200 bg-white p-8 shadow-md">
           <div className="text-center mb-8">
             <span className="inline-flex items-center justify-center w-16 h-16 rounded-full bg-blue-50 text-blue-600 text-3xl mb-4">🚀</span>
-            <h1 className="text-2xl font-black text-slate-900">Thiết lập hệ thống ban đầu</h1>
+            <h1 className="text-2xl font-semibold text-slate-900">Thiết lập hệ thống ban đầu</h1>
             <p className="text-slate-500 mt-2 text-sm">Để lập hợp đồng thuê đầu tiên, bạn chỉ cần có cơ sở và ít nhất một phòng. Dịch vụ có thể thiết lập sau.</p>
           </div>
 
@@ -285,16 +289,16 @@ export default function NewContractPage() {
             {/* Step 1: Boarding House */}
             <div className={`flex items-center justify-between p-4 rounded-xl border transition-all ${hasFacilities ? 'border-emerald-100 bg-emerald-50/50' : 'border-slate-100 bg-slate-50/50'}`}>
               <div className="flex items-center gap-3">
-                <span className={`flex items-center justify-center w-8 h-8 rounded-full text-sm font-bold ${hasFacilities ? 'bg-emerald-500 text-white' : 'bg-slate-200 text-slate-600'}`}>
+                <span className={`flex items-center justify-center w-8 h-8 rounded-full text-sm font-semibold ${hasFacilities ? 'bg-emerald-500 text-white' : 'bg-slate-200 text-slate-600'}`}>
                   {hasFacilities ? "✓" : "1"}
                 </span>
                 <div>
-                  <h3 className="text-sm font-bold text-slate-900">Thiết lập cơ sở (Nhà trọ)</h3>
+                  <h3 className="text-sm font-semibold text-slate-900">Thiết lập cơ sở (Nhà trọ)</h3>
                   <p className="text-xs text-slate-500 mt-0.5">{hasFacilities ? "Đã tạo ít nhất 1 cơ sở" : "Yêu cầu tạo ít nhất 1 cơ sở để quản lý phòng"}</p>
                 </div>
               </div>
               {!hasFacilities && (
-                <Link href="/owner/boarding-houses" className="text-xs font-black text-blue-600 hover:text-blue-800 bg-white border border-slate-200 rounded-lg px-3 py-2 shadow-sm transition-all hover:bg-slate-50">
+                <Link href="/owner/boarding-houses" className="text-xs font-semibold text-blue-600 hover:text-blue-800 bg-white border border-slate-200 rounded-lg px-3 py-2 shadow-sm transition-all hover:bg-slate-50">
                   Thêm ngay →
                 </Link>
               )}
@@ -303,11 +307,11 @@ export default function NewContractPage() {
             {/* Step 2: Rooms */}
             <div className={`flex items-center justify-between p-4 rounded-xl border transition-all ${hasRooms ? 'border-emerald-100 bg-emerald-50/50' : 'border-slate-100 bg-slate-50/50'}`}>
               <div className="flex items-center gap-3">
-                <span className={`flex items-center justify-center w-8 h-8 rounded-full text-sm font-bold ${hasRooms ? 'bg-emerald-500 text-white' : 'bg-slate-200 text-slate-600'}`}>
+                <span className={`flex items-center justify-center w-8 h-8 rounded-full text-sm font-semibold ${hasRooms ? 'bg-emerald-500 text-white' : 'bg-slate-200 text-slate-600'}`}>
                   {hasRooms ? "✓" : "2"}
                 </span>
                 <div>
-                  <h3 className="text-sm font-bold text-slate-900">Thiết lập danh sách phòng</h3>
+                  <h3 className="text-sm font-semibold text-slate-900">Thiết lập danh sách phòng</h3>
                   <p className="text-xs text-slate-500 mt-0.5">{hasRooms ? "Đã tạo danh sách phòng" : "Yêu cầu thêm phòng vào cơ sở của bạn"}</p>
                 </div>
               </div>
@@ -333,11 +337,11 @@ export default function NewContractPage() {
             {/* Step 3: Service Configs */}
             <div className={`flex items-center justify-between gap-4 p-4 rounded-xl border transition-all ${hasBasicServices ? 'border-emerald-100 bg-emerald-50/50' : 'border-amber-200 bg-amber-50/50'}`}>
               <div className="flex items-center gap-3">
-                <span className={`flex items-center justify-center w-8 h-8 rounded-full text-sm font-bold ${hasBasicServices ? 'bg-emerald-500 text-white' : 'bg-slate-200 text-slate-600'}`}>
+                <span className={`flex items-center justify-center w-8 h-8 rounded-full text-sm font-semibold ${hasBasicServices ? 'bg-emerald-500 text-white' : 'bg-slate-200 text-slate-600'}`}>
                   {hasBasicServices ? "✓" : "3"}
                 </span>
                 <div>
-                  <h3 className="text-sm font-bold text-slate-900">Cấu hình dịch vụ <span className="font-medium text-amber-700">(bắt buộc)</span></h3>
+                  <h3 className="text-sm font-semibold text-slate-900">Cấu hình dịch vụ <span className="font-medium text-amber-700">(bắt buộc)</span></h3>
                   <p className="text-xs text-slate-500 mt-0.5">
                     {!hasElectric && "Thiếu dịch vụ Điện. "}
                     {!hasWater && "Thiếu dịch vụ Nước. "}
@@ -350,7 +354,7 @@ export default function NewContractPage() {
                 <Button type="button" variant="primary" size="sm" onClick={handleSeedServices} loading={seedingServices}>
                   {seedingServices ? "Đang tạo..." : "Tạo bộ mẫu"}
                 </Button>
-                <Link href="/owner/services" className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-black text-blue-600 hover:bg-slate-50">
+                <Link href="/owner/services" className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-blue-600 hover:bg-slate-50">
                   Tự cấu hình →
                 </Link>
               </div>}
@@ -365,14 +369,14 @@ export default function NewContractPage() {
   if (roomQuery.isLoading) return <LoadingSkeleton rows={4} />;
 
   return (
-    <PageContainer width="wide">
-      <Link href="/rooms" className="mb-4 inline-flex items-center gap-2 text-sm font-medium text-slate-500 hover:text-blue-700">
-        <ArrowLeft size={15} />
-        Quay lại danh sách phòng
+    <PageContainer width="split">
+      <Link href="/rooms" className="mb-3 inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-blue-700">
+        <ArrowLeft size={14} />
+        Danh sách phòng
       </Link>
-      <div className="mb-5 sm:mb-6">
-        <h1 className="text-xl font-bold leading-7 tracking-[-0.02em] text-slate-950 sm:text-[22px]">Tạo hợp đồng mới</h1>
-        <p className="mt-1 text-sm leading-5 text-slate-600">Nhập thông tin khách thuê và điều khoản hợp đồng.</p>
+      <div className="mb-4">
+        <h1 className="text-lg font-semibold leading-7 tracking-[-0.02em] text-slate-950 sm:text-xl">Tạo hợp đồng mới</h1>
+        <p className="mt-0.5 text-[13px] leading-5 text-slate-600">Nhập thông tin khách thuê và điều khoản hợp đồng.</p>
       </div>
 
       {error && <div className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
@@ -392,37 +396,54 @@ export default function NewContractPage() {
           <div className="flex min-w-0 flex-1 items-center gap-3">
             <div className="grid h-11 w-11 shrink-0 place-items-center rounded-lg bg-blue-50 text-blue-700"><Home size={20} /></div>
             <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2"><span className="text-lg font-bold text-slate-950">Phòng {room.name}</span><StatusBadge status={normalizeRoomStatus(room)} /></div>
+              <div className="flex flex-wrap items-center gap-2"><span className="text-lg font-semibold text-slate-950">Phòng {room.name}</span><StatusBadge status={normalizeRoomStatus(room)} /></div>
               <p className="mt-0.5 text-sm text-slate-600">{getFloorFromRoomName(room.name)} · {getRoomArea(room)}m² · {formatMoney(room.price)}/tháng</p>
             </div>
           </div>
-          <label className="w-full sm:w-64">
+          <div className="w-full sm:w-64">
             <span className="mb-1 block text-xs font-semibold text-slate-600">Đổi phòng</span>
-            <select className="input" value={room.id} onChange={(event) => router.replace(`/contracts/new?room_id=${event.target.value}&facility_id=${facilityId || ""}`)}>
+            <Select
+              aria-label="Đổi phòng"
+              value={room.id}
+              onChange={(event) => router.replace(`/contracts/new?room_id=${event.target.value}&facility_id=${facilityId || ""}`)}
+            >
               {(vacantRoomsQuery.data || []).map((item) => <option key={item.id} value={item.id}>{item.name} · {formatMoney(item.price)}</option>)}
-            </select>
-          </label>
+            </Select>
+          </div>
         </div>
       ) : <div className="mb-5 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">Không tìm thấy phòng hoặc phòng không còn khả dụng.</div>}
 
-      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_300px]">
-        <form id="new-contract-form" onSubmit={submit} className="divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white">
-          <FormSection icon={<UserRound size={18} />} title="Khách thuê" description="Thông tin người đứng tên hợp đồng.">
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Họ và tên *" error={fieldErrors.full_name}><input autoFocus autoComplete="name" className="input" placeholder="Nguyễn Văn An" value={tenant.full_name} onChange={(e) => setTenant((prev) => ({ ...prev, full_name: e.target.value }))} /></Field>
-              <Field label="Số điện thoại *" error={fieldErrors.phone}><input autoComplete="tel" className="input" inputMode="tel" placeholder="0901 234 567" value={tenant.phone} onChange={(e) => setTenant((prev) => ({ ...prev, phone: onlyDigits(e.target.value) }))} /></Field>
-              <Field label="CCCD" hint="Không bắt buộc" error={fieldErrors.id_number}><input autoComplete="off" className="input" inputMode="numeric" placeholder="Nhập số CCCD" value={tenant.id_number} onChange={(e) => setTenant((prev) => ({ ...prev, id_number: onlyDigits(e.target.value) }))} /></Field>
-              <Field label="Email" hint="Không bắt buộc" error={fieldErrors.email}><input autoComplete="email" className="input" type="email" placeholder="email@example.com" value={tenant.email} onChange={(e) => setTenant((prev) => ({ ...prev, email: e.target.value }))} /></Field>
+      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_330px]">
+        <form id="new-contract-form" onSubmit={submit} className="divide-y divide-slate-100 rounded-xl border border-slate-200/90 bg-white">
+          <FormSection icon={<UserRound size={16} />} title="Khách thuê" description="Thông tin người đứng tên hợp đồng.">
+            <div className="grid gap-3.5 sm:grid-cols-2">
+              <Field label="Họ và tên *" error={fieldErrors.full_name}><input autoFocus autoComplete="name" className="input h-9 py-1.5" placeholder="Nguyễn Văn An" value={tenant.full_name} onChange={(e) => setTenant((prev) => ({ ...prev, full_name: e.target.value }))} /></Field>
+              <Field label="Số điện thoại *" error={fieldErrors.phone}><input autoComplete="tel" className="input h-9 py-1.5" inputMode="tel" placeholder="0901 234 567" value={tenant.phone} onChange={(e) => setTenant((prev) => ({ ...prev, phone: onlyDigits(e.target.value) }))} /></Field>
+              <Field label="CCCD" hint="Không bắt buộc" error={fieldErrors.id_number}><input autoComplete="off" className="input h-9 py-1.5" inputMode="numeric" placeholder="Nhập số CCCD" value={tenant.id_number} onChange={(e) => setTenant((prev) => ({ ...prev, id_number: onlyDigits(e.target.value) }))} /></Field>
+              <Field label="Email" hint="Không bắt buộc" error={fieldErrors.email}><input autoComplete="email" className="input h-9 py-1.5" type="email" placeholder="email@example.com" value={tenant.email} onChange={(e) => setTenant((prev) => ({ ...prev, email: e.target.value }))} /></Field>
+            </div>
+            <div className="mt-5 border-t border-slate-100 pt-4">
+              <CoTenantsEditor
+                items={coTenants}
+                onChange={setCoTenants}
+                onSuggestedOccupantCount={(suggested) =>
+                  setContract((prev) => ({ ...prev, occupant_count: String(suggested) }))
+                }
+              />
             </div>
           </FormSection>
 
-          <FormSection icon={<CalendarDays size={18} />} title="Thời hạn và tiền thuê" description="Các điều khoản chính của hợp đồng.">
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Ngày bắt đầu *" error={fieldErrors.start_date}><input className="input" type="date" value={contract.start_date} onChange={(e) => setContract((prev) => ({ ...prev, start_date: e.target.value }))} /></Field>
-              <Field label="Ngày kết thúc *" hint={monthCount ? `${monthCount} tháng` : undefined} error={fieldErrors.end_date}><input className="input" type="date" value={contract.end_date} onChange={(e) => setContract((prev) => ({ ...prev, end_date: e.target.value }))} /></Field>
-              <Field label="Tiền thuê mỗi tháng *" error={fieldErrors.rent_amount}><input className="input" min={1} inputMode="numeric" type="number" value={contract.rent_amount} onChange={(e) => setContract((prev) => ({ ...prev, rent_amount: e.target.value }))} /></Field>
-              <Field label="Ngày thu tiền *" hint="Từ ngày 1 đến 28" error={fieldErrors.billing_day}><input className="input" type="number" min={1} max={28} value={contract.billing_day} onChange={(e) => setContract((prev) => ({ ...prev, billing_day: e.target.value }))} /></Field>
-              <Field label="Số người ở *" error={fieldErrors.occupant_count}><input className="input" type="number" min={1} value={contract.occupant_count} onChange={(e) => setContract((prev) => ({ ...prev, occupant_count: e.target.value }))} /></Field>
+          <FormSection icon={<CalendarDays size={16} />} title="Thời hạn và tiền thuê" description="Các điều khoản chính của hợp đồng.">
+            <div className="grid grid-cols-2 gap-3.5">
+              <Field label="Ngày bắt đầu *" error={fieldErrors.start_date}><input className="input h-9 py-1.5" type="date" value={contract.start_date} onChange={(e) => setContract((prev) => ({ ...prev, start_date: e.target.value }))} /></Field>
+              <Field label="Ngày kết thúc *" hint={monthCount ? `${monthCount} tháng` : undefined} error={fieldErrors.end_date}><input className="input h-9 py-1.5" type="date" value={contract.end_date} onChange={(e) => setContract((prev) => ({ ...prev, end_date: e.target.value }))} /></Field>
+            </div>
+            <div className="mt-3.5 grid grid-cols-2 gap-3.5 sm:grid-cols-3">
+              <div className="col-span-2 sm:col-span-1">
+                <Field label="Tiền thuê/tháng *" error={fieldErrors.rent_amount}><input className="input h-9 py-1.5" min={1} inputMode="numeric" type="number" value={contract.rent_amount} onChange={(e) => setContract((prev) => ({ ...prev, rent_amount: e.target.value }))} /></Field>
+              </div>
+              <Field label="Ngày thu *" hint="1–28" error={fieldErrors.billing_day}><input className="input h-9 py-1.5" type="number" min={1} max={28} value={contract.billing_day} onChange={(e) => setContract((prev) => ({ ...prev, billing_day: e.target.value }))} /></Field>
+              <Field label="Số người *" error={fieldErrors.occupant_count}><input className="input h-9 py-1.5" type="number" min={1} value={contract.occupant_count} onChange={(e) => setContract((prev) => ({ ...prev, occupant_count: e.target.value }))} /></Field>
             </div>
           </FormSection>
 
@@ -432,7 +453,7 @@ export default function NewContractPage() {
                 <div className="grid gap-4 sm:grid-cols-2">
                   <div>
                     <p className="text-sm font-semibold text-amber-900">Đã thu cọc giữ phòng</p>
-                    <p className="mt-1 text-xl font-bold text-amber-700">{formatMoney(roomDepositPaid)}</p>
+                    <p className="mt-1 text-xl font-semibold text-amber-700">{formatMoney(roomDepositPaid)}</p>
                     <p className="mt-1 text-xs text-amber-800">
                       Khách: {roomDeposit.tenant_name} · Mức cọc cam kết: <strong>{formatMoney(roomDepositTarget)}</strong>
                     </p>
@@ -464,24 +485,24 @@ export default function NewContractPage() {
             ) : <Field label="Tiền cọc" error={fieldErrors.deposit_amount}><input className="input sm:max-w-xs" min={0} type="number" value={contract.deposit_amount} onChange={(e) => setContract((prev) => ({ ...prev, deposit_amount: e.target.value }))} /></Field>}
             <div className="mt-4">
               <Field label="Ví nhận tiền cọc *" error={fieldErrors.walletId}>
-                {walletsQuery.data && walletsQuery.data.length === 0 ? <div className="rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-900">Chưa có ví nhận tiền. <a href="/owner/settings" className="font-semibold text-blue-700 underline" target="_blank">Tạo ví trong Cài đặt</a>.</div> : <select className="input sm:max-w-md" value={contract.walletId} onChange={(e) => setContract((prev) => ({ ...prev, walletId: e.target.value }))}>{walletsQuery.data?.map((w: Wallet) => <option key={w.id} value={w.id}>{w.name} · {formatMoney(w.balance || 0)}</option>)}</select>}
+                {walletsQuery.data && walletsQuery.data.length === 0 ? <div className="rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-900">Chưa có ví nhận tiền. <a href="/owner/settings" className="font-semibold text-blue-700 underline" target="_blank">Tạo ví trong Cài đặt</a>.</div> : <div className="sm:max-w-md"><Select value={contract.walletId} onChange={(e) => setContract((prev) => ({ ...prev, walletId: e.target.value }))}>{walletsQuery.data?.map((w: Wallet) => <option key={w.id} value={w.id}>{w.name} · {formatMoney(w.balance || 0)}</option>)}</Select></div>}
               </Field>
             </div>
           </FormSection>
 
           <details className="group" open>
             <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-5 py-4 font-semibold text-slate-900 sm:px-6"><span>Dịch vụ và chỉ số đầu kỳ <span className="ml-1 text-sm font-normal text-slate-500">({selectedServiceIds.length} dịch vụ)</span></span><span className="text-slate-400 transition-transform group-open:rotate-180">⌄</span></summary>
-            <div className="border-t border-slate-100 px-5 pb-6 pt-5 sm:px-6">
-              <div className="mb-5 grid gap-4 sm:grid-cols-2">
-                <Field label="Điện đầu kỳ (kWh) *" error={fieldErrors.electric_start}><input className="input" type="number" min={0} value={contract.electric_start} onChange={(e) => setContract((prev) => ({ ...prev, electric_start: e.target.value }))} /></Field>
-                <Field label="Nước đầu kỳ (m³) *" error={fieldErrors.water_start}><input className="input" type="number" min={0} value={contract.water_start} onChange={(e) => setContract((prev) => ({ ...prev, water_start: e.target.value }))} /></Field>
+            <div className="border-t border-slate-100 px-5 pb-5 pt-4 sm:px-6">
+              <div className="mb-4 grid grid-cols-2 gap-3.5">
+                <Field label="Điện đầu kỳ (kWh) *" error={fieldErrors.electric_start}><input className="input h-9 py-1.5" type="number" min={0} value={contract.electric_start} onChange={(e) => setContract((prev) => ({ ...prev, electric_start: e.target.value }))} /></Field>
+                <Field label="Nước đầu kỳ (m³) *" error={fieldErrors.water_start}><input className="input h-9 py-1.5" type="number" min={0} value={contract.water_start} onChange={(e) => setContract((prev) => ({ ...prev, water_start: e.target.value }))} /></Field>
               </div>
               <div className="grid gap-2 sm:grid-cols-2">
                 {services.length === 0 ? <p className="text-sm text-slate-600">Chưa có dịch vụ. Bạn vẫn có thể tạo hợp đồng chỉ thu tiền phòng.</p> : services.map((service) => {
                   const checked = selectedServiceIds.some((id) => String(id) === String(service.id));
                   const category = getServiceCategory(service);
                   const price = category === "electricity" && room?.has_ac && Number(service.unit_price_ac || 0) > 0 ? Number(service.unit_price_ac || 0) : Number(service.unit_price || 0);
-                  return <label key={service.id} className={`flex cursor-pointer items-start gap-3 rounded-lg border px-3 py-3 transition-colors ${checked ? "border-blue-200 bg-blue-50" : "border-slate-200 hover:bg-slate-50"}`}><input type="checkbox" className="mt-0.5 h-4 w-4 rounded border-slate-300" checked={checked} onChange={(event) => setSelectedServiceIds((prev) => event.target.checked ? [...prev, service.id] : prev.filter((item) => String(item) !== String(service.id)))} /><span className="min-w-0"><span className="block text-sm font-semibold text-slate-900">{service.name}</span><span className="mt-0.5 block text-xs text-slate-600">{describeServiceType(service)} · {formatMoneyOrFree(price)}{price ? getServiceUnitLabel(service) : ""}</span></span></label>;
+                  return <label key={service.id} className={`flex cursor-pointer items-start gap-3 rounded-lg border px-3 py-3 transition-colors ${checked ? "border-blue-200 bg-blue-50" : "border-slate-200 hover:bg-slate-50"}`}><input type="checkbox" className="mt-0.5 h-4 w-4 rounded border-slate-300" checked={checked} onChange={(event) => setSelectedServiceIds((prev) => event.target.checked ? [...prev, service.id] : prev.filter((item) => String(item) !== String(service.id)))} /><span className="min-w-0"><span className="block text-sm font-semibold text-slate-900">{service.name}</span><span className={`mt-0.5 block text-xs ${checked ? "text-blue-900/80" : "text-slate-600"}`}>{describeServiceType(service)} · {formatMoneyOrFree(price)}{price ? getServiceUnitLabel(service) : ""}</span></span></label>;
                 })}
               </div>
               <div className="mt-5"><Field label="Ghi chú" hint="Không bắt buộc" error={fieldErrors.note}><textarea className="input min-h-[88px] resize-y" placeholder="Điều khoản hoặc lưu ý riêng..." value={contract.note} onChange={(e) => setContract((prev) => ({ ...prev, note: e.target.value }))} /></Field></div>
@@ -489,19 +510,27 @@ export default function NewContractPage() {
           </details>
         </form>
 
-        <aside className="rounded-xl border border-slate-200 bg-white p-5 lg:sticky lg:top-5">
-          <h2 className="font-bold text-slate-950">Kiểm tra trước khi tạo</h2>
-          <dl className="mt-4 divide-y divide-slate-100 text-sm">
+        <aside className="rounded-xl border border-slate-200/90 bg-white p-4 lg:sticky lg:top-16">
+          <h2 className="text-sm font-semibold text-slate-950">Kiểm tra trước khi tạo</h2>
+          <dl className="mt-3 divide-y divide-slate-100 text-xs">
             <SummaryRow label="Phòng" value={room?.name || "—"} />
             <SummaryRow label="Khách thuê" value={tenant.full_name || "Chưa nhập"} muted={!tenant.full_name} />
+            <SummaryRow
+              label="Số người ở"
+              value={
+                coTenants.length > 0
+                  ? `${contract.occupant_count || 1} người (+${coTenants.length} ở cùng)`
+                  : `${contract.occupant_count || 1} người`
+              }
+            />
             <SummaryRow label="Thời hạn" value={monthCount ? `${monthCount} tháng` : "Chưa chọn"} muted={!monthCount} />
             <SummaryRow label="Tiền thuê" value={formatMoney(Number(contract.rent_amount || 0))} />
             <SummaryRow label="Tiền cọc" value={formatMoney(roomDeposit ? roomDepositPaid + Number(contract.supplementary_deposit || 0) : Number(contract.deposit_amount || 0))} />
           </dl>
-          <Button form="new-contract-form" type="submit" variant="primary" size="lg" className="mt-5 w-full" disabled={isSubmitting || success || !room}>
+          <Button form="new-contract-form" type="submit" variant="primary" size="lg" className="mt-4 w-full" disabled={isSubmitting || success || !room}>
             {isSubmitting ? "Đang tạo hợp đồng..." : success ? "Đã tạo hợp đồng" : "Tạo hợp đồng"}
           </Button>
-          <p className="mt-3 text-center text-xs leading-5 text-slate-500">Kiểm tra thông tin trước khi tạo. Bạn có thể chỉnh sửa hợp đồng sau.</p>
+          <p className="mt-2.5 text-center text-[11px] leading-4 text-slate-500">Bạn có thể chỉnh sửa hợp đồng hoặc dịch vụ sau khi tạo.</p>
         </aside>
       </div>
     </PageContainer>
@@ -509,7 +538,7 @@ export default function NewContractPage() {
 }
 
 function FormSection({ icon, title, description, children }: { icon: React.ReactNode; title: string; description: string; children: React.ReactNode }) {
-  return <section className="p-5 sm:p-6"><div className="mb-5 flex items-start gap-3"><span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-slate-100 text-slate-700">{icon}</span><div><h2 className="font-bold text-slate-950">{title}</h2><p className="mt-0.5 text-sm text-slate-600">{description}</p></div></div>{children}</section>;
+  return <section className="p-5 sm:p-6"><div className="mb-5 flex items-start gap-3"><span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-slate-100 text-slate-700">{icon}</span><div><h2 className="font-semibold text-slate-950">{title}</h2><p className="mt-0.5 text-sm text-slate-600">{description}</p></div></div>{children}</section>;
 }
 
 function SummaryRow({ label, value, muted = false }: { label: string; value: React.ReactNode; muted?: boolean }) {

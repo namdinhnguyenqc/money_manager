@@ -53,16 +53,16 @@ export default function PricingServicesTab({
   return (
     <div className="space-y-6 animate-in fade-in duration-300">
       <div className="flex items-center justify-between border-b border-slate-100 pb-4">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-amber-50 flex items-center justify-center border border-amber-100">
-            <Zap size={20} className="text-amber-600 animate-bounce-slow" />
+        <div className="flex items-center gap-2.5">
+          <div className="w-9 h-9 rounded-lg bg-amber-50 flex items-center justify-center border border-amber-100">
+            <Zap size={18} className="text-amber-600" />
           </div>
           <div>
-            <h3 className="text-lg font-black text-slate-900 tracking-tight">Bảng giá dịch vụ</h3>
-            <p className="text-xs text-slate-500 font-medium">Cấu hình đơn giá định mức dịch vụ điện, nước, tiện ích phòng trọ.</p>
+            <h3 className="text-base font-semibold text-slate-900">Bảng giá dịch vụ</h3>
+            <p className="text-xs text-slate-500">Cấu hình đơn giá định mức dịch vụ điện, nước, tiện ích phòng trọ.</p>
           </div>
         </div>
-        <Button variant="secondary" onClick={() => setShowAddService(!showAddService)} icon={<Plus size={14} />}>
+        <Button variant="primary" size="sm" onClick={() => setShowAddService(!showAddService)} icon={<Plus size={14} />}>
           Thêm dịch vụ mới
         </Button>
       </div>
@@ -72,7 +72,7 @@ export default function PricingServicesTab({
           <div role="dialog" aria-modal="true" aria-labelledby="add-service-title" className="w-full max-w-lg rounded-xl bg-white p-5 shadow-xl sm:p-6">
             <div className="mb-5 flex items-start justify-between gap-4">
               <div>
-                <h2 id="add-service-title" className="text-xl font-bold text-slate-950">Thêm dịch vụ phòng trọ mới</h2>
+                <h2 id="add-service-title" className="text-xl font-semibold text-slate-950">Thêm dịch vụ phòng trọ mới</h2>
                 <p className="mt-1 text-sm text-slate-600">Đơn giá máy lạnh và đơn vị tính có thể bổ sung sau bằng nút Sửa.</p>
               </div>
               <Button type="button" variant="ghost" size="sm" onClick={() => setShowAddService(false)} aria-label="Đóng form" icon={<X size={18} />} />
@@ -109,7 +109,7 @@ export default function PricingServicesTab({
           <div role="dialog" aria-modal="true" aria-labelledby="edit-service-title" className="w-full max-w-lg rounded-xl bg-white p-5 shadow-xl sm:p-6">
             <div className="mb-5 flex items-start justify-between gap-4">
               <div>
-                <h2 id="edit-service-title" className="text-xl font-bold text-slate-950">Sửa cấu hình dịch vụ</h2>
+                <h2 id="edit-service-title" className="text-xl font-semibold text-slate-950">Sửa cấu hình dịch vụ</h2>
               </div>
               <Button type="button" variant="ghost" size="sm" onClick={() => setEditingServiceId(null)} aria-label="Đóng form" icon={<X size={18} />} />
             </div>
@@ -177,21 +177,21 @@ export default function PricingServicesTab({
           return (
             <div
               key={service.id}
-              className={`group relative rounded-xl border p-5 transition-all duration-300 bg-white ${
+              className={`group relative rounded-xl border p-4 sm:p-5 transition-colors bg-white ${
                 service.active
-                  ? "border-slate-200/80 shadow-sm hover:shadow-md hover:border-slate-300"
-                  : "border-slate-200/50 bg-slate-50/50 opacity-75"
+                  ? "border-slate-200/90 hover:border-slate-300"
+                  : "border-slate-200/60 bg-slate-50/50 opacity-75"
               }`}
             >
               <div className="flex items-start justify-between gap-4">
                 <div className={`w-10 h-10 rounded-xl flex items-center justify-center border ${iconBg}`}>
-                  <IconComponent size={20} className={service.active && isElec ? "animate-pulse" : ""} />
+                  <IconComponent size={18} />
                 </div>
 
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1">
                   <Button
                     variant="ghost"
-                    size="sm"
+                    size="xs"
                     onClick={() => { setEditingServiceId(service.id); setEditingService(service); }}
                     title="Sửa dịch vụ"
                     aria-label="Sửa dịch vụ"
@@ -199,7 +199,7 @@ export default function PricingServicesTab({
                   />
                   <Button
                     variant="danger-ghost"
-                    size="sm"
+                    size="xs"
                     onClick={() => handleDeleteService(service.id)}
                     title="Xóa dịch vụ"
                     aria-label="Xóa dịch vụ"
@@ -208,9 +208,9 @@ export default function PricingServicesTab({
                 </div>
               </div>
 
-              <div className="mt-4 space-y-1">
-                <h4 className="font-bold text-slate-900 text-sm tracking-tight">{service.name}</h4>
-                <span className="inline-flex items-center rounded-full bg-slate-50 border border-slate-100 px-2 py-0.5 text-[9px] font-black uppercase text-slate-500">
+              <div className="mt-3.5 space-y-1">
+                <h4 className="font-semibold text-slate-900 text-sm tracking-tight">{service.name}</h4>
+                <span className="inline-flex items-center rounded-md bg-slate-100 border border-slate-200/70 px-2 py-0.5 text-[11px] font-medium text-slate-600">
                   {service.type === "metered" ? "Theo số đo" :
                     service.type === "per_person" ? "Theo người" :
                     service.type === "per_room" ? "Theo phòng" : "Cố định"}
@@ -218,22 +218,22 @@ export default function PricingServicesTab({
                 </span>
               </div>
 
-              <div className="mt-4 pt-3 border-t border-slate-100 flex items-end justify-between">
+              <div className="mt-3.5 pt-3 border-t border-slate-100 flex items-end justify-between">
                 <div className="flex flex-col">
-                  <span className="text-[9px] font-extrabold text-slate-400 uppercase tracking-wider">Đơn giá chuẩn</span>
-                  <span className="text-base font-black text-slate-900 mt-0.5">{formatMoney(service.unit_price)}</span>
+                  <span className="text-xs font-medium text-slate-500">Đơn giá chuẩn</span>
+                  <span className="text-base font-semibold tabular-nums text-slate-900 mt-0.5">{formatMoney(service.unit_price)}</span>
                 </div>
 
                 {service.unit_price_ac > 0 && (
                   <div className="flex flex-col text-right">
-                    <span className="text-[9px] font-extrabold text-slate-400 uppercase tracking-wider">Đơn giá máy lạnh</span>
-                    <span className="text-xs font-bold text-slate-700 mt-0.5">{formatMoney(service.unit_price_ac)}</span>
+                    <span className="text-xs font-medium text-slate-500">Đơn giá máy lạnh</span>
+                    <span className="text-xs font-semibold tabular-nums text-slate-700 mt-0.5">{formatMoney(service.unit_price_ac)}</span>
                   </div>
                 )}
               </div>
 
-              <div className="mt-4 flex items-center justify-between pt-2 border-t border-slate-100/50">
-                <span className={`text-[10px] font-extrabold uppercase tracking-wide ${service.active ? "text-emerald-600" : "text-slate-400"}`}>
+              <div className="mt-3.5 flex items-center justify-between pt-2.5 border-t border-slate-100/70">
+                <span className={`text-xs font-semibold ${service.active ? "text-emerald-700" : "text-slate-400"}`}>
                   {service.active ? "Đang kích hoạt" : "Tạm dừng"}
                 </span>
 

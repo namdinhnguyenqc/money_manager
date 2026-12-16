@@ -4,6 +4,7 @@ import React, { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { API_URL } from '@/lib/api';
+import { isLocalHttpOrigin } from "@/utils/demoSession";
 import Logo from "@/components/ui/Logo";
 import {
   Building2,
@@ -57,6 +58,11 @@ export default function LandingPageClient() {
 
   useEffect(() => {
     const loadPosts = async () => {
+      if (isLocalHttpOrigin()) {
+        setDbPosts([]);
+        setLoadingPosts(false);
+        return;
+      }
       try {
         const res = await fetch(`${API_URL}/public/articles?limit=4`);
         if (res.ok) {

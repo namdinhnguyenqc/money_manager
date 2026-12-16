@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import RBACGuard from "@/components/RBACGuard";
 import {
+  loadInvoices,
   loadRentalRooms,
   normalizeRoomStatus,
   formatMoney,
@@ -18,19 +19,18 @@ import {
 } from "@/lib/rentalOps";
 import { Users, Search, Plus, MoreHorizontal, Pencil, Trash2, X } from "lucide-react";
 import PageHeader from "@/components/ui/PageHeader";
-import MetricCard from "@/components/ui/MetricCard";
+import MetricStrip from "@/components/ui/MetricStrip";
+import FilterToolbar from "@/components/ui/FilterToolbar";
 import Card from "@/components/ui/Card";
 import Badge from "@/components/ui/Badge";
 import Button from "@/components/ui/Button";
 import Input, { Label } from "@/components/ui/Input";
 import Pagination from "@/components/ui/Pagination";
-import { filterPillActive, filterPillInactive } from "@/components/ui/design-tokens";
 import ConfirmDialog from "@/components/ops/ConfirmDialog";
 import { useToast } from "@/components/ui/Toast";
 import PageContainer from "@/components/ui/PageContainer";
-import FilterBar from "@/components/ui/FilterBar";
 
-type TenantWithRoom = Tenant & { room?: RentalRoom; isActive: boolean };
+type TenantWithRoom = Tenant & { room?: RentalRoom; isActive: boolean; outstanding: number };
 
 const pageSize = 20;
 
@@ -40,35 +40,60 @@ export default function OwnerTenantsPage() {
 
   const tenantsQuery = useQuery({ queryKey: ["tenants"], queryFn: loadTenants, staleTime: 30_000 });
   const roomsQuery = useQuery({ queryKey: ["rooms", "all"], queryFn: () => loadRentalRooms(), staleTime: 30_000 });
+  const invoicesQuery = useQuery({ queryKey: ["invoices", "all"], queryFn: () => loadInvoices(), staleTime: 30_000 });
   const tenants = useMemo(() => tenantsQuery.data ?? [], [tenantsQuery.data]);
   const rooms = useMemo(() => roomsQuery.data ?? [], [roomsQuery.data]);
+  const invoices = useMemo(() => invoicesQuery.data ?? [], [invoicesQuery.data]);
   const loading = tenantsQuery.isLoading || roomsQuery.isLoading;
 
   const [searchQuery, setSearchQuery] = useState("");
-  const [filter, setFilter] = useState<"all" | "active" | "inactive">("all");
+  const [filter, setFilter] = useState<"all" | "debt" | "active" | "inactive">("all");
   const [page, setPage] = useState(1);
 
   const [addOpen, setAddOpen] = useState(false);
   const [editingTenant, setEditingTenant] = useState<Tenant | null>(null);
   const [deletingTenant, setDeletingTenant] = useState<TenantWithRoom | null>(null);
 
+  const unpaidByRoomId = useMemo(() => {
+    const map = new Map<string, number>();
+    invoices.forEach((inv) => {
+      const rem = Math.max(0, Number(inv.total_amount || 0) - Number(inv.paid_amount || 0));
+      if (rem > 0 && inv.status !== "paid" && inv.status !== "merged" && inv.status !== "merged_paid") {
+        const key = String(inv.room_id || "");
+        if (key) map.set(key, (map.get(key) || 0) + rem);
+      }
+    });
+    return map;
+  }, [invoices]);
+
   const enriched = useMemo<TenantWithRoom[]>(() => {
     return tenants.map((t) => {
       const room = rooms.find((r) => String(r.tenant_id || "") === String(t.id));
       const status = room ? String(normalizeRoomStatus(room)) : null;
       const isActive = status === "occupied" || status === "expiring_soon" || status === "reserved";
-      return { ...t, room, isActive };
+      const fromRoom = Number(room?.outstanding_amount || 0);
+      const fromInvoices = room ? unpaidByRoomId.get(String(room.id)) || 0 : 0;
+      const outstanding = Math.max(fromRoom, fromInvoices);
+      return { ...t, room, isActive, outstanding };
     });
-  }, [tenants, rooms]);
+  }, [tenants, rooms, unpaidByRoomId]);
 
   const activeCount = useMemo(() => enriched.filter((t) => t.isActive).length, [enriched]);
+  const debtCount = useMemo(() => enriched.filter((t) => t.outstanding > 0).length, [enriched]);
   const totalOutstanding = useMemo(
-    () => enriched.reduce((total, tenant) => total + Number(tenant.room?.outstanding_amount || 0), 0),
+    () => enriched.reduce((total, tenant) => total + tenant.outstanding, 0),
     [enriched]
   );
 
   const filtered = useMemo(() => {
-    let list = filter === "active" ? enriched.filter((t) => t.isActive) : filter === "inactive" ? enriched.filter((t) => !t.isActive) : enriched;
+    let list =
+      filter === "debt"
+        ? enriched.filter((t) => t.outstanding > 0)
+        : filter === "active"
+        ? enriched.filter((t) => t.isActive)
+        : filter === "inactive"
+        ? enriched.filter((t) => !t.isActive)
+        : enriched;
     if (searchQuery.trim()) {
       const q = searchQuery.trim().toLowerCase();
       list = list.filter((t) => t.name.toLowerCase().includes(q) || t.phone?.includes(q) || t.id_card?.includes(q));
@@ -97,51 +122,51 @@ export default function OwnerTenantsPage() {
 
   return (
     <RBACGuard allowedRoles={["OWNER", "SUPER_ADMIN"]}>
-      <PageContainer width="wide" className="animate-in fade-in duration-500">
+      <PageContainer width="wide">
         <PageHeader
           title="Khách thuê"
-          description={loading ? "Đang tải..." : `${filtered.length} khách thuê`}
+          description="Quản lý thông tin người thuê, phòng đang ở và tình trạng công nợ."
           actions={
-            <Button variant="primary" icon={<Plus size={16} />} onClick={() => setAddOpen(true)}>
+            <Button variant="primary" size="md" icon={<Plus size={15} />} onClick={() => setAddOpen(true)}>
               Thêm khách thuê
             </Button>
           }
         />
 
-        <div className="mb-6 grid gap-3 sm:grid-cols-3">
-          <MetricCard label="Tổng khách thuê" value={tenants.length} icon={<Users size={18} />} />
-          <MetricCard label="Đang thuê phòng" value={activeCount} icon={<Users size={18} />} tone="success" />
-          <MetricCard
-            label="Tổng công nợ"
-            value={formatMoney(totalOutstanding)}
-            icon={<Users size={18} />}
-            tone={totalOutstanding > 0 ? "danger" : "default"}
-          />
-        </div>
+        <MetricStrip
+          items={[
+            { label: "Tổng khách thuê", value: `${tenants.length} người`, tone: "primary" },
+            { label: "Đang thuê phòng", value: `${activeCount} người`, tone: "success" },
+            {
+              label: "Tổng công nợ",
+              value: formatMoney(totalOutstanding),
+              hint: debtCount > 0 ? `${debtCount} khách cần nhắc thu` : "Không có công nợ",
+              tone: totalOutstanding > 0 ? "danger" : "default",
+              delta: debtCount > 0 ? { label: `${debtCount} đang nợ`, tone: "negative" } : undefined,
+            },
+          ]}
+        />
 
-        <FilterBar
+        <FilterToolbar
+          tabs={[
+            { value: "all", label: "Tất cả", count: enriched.length },
+            { value: "debt", label: "Đang nợ", count: debtCount },
+            { value: "active", label: "Đang thuê", count: activeCount },
+            { value: "inactive", label: "Chưa có phòng", count: enriched.length - activeCount },
+          ]}
+          activeTab={filter}
+          onTabChange={setFilter}
           actions={
-            <div className="w-full sm:w-72">
-              <Input icon={<Search size={16} />} placeholder="Tìm tên, SĐT, CCCD..." value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} />
+            <div className="w-full sm:w-64">
+              <Input
+                icon={<Search size={14} />}
+                placeholder="Tìm tên, SĐT, CCCD..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+              />
             </div>
           }
-        >
-          <div className="flex flex-wrap gap-2">
-            {([
-              { key: "all", label: "Tất cả" },
-              { key: "active", label: "Đang thuê" },
-              { key: "inactive", label: "Chưa có phòng" },
-            ] as const).map(({ key, label }) => (
-              <button
-                key={key}
-                onClick={() => setFilter(key)}
-                className={`rounded-full border px-4 py-2 text-sm font-semibold transition-all ${filter === key ? filterPillActive : filterPillInactive}`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        </FilterBar>
+        />
 
         {tenantsQuery.isError && (
           <div className="mb-6 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-semibold text-red-700">
@@ -160,14 +185,14 @@ export default function OwnerTenantsPage() {
             <div className="mb-4 rounded-full bg-slate-50 p-6 text-slate-300">
               <Users size={40} />
             </div>
-            <h3 className="text-base font-bold text-slate-900">Không tìm thấy khách thuê</h3>
+            <h3 className="text-base font-semibold text-slate-900">Không tìm thấy khách thuê</h3>
             <p className="mt-1 max-w-xs text-sm text-slate-500">
               {searchQuery ? "Không có kết quả nào khớp với tìm kiếm của bạn." : "Bắt đầu bằng cách thêm khách thuê vào hệ thống."}
             </p>
           </Card>
         ) : (
-          <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-            <div className="hidden grid-cols-[minmax(220px,1.5fr)_minmax(120px,0.7fr)_minmax(130px,0.8fr)_minmax(120px,0.7fr)_42px] gap-4 border-b border-slate-200 bg-slate-50 px-5 py-3 text-xs font-bold uppercase tracking-wide text-slate-500 md:grid">
+          <div className="overflow-hidden rounded-xl border border-[#E3E5E3] bg-white shadow-[0_1px_2px_rgba(11,18,32,0.03)]">
+            <div className="hidden grid-cols-[minmax(220px,1.5fr)_minmax(120px,0.7fr)_minmax(130px,0.8fr)_minmax(120px,0.7fr)_42px] gap-4 border-b border-[#E7E9E6] bg-[#F8F9F8] px-4 py-2.5 text-xs font-medium text-slate-500 md:grid md:px-5">
               <span>Khách thuê</span>
               <span>Phòng</span>
               <span>Trạng thái</span>
@@ -177,38 +202,38 @@ export default function OwnerTenantsPage() {
             {visible.map((tenant) => {
               const room = tenant.room;
               const status = room ? String(normalizeRoomStatus(room)) : null;
-              const outstanding = Number(room?.outstanding_amount || 0);
+              const outstanding = tenant.outstanding;
               const badgeVariant =
                 status === "expired" ? "danger" : status === "expiring_soon" ? "warning" : tenant.isActive ? "success" : "neutral";
               const badgeLabel =
                 status === "expired" ? "Hết hạn" : status === "expiring_soon" ? "Sắp hết hạn" : tenant.isActive ? "Đang thuê" : "Chưa có phòng";
 
               return (
-                <div key={tenant.id} className="grid gap-2 border-b border-slate-100 px-4 py-4 last:border-b-0 md:grid-cols-[minmax(220px,1.5fr)_minmax(120px,0.7fr)_minmax(130px,0.8fr)_minmax(120px,0.7fr)_42px] md:items-center md:gap-4 md:px-5">
+                <div key={tenant.id} className="grid gap-2 border-b border-[#EFEFED] px-4 py-3.5 transition-colors hover:bg-[#F7F8F7] last:border-b-0 md:grid-cols-[minmax(220px,1.5fr)_minmax(120px,0.7fr)_minmax(130px,0.8fr)_minmax(120px,0.7fr)_42px] md:items-center md:gap-4 md:px-5">
                   <Link href={`/owner/tenants/${tenant.id}`} className="flex min-w-0 items-center gap-3 group">
-                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-sm font-bold text-blue-700">
+                    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#ECEEEB] text-xs font-medium text-[#0B1220]">
                       {tenant.name.charAt(0).toUpperCase()}
                     </div>
                     <div className="min-w-0">
-                      <div className="truncate font-bold text-slate-900 group-hover:text-blue-700">{tenant.name}</div>
-                      <div className="mt-0.5 truncate text-xs text-slate-500">{tenant.phone || "Chưa có SĐT"}</div>
+                      <div className="truncate text-sm font-medium text-[#0B1220] group-hover:text-blue-700">{tenant.name}</div>
+                      <div className="mt-0.5 truncate text-xs font-normal text-slate-500 tabular-nums">{tenant.phone || "Chưa có SĐT"}</div>
                     </div>
                   </Link>
 
                   <div className="flex items-center justify-between gap-2 md:block">
-                    <span className="text-xs font-medium text-slate-500 md:hidden">Phòng</span>
-                    <span className="text-sm font-semibold text-slate-800">{room?.name || "—"}</span>
+                    <span className="text-xs font-normal text-slate-500 md:hidden">Phòng</span>
+                    <span className="text-sm font-medium text-[#0B1220]">{room?.name || "—"}</span>
                   </div>
 
                   <div className="flex items-center justify-between gap-2 md:block">
-                    <span className="text-xs font-medium text-slate-500 md:hidden">Trạng thái</span>
+                    <span className="text-xs font-normal text-slate-500 md:hidden">Trạng thái</span>
                     <Badge variant={badgeVariant}>{badgeLabel}</Badge>
                   </div>
 
                   <div className="flex items-center justify-between gap-2 md:block md:text-right">
-                    <span className="text-xs font-medium text-slate-500 md:hidden">Công nợ</span>
-                    <span className={outstanding > 0 ? "text-sm font-bold text-red-700" : "text-sm font-medium text-slate-500"}>
-                      {outstanding > 0 ? formatMoney(outstanding) : "0 đ"}
+                    <span className="text-xs font-normal text-slate-500 md:hidden">Công nợ</span>
+                    <span className={outstanding > 0 ? "text-sm font-semibold tabular-nums text-rose-700" : "text-sm font-normal tabular-nums text-slate-500"}>
+                      {outstanding > 0 ? formatMoney(outstanding) : "0 ₫"}
                     </span>
                   </div>
 
@@ -358,7 +383,7 @@ function TenantFormModal({
     >
       <form onSubmit={handleSubmit} className="w-full max-w-lg rounded-xl bg-white p-6 shadow-2xl animate-in zoom-in-95 duration-300" role="dialog" aria-modal="true">
         <div className="mb-5 flex items-center justify-between">
-          <h2 className="text-xl font-bold text-slate-900">{title}</h2>
+          <h2 className="text-xl font-semibold text-slate-900">{title}</h2>
           <Button type="button" variant="ghost" size="sm" disabled={saving} onClick={onClose} aria-label="Đóng" icon={<X size={18} />} />
         </div>
         <div className="grid gap-4 sm:grid-cols-2">

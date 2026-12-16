@@ -13,6 +13,7 @@ import { useToast } from "@/components/ui/Toast";
 import Button from "@/components/ui/Button";
 import Card from "@/components/ui/Card";
 import Input, { Select, FormField } from "@/components/ui/Input";
+import SegmentedControl from "@/components/ui/SegmentedControl";
 import PageHeader from "@/components/ui/PageHeader";
 import PageContainer from "@/components/ui/PageContainer";
 import { radius } from "@/components/ui/design-tokens";
@@ -93,42 +94,37 @@ export default function CategoriesPage() {
   };
 
   return (
-    <PageContainer width="narrow">
+    <PageContainer width="default">
       <PageHeader
-        subtitle="Cấu hình"
         title="Danh mục thu chi"
-        description="Quản lý danh mục cho các khoản thu nhập và chi phí."
+        description="Quản lý danh mục cho các khoản thu nhập và chi phí vận hành."
         actions={
-          <Button variant="primary" icon={<Plus size={15} />} onClick={() => { setForm((f) => ({ ...f, walletId: wallets[0]?.id ?? "" })); setFormOpen((v) => !v); }}>
+          <Button variant="primary" size="md" icon={<Plus size={15} />} onClick={() => { setForm((f) => ({ ...f, walletId: wallets[0]?.id ?? "" })); setFormOpen((v) => !v); }}>
             Thêm danh mục
           </Button>
         }
       />
 
       {/* Income / Expense tabs */}
-      <div className="mb-4 flex gap-2">
-        {(["income", "expense"] as const).map((t) => (
-          <button
-            key={t}
-            onClick={() => setActiveTab(t)}
-            className={`h-10 flex-1 ${radius.control} border px-4 text-sm font-semibold transition-colors ${
-              activeTab === t
-                ? t === "income"
-                  ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                  : "border-red-200 bg-red-50 text-red-700"
-                : "border-slate-200 bg-white text-slate-500 hover:bg-slate-50"
-            }`}
-          >
-            {t === "income" ? "Khoản thu" : "Khoản chi"}
-          </button>
-        ))}
+      <div className="mb-4">
+        <SegmentedControl
+          fullWidth
+          size="md"
+          ariaLabel="Loại danh mục"
+          value={activeTab}
+          onChange={setActiveTab}
+          options={[
+            { value: "income", label: "Khoản thu" },
+            { value: "expense", label: "Khoản chi" },
+          ]}
+        />
       </div>
 
       {/* Add form */}
       {formOpen && (
         <Card className="mb-4 space-y-4 p-5">
           <div className="flex items-center justify-between">
-            <h3 className="text-sm font-bold text-slate-900">
+            <h3 className="text-sm font-semibold text-slate-900">
               Thêm danh mục {activeTab === "income" ? "thu" : "chi"}
             </h3>
             <Button variant="ghost" size="sm" onClick={resetForm} aria-label="Đóng" icon={<X size={16} />} />

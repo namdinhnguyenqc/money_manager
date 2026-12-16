@@ -44,17 +44,16 @@ export default function OwnerAuditLogsPage() {
     <RBACGuard allowedRoles={["OWNER", "SUPER_ADMIN"]}>
       <PageContainer width="wide">
         <PageHeader
-          subtitle="Quản lý vận hành"
           title="Nhật ký thao tác"
-          description="Theo dõi các hành động booking quan trọng."
+          description="Theo dõi lịch sử các thay đổi hợp đồng, hóa đơn và cấu hình quan trọng."
         />
         {loading ? <LoadingSkeleton rows={5} /> : null}
         {error ? (
-          <div className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>
+          <div className="mb-4 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-semibold text-red-700">{error}</div>
         ) : null}
-        {!loading && items.length === 0 ? <EmptyState message="Chưa có audit log." /> : null}
+        {!loading && items.length === 0 ? <EmptyState message="Chưa có nhật ký thao tác." /> : null}
         {items.length > 0 ? (
-          <DataTable headers={["Actor", "Thao tác", "Resource", "Thời gian"]}>
+          <DataTable headers={["Người thực hiện", "Thao tác", "Đối tượng", "Thời gian"]}>
             {items.map((item) => (
               <tr key={item.id} className={tableRow}>
                 <td className={`${tableCell} font-medium text-slate-900`}>{item.actor}</td>

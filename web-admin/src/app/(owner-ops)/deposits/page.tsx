@@ -1,20 +1,21 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Calendar,
-  History,
   Home,
   Plus,
   QrCode,
   Search,
+  ShieldAlert,
   ShieldCheck,
   User,
-  Wallet as WalletIcon,
+  XCircle,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
+import ConfirmDialog from "@/components/ops/ConfirmDialog";
 import StatusBadge from "@/components/ops/StatusBadge";
 import LoadingSkeleton from "@/components/ops/LoadingSkeleton";
 import {
@@ -27,36 +28,42 @@ import {
 import Button from "@/components/ui/Button";
 import Input from "@/components/ui/Input";
 import PageHeader from "@/components/ui/PageHeader";
-import MetricCard from "@/components/ui/MetricCard";
+import MetricStrip from "@/components/ui/MetricStrip";
+import FilterToolbar, { type FilterTabItem } from "@/components/ui/FilterToolbar";
+import ActionMenu from "@/components/ui/ActionMenu";
 import DataTable from "@/components/ui/DataTable";
 import Pagination from "@/components/ui/Pagination";
+import PageContainer from "@/components/ui/PageContainer";
 import { invalidateOwnerOpsQueries } from "@/utils/queryInvalidation";
 import { useToast } from "@/components/ui/Toast";
-import { filterPillActive, filterPillInactive } from "@/components/ui/design-tokens";
-import PageContainer from "@/components/ui/PageContainer";
-import FilterBar from "@/components/ui/FilterBar";
 
 const pageSize = 10;
 type FilterValue = "holding" | "all" | "pending" | "transferred" | "forfeited" | "cancelled";
 
-const statusFilters: Array<{ label: string; value: FilterValue }> = [
-  { label: "Đang giữ cọc", value: "holding" },
-  { label: "Tất cả", value: "all" },
-  { label: "Chờ thanh toán QR", value: "pending" },
-  { label: "Đã nhận phòng", value: "transferred" },
-  { label: "Khách bỏ cọc", value: "forfeited" },
-  { label: "Đã hủy cọc", value: "cancelled" },
-];
-
 function getDepositPaid(d: Deposit): number {
   return Math.max(
     0,
-    Number(d.paid_amount ?? (d.status === "holding" || d.status === "held" || d.status === "transferred" || d.status === "forfeited" ? d.amount : 0)),
+    Number(
+      d.paid_amount ??
+        (d.status === "holding" ||
+        d.status === "held" ||
+        d.status === "transferred" ||
+        d.status === "forfeited"
+          ? d.amount
+          : 0),
+    ),
   );
 }
 
 function getDepositTarget(d: Deposit): number {
   return Math.max(Number(d.amount || 0), Number(d.target_amount || d.amount || 0));
+}
+
+function fmtViDate(value?: string | null): string {
+  if (!value) return "—";
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value));
+  if (!m) return String(value);
+  return `${m[3]}/${m[2]}/${m[1]}`;
 }
 
 export default function DepositsPage() {
@@ -69,6 +76,8 @@ export default function DepositsPage() {
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<FilterValue>("holding");
   const [page, setPage] = useState(1);
+  const [confirmCloseDeposit, setConfirmCloseDeposit] = useState<Deposit | null>(null);
+  const [closingDeposit, setClosingDeposit] = useState(false);
 
   useEffect(() => {
     if (urlRoomId) {
@@ -83,6 +92,25 @@ export default function DepositsPage() {
   });
 
   const deposits = useMemo(() => depositsQuery.data ?? [], [depositsQuery.data]);
+
+  const statusTabs = useMemo<FilterTabItem<FilterValue>[]>(() => {
+    const countHolding = deposits.filter((d) =>
+      ["holding", "held", "pending"].includes(String(d.status)),
+    ).length;
+    const countPending = deposits.filter((d) => d.status === "pending").length;
+    const countTransferred = deposits.filter((d) => d.status === "transferred").length;
+    const countForfeited = deposits.filter((d) => d.status === "forfeited").length;
+    const countCancelled = deposits.filter((d) => d.status === "cancelled").length;
+
+    return [
+      { label: "Đang giữ cọc", value: "holding", count: countHolding },
+      { label: "Tất cả", value: "all", count: deposits.length },
+      { label: "Chờ QR", value: "pending", count: countPending },
+      { label: "Đã nhận phòng", value: "transferred", count: countTransferred },
+      { label: "Bỏ cọc", value: "forfeited", count: countForfeited },
+      { label: "Đã hủy", value: "cancelled", count: countCancelled },
+    ];
+  }, [deposits]);
 
   const filtered = useMemo(() => {
     let result = deposits;
@@ -121,9 +149,7 @@ export default function DepositsPage() {
     .reduce(
       (sum, d) =>
         sum +
-        Number(
-          d.qr_payable_amount ?? Math.max(0, Number(d.amount || 0) - getDepositPaid(d)),
-        ),
+        Number(d.qr_payable_amount ?? Math.max(0, Number(d.amount || 0) - getDepositPaid(d))),
       0,
     );
 
@@ -132,79 +158,61 @@ export default function DepositsPage() {
   ).length;
 
   return (
-    <PageContainer width="wide" className="animate-in fade-in duration-300">
+    <PageContainer width="wide">
       <PageHeader
-        subtitle="Quản lý tài chính"
-        icon={<History size={14} />}
         title="Tiền Cọc"
-        description="Tạo phiếu đặt cọc kèm mã QR tự đối soát SePay, theo dõi cọc 1 phần và cọc hợp đồng."
+        description="Quản lý phiếu đặt cọc VietQR tự đối soát SePay, cọc giữ chỗ 1 phần và cọc đủ hợp đồng."
         actions={
-          <Link href="/deposits/new">
-            <Button variant="primary" icon={<Plus size={16} />}>
-              Tạo đặt cọc & QR
-            </Button>
-          </Link>
+          <Button href="/deposits/new" variant="primary" size="md" icon={<Plus size={15} />}>
+            Tạo đặt cọc & QR
+          </Button>
         }
       />
 
-      {/* Summary Cards */}
-      <div className="mb-6 grid gap-4 sm:grid-cols-3">
-        <MetricCard
-          label="Cọc giữ chỗ đã thu"
-          value={formatMoney(totalHoldingPaid)}
-          icon={<WalletIcon size={18} />}
-          tone="primary"
-          description="Tiền cọc thực tế đã nhận, chờ khách vào ở"
-        />
-        <MetricCard
-          label="Đang chờ quét QR"
-          value={formatMoney(totalPendingQr)}
-          icon={<QrCode size={18} />}
-          tone="warning"
-          description="Tự động gạch khi khách chuyển khoản SePay"
-        />
-        <MetricCard
-          label="Phòng đang giữ chỗ"
-          value={String(openRoomCount)}
-          icon={<Home size={18} />}
-          tone="success"
-          description="Bao gồm phòng đã cọc và phòng đang chờ QR"
-        />
-      </div>
+      <MetricStrip
+        items={[
+          {
+            label: "Cọc giữ chỗ đã thu",
+            value: formatMoney(totalHoldingPaid),
+            hint: "Tiền cọc thực thu, chờ khách vào ở",
+            tone: "primary",
+          },
+          {
+            label: "Đang chờ quét QR",
+            value: formatMoney(totalPendingQr),
+            hint: "Tự động gạch phiếu qua SePay",
+            tone: "warning",
+          },
+          {
+            label: "Phòng đang giữ chỗ",
+            value: String(openRoomCount),
+            hint: "Gồm phòng đã cọc & đang chờ QR",
+            tone: "success",
+          },
+        ]}
+      />
 
-      <FilterBar
+      <FilterToolbar
+        tabs={statusTabs}
+        activeTab={statusFilter}
+        onTabChange={setStatusFilter}
         actions={
-          <div className="w-full sm:w-72">
+          <div className="w-full sm:w-64">
             <Input
-              icon={<Search size={15} />}
-              placeholder="Tìm tên khách, phòng, SĐT, mã TCDEP..."
+              icon={<Search size={14} />}
+              placeholder="Tìm khách, phòng, mã cọc..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
           </div>
         }
-      >
-        <div className="-mx-1 flex w-full items-center gap-1.5 overflow-x-auto px-1 pb-1 scrollbar-none sm:mx-0 sm:w-auto sm:flex-wrap sm:px-0 sm:pb-0">
-          {statusFilters.map((item) => (
-            <button
-              key={item.value}
-              type="button"
-              onClick={() => setStatusFilter(item.value)}
-              className={`shrink-0 rounded-full border px-4 py-2 text-sm font-semibold transition-colors ${
-                statusFilter === item.value ? filterPillActive : filterPillInactive
-              }`}
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
-      </FilterBar>
+      />
 
       {/* Desktop Table */}
       <DataTable
         className="hidden lg:block"
         headers={[
-          "Thông tin phòng",
+          "Phòng giữ chỗ",
           "Khách đặt cọc",
           "Đã thu / Tổng cọc",
           "Hạn giữ phòng",
@@ -214,19 +222,19 @@ export default function DepositsPage() {
       >
         {depositsQuery.isLoading ? (
           <tr>
-            <td colSpan={6} className="px-6 py-20 text-center">
+            <td colSpan={6} className="px-6 py-16 text-center">
               <LoadingSkeleton rows={5} />
             </td>
           </tr>
         ) : filtered.length === 0 ? (
           <tr>
-            <td colSpan={6} className="px-6 py-20 text-center">
-              <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-slate-50 text-slate-300">
-                <ShieldCheck size={28} />
+            <td colSpan={6} className="px-6 py-16 text-center">
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-slate-50 text-slate-300">
+                <ShieldCheck size={24} />
               </div>
-              <h3 className="mt-3 text-base font-bold text-slate-900">Không có phiếu đặt cọc phù hợp</h3>
-              <p className="mt-1 text-sm text-slate-500">
-                Tạo phiếu đặt cọc mới để xuất mã QR gửi cho khách thuê.
+              <h3 className="mt-2.5 text-sm font-semibold text-slate-900">Không có phiếu đặt cọc phù hợp</h3>
+              <p className="mt-0.5 text-xs text-slate-500">
+                Bấm Tạo đặt cọc & QR để xuất phiếu gửi cho khách thuê.
               </p>
             </td>
           </tr>
@@ -235,20 +243,20 @@ export default function DepositsPage() {
             <DepositRow
               key={deposit.id}
               deposit={deposit}
-              onUpdated={() => invalidateOwnerOpsQueries(queryClient, { roomId: deposit.room_id })}
+              onRequestClose={() => setConfirmCloseDeposit(deposit)}
             />
           ))
         )}
       </DataTable>
 
       {/* Mobile card list */}
-      <div className="space-y-3 lg:hidden">
+      <div className="space-y-2.5 lg:hidden">
         {depositsQuery.isLoading ? (
-          <div className="rounded-xl border border-slate-200 bg-white px-4 py-8 text-center text-sm text-slate-500">
+          <div className="rounded-xl border border-slate-200 bg-white px-4 py-6 text-center text-xs text-slate-500">
             Đang tải...
           </div>
         ) : filtered.length === 0 ? (
-          <div className="rounded-xl border border-slate-200 bg-white px-4 py-8 text-center text-sm text-slate-500">
+          <div className="rounded-xl border border-slate-200 bg-white px-4 py-6 text-center text-xs text-slate-500">
             Không có dữ liệu tiền cọc.
           </div>
         ) : (
@@ -258,27 +266,27 @@ export default function DepositsPage() {
             const remaining = Math.max(0, target - paid);
             const isOpen = ["holding", "held", "pending"].includes(String(deposit.status));
             return (
-              <div key={deposit.id} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+              <div key={deposit.id} className="rounded-xl border border-slate-200/90 bg-white p-3.5">
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <Link
                       href={`/deposits/${deposit.id}`}
-                      className="font-bold text-slate-900 hover:text-blue-700"
+                      className="text-sm font-semibold text-slate-900 hover:text-blue-700"
                     >
                       {deposit.room_name || "—"}
                     </Link>
                     {deposit.facility_name && (
-                      <div className="text-xs text-slate-400">{deposit.facility_name}</div>
+                      <div className="text-[11px] text-slate-500">{deposit.facility_name}</div>
                     )}
-                    <div className="mt-1 text-sm font-medium text-slate-700">{deposit.tenant_name}</div>
+                    <div className="mt-0.5 text-xs font-medium text-slate-700">{deposit.tenant_name}</div>
                   </div>
                   <div className="shrink-0 text-right">
-                    <div className="font-bold text-slate-900 whitespace-nowrap">
+                    <div className="text-sm font-semibold tabular-nums text-slate-900 whitespace-nowrap">
                       {formatMoney(paid > 0 ? paid : deposit.amount)}
                     </div>
                     {target > paid && isOpen && (
-                      <div className="text-[11px] font-medium text-amber-700">
-                        Cọc đủ: {formatMoney(target)}
+                      <div className="text-[11px] font-medium tabular-nums text-amber-700">
+                        Đủ: {formatMoney(target)}
                       </div>
                     )}
                     <div className="mt-1">
@@ -287,55 +295,41 @@ export default function DepositsPage() {
                   </div>
                 </div>
 
-                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
-                  <div className="flex items-center gap-1 text-xs text-slate-500">
+                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5">
+                  <div className="flex items-center gap-1 text-[11px] tabular-nums text-slate-600">
                     <Calendar size={12} />
-                    {deposit.hold_until ? `Giữ đến ${deposit.hold_until}` : deposit.deposit_date}
+                    {deposit.hold_until ? `Giữ đến ${fmtViDate(deposit.hold_until)}` : fmtViDate(deposit.deposit_date)}
                     {remaining > 0 && paid > 0 && isOpen ? ` · Thiếu ${formatMoney(remaining)}` : ""}
                   </div>
                   <div className="flex items-center gap-1.5">
                     <Button
                       href={`/deposits/${deposit.id}`}
                       variant="outline"
-                      size="sm"
-                      icon={<QrCode size={14} />}
+                      size="xs"
+                      icon={<QrCode size={13} />}
                     >
                       Phiếu QR
                     </Button>
                     {isOpen && (
-                      <Button
-                        variant="danger-ghost"
-                        size="sm"
-                        onClick={() => {
-                          if (paid > 0) {
-                            if (
-                              window.confirm(
-                                `Khách ${deposit.tenant_name} không nhận phòng? Giữ lại ${formatMoney(paid)} tiền cọc và mở lại phòng?`,
-                              )
-                            ) {
-                              forfeitReservationDeposit(deposit.id)
-                                .then(() => {
-                                  showToast("Đã ghi nhận khách mất cọc và mở lại phòng.", "success");
-                                  void invalidateOwnerOpsQueries(queryClient, { roomId: deposit.room_id });
-                                })
-                                .catch((err: any) =>
-                                  showToast(err?.message || "Không xử lý được bỏ cọc.", "error"),
-                                );
-                            }
-                          } else if (window.confirm("Hủy phiếu QR đặt cọc chưa thanh toán này?")) {
-                            cancelDeposit(deposit.id, "Hủy bởi chủ nhà")
-                              .then(() => {
-                                showToast("Đã hủy phiếu QR cọc.", "success");
-                                void invalidateOwnerOpsQueries(queryClient, { roomId: deposit.room_id });
-                              })
-                              .catch((err: any) =>
-                                showToast(err?.message || "Không hủy được phiếu cọc.", "error"),
-                              );
-                          }
-                        }}
-                      >
-                        {paid > 0 ? "Bỏ cọc" : "Hủy QR"}
-                      </Button>
+                      <ActionMenu
+                        size="xs"
+                        items={[
+                          ...(paid > 0
+                            ? [
+                                {
+                                  label: "Tạo hợp đồng nhận phòng",
+                                  href: `/contracts/new?room_id=${deposit.room_id}`,
+                                },
+                              ]
+                            : []),
+                          {
+                            label: paid > 0 ? "Khách bỏ cọc (Mất cọc)" : "Hủy phiếu QR",
+                            tone: "danger" as const,
+                            icon: paid > 0 ? <ShieldAlert size={13} /> : <XCircle size={13} />,
+                            onClick: () => setConfirmCloseDeposit(deposit),
+                          },
+                        ]}
+                      />
                     )}
                   </div>
                 </div>
@@ -346,68 +340,87 @@ export default function DepositsPage() {
       </div>
 
       <Pagination page={page} pageSize={pageSize} total={filtered.length} onPageChange={setPage} />
+
+      {confirmCloseDeposit && (() => {
+        const paidAmt = getDepositPaid(confirmCloseDeposit);
+        const isForfeit = paidAmt > 0;
+        return (
+          <ConfirmDialog
+            title={isForfeit ? "Xác nhận khách bỏ cọc?" : "Hủy phiếu QR đặt cọc?"}
+            description={
+              isForfeit
+                ? `Khách ${confirmCloseDeposit.tenant_name || ""} không nhận phòng? Giữ lại ${formatMoney(paidAmt)} tiền cọc và mở lại phòng ${confirmCloseDeposit.room_name || ""} về trạng thái Trống.`
+                : `Hủy phiếu QR đặt cọc chưa thanh toán của ${confirmCloseDeposit.tenant_name || ""} và mở lại phòng ${confirmCloseDeposit.room_name || ""}?`
+            }
+            isLoading={closingDeposit}
+            onCancel={() => setConfirmCloseDeposit(null)}
+            onConfirm={async () => {
+              setClosingDeposit(true);
+              try {
+                if (isForfeit) {
+                  await forfeitReservationDeposit(confirmCloseDeposit.id);
+                  showToast("Đã ghi nhận khách bỏ cọc và mở lại phòng.", "success");
+                } else {
+                  await cancelDeposit(confirmCloseDeposit.id, "Hủy phiếu QR chưa thanh toán");
+                  showToast("Đã hủy phiếu QR cọc.", "success");
+                }
+                void invalidateOwnerOpsQueries(queryClient, { roomId: confirmCloseDeposit.room_id });
+                setConfirmCloseDeposit(null);
+              } catch (err: any) {
+                showToast(
+                  err?.message || (isForfeit ? "Không xử lý được bỏ cọc." : "Không hủy được phiếu cọc."),
+                  "error",
+                );
+              } finally {
+                setClosingDeposit(false);
+              }
+            }}
+          />
+        );
+      })()}
     </PageContainer>
   );
 }
 
-function DepositRow({ deposit, onUpdated }: { deposit: Deposit; onUpdated: () => void }) {
-  const [confirming, setConfirming] = useState(false);
-  const { showToast } = useToast();
-
+function DepositRow({ deposit, onRequestClose }: { deposit: Deposit; onRequestClose: () => void }) {
   const paid = getDepositPaid(deposit);
   const target = getDepositTarget(deposit);
   const remaining = Math.max(0, target - paid);
   const isOpen = ["holding", "held", "pending"].includes(String(deposit.status));
   const isPartial = target > Number(deposit.amount || 0) || deposit.deposit_mode === "partial";
 
-  const closeMutation = useMutation({
-    mutationFn: () =>
-      paid > 0
-        ? forfeitReservationDeposit(deposit.id)
-        : cancelDeposit(deposit.id, "Hủy phiếu QR chưa thanh toán"),
-    onSuccess: () => {
-      setConfirming(false);
-      showToast(
-        paid > 0 ? "Đã ghi nhận khách bỏ cọc và mở lại phòng." : "Đã hủy phiếu QR cọc.",
-        "success",
-      );
-      onUpdated();
-    },
-    onError: (err: any) => showToast(err?.message || "Không xử lý được khoản cọc.", "error"),
-  });
-
   return (
-    <tr className="group transition-colors hover:bg-slate-50">
-      <td className="px-4 py-4">
-        <Link href={`/deposits/${deposit.id}`} className="flex items-center gap-3">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-slate-50 text-slate-400 transition-colors group-hover:bg-blue-50 group-hover:text-blue-600">
-            <Home size={16} />
+    <tr className="group transition-colors hover:bg-[#F7F8F7]">
+      <td className="px-3.5 py-3">
+        <Link href={`/deposits/${deposit.id}`} className="flex items-center gap-2.5">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-100/80 text-slate-500 transition-colors group-hover:bg-blue-50 group-hover:text-blue-600">
+            <Home size={15} />
           </div>
           <div className="min-w-0">
-            <div className="truncate font-semibold text-slate-900 group-hover:text-blue-700">
+            <div className="truncate text-sm font-medium text-[#0B1220] group-hover:text-blue-700">
               {deposit.room_name || "—"}
             </div>
             {deposit.facility_name && (
-              <div className="truncate text-xs text-slate-400">{deposit.facility_name}</div>
+              <div className="truncate text-xs text-slate-500">{deposit.facility_name}</div>
             )}
           </div>
         </Link>
       </td>
 
-      <td className="px-4 py-4">
+      <td className="px-3.5 py-3">
         <div className="flex items-center gap-2 text-sm text-slate-700">
-          <User size={14} className="shrink-0 text-slate-300" />
+          <User size={14} className="shrink-0 text-slate-400" />
           <div className="min-w-0">
-            <div className="truncate font-medium text-slate-900">{deposit.tenant_name}</div>
+            <div className="truncate font-normal text-[#0B1220]">{deposit.tenant_name}</div>
             {deposit.tenant_phone && (
-              <div className="text-xs text-slate-400">{deposit.tenant_phone}</div>
+              <div className="text-xs tabular-nums text-slate-500">{deposit.tenant_phone}</div>
             )}
           </div>
         </div>
       </td>
 
-      <td className="px-4 py-4">
-        <div className="text-sm font-bold text-slate-900 whitespace-nowrap">
+      <td className="px-3.5 py-3">
+        <div className="text-sm font-medium tabular-nums text-[#0B1220] whitespace-nowrap">
           {paid > 0 ? (
             <>
               Đã thu {formatMoney(paid)}
@@ -421,60 +434,60 @@ function DepositRow({ deposit, onUpdated }: { deposit: Deposit; onUpdated: () =>
         </div>
         <div className="mt-0.5 text-xs text-slate-500">
           {isOpen && paid > 0 && remaining > 0 ? (
-            <span className="font-medium text-amber-700">
-              Cọc 1 phần · Vào ở đóng thêm {formatMoney(remaining)}
+            <span className="font-normal text-amber-700">
+              Cọc 1 phần · Thiếu {formatMoney(remaining)}
             </span>
           ) : isOpen && paid === 0 && isPartial ? (
-            <span>Cọc 1 phần · Mức đủ {formatMoney(target)}</span>
+            <span>Cọc 1 phần · Đủ {formatMoney(target)}</span>
           ) : paid >= target && target > 0 ? (
             <span className="text-emerald-700">Đã đủ 100% mức cọc</span>
           ) : (
-            <span>{deposit.payment_code || "Tiền cọc"}</span>
+            <span className="font-mono">{deposit.payment_code || "Tiền cọc"}</span>
           )}
         </div>
       </td>
 
-      <td className="px-4 py-4">
-        <div className="flex items-center gap-1.5 text-sm text-slate-600 whitespace-nowrap">
-          <Calendar size={14} className="shrink-0 text-slate-300" />
-          <span>{deposit.hold_until ? `Đến ${deposit.hold_until}` : deposit.deposit_date}</span>
+      <td className="px-3.5 py-3">
+        <div className="flex items-center gap-1.5 text-xs tabular-nums text-slate-600 whitespace-nowrap">
+          <Calendar size={13} className="shrink-0 text-slate-500" />
+          <span>{deposit.hold_until ? `Đến ${fmtViDate(deposit.hold_until)}` : fmtViDate(deposit.deposit_date)}</span>
         </div>
       </td>
 
-      <td className="px-4 py-4">
+      <td className="px-3.5 py-3">
         <StatusBadge status={deposit.status} />
       </td>
 
-      <td className="px-4 py-4">
-        <div className="flex items-center gap-2">
+      <td className="px-3.5 py-3">
+        <div className="flex items-center gap-1.5">
           <Button
             href={`/deposits/${deposit.id}`}
             variant="outline"
             size="sm"
-            icon={<QrCode size={14} />}
+            icon={<QrCode size={13} />}
           >
             Phiếu QR
           </Button>
-          {isOpen && !confirming && (
-            <Button variant="danger-ghost" size="sm" onClick={() => setConfirming(true)}>
-              {paid > 0 ? "Bỏ cọc" : "Hủy QR"}
-            </Button>
-          )}
-          {confirming && (
-            <div className="flex items-center gap-1.5">
-              <Button
-                variant="danger"
-                size="sm"
-                onClick={() => closeMutation.mutate()}
-                disabled={closeMutation.isPending}
-                loading={closeMutation.isPending}
-              >
-                {paid > 0 ? "Mất cọc" : "Xác nhận"}
-              </Button>
-              <Button variant="ghost" size="sm" onClick={() => setConfirming(false)}>
-                Đóng
-              </Button>
-            </div>
+          {isOpen && (
+            <ActionMenu
+              size="sm"
+              items={[
+                ...(paid > 0
+                  ? [
+                      {
+                        label: "Tạo hợp đồng nhận phòng",
+                        href: `/contracts/new?room_id=${deposit.room_id}`,
+                      },
+                    ]
+                  : []),
+                {
+                  label: paid > 0 ? "Khách bỏ cọc (Mất cọc)" : "Hủy phiếu QR",
+                  tone: "danger" as const,
+                  icon: paid > 0 ? <ShieldAlert size={13} /> : <XCircle size={13} />,
+                  onClick: onRequestClose,
+                },
+              ]}
+            />
           )}
         </div>
       </td>

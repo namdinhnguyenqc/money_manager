@@ -5,40 +5,47 @@ import { useQueryClient } from "@tanstack/react-query";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import {
+  Banknote,
   Building2,
   FileText,
   Home,
   LayoutDashboard,
   Loader2,
   LogOut,
-  Menu,
-  MessageSquare,
+  Plus,
+  QrCode,
+  Search,
   UserCircle,
   Receipt,
   Repeat,
   Settings,
   Users,
-  Wallet,
   X,
   HelpCircle,
-  Tag,
   Bell,
   BellOff,
   ChevronDown,
-  ChevronLeft,
   ChevronRight,
-  Layers,
-  Zap,
-  Clock,
+  Gauge,
+  PanelLeftClose,
+  PanelLeftOpen,
 } from "lucide-react";
 import { API_URL } from "@/lib/api";
 import { clearClientSession, getStoredAccessToken, getStoredSessionUser } from "@/utils/session";
-import { isDemoMode, exitDemoSession } from "@/utils/demoSession";
+import { DEMO_ENABLED_EVENT, isDemoMode, exitDemoSession } from "@/utils/demoSession";
 import { authFetch, logAuthEvent } from "@/utils/authFetch";
 import { apiGet } from "@/utils/apiClient";
 import Logo from "@/components/ui/Logo";
 import Button from "@/components/ui/Button";
 import OwnerBottomNav from "@/components/owner/OwnerBottomNav";
+import OwnerCommandPalette from "@/components/owner/OwnerCommandPalette";
+import MonthlyCostGate from "@/components/owner/MonthlyCostGate";
+import {
+  MONTHLY_COST_UPDATED_EVENT,
+  MonthlyCostStatus,
+  evaluateMonthlyCostStatus,
+  parseMonthlyCostConfig,
+} from "@/lib/monthlyCosts";
 import { usePWAInstall } from "@/components/PWAProvider";
 import { usePushNotifications } from "@/hooks/usePushNotifications";
 
@@ -58,16 +65,16 @@ interface NavSection {
 
 const navSections: NavSection[] = [
   {
-    title: "Tổng quan",
+    title: "Bàn điều hành",
     items: [
-      { href: "/owner/dashboard", label: "Dashboard", icon: LayoutDashboard },
+      { href: "/owner/dashboard", label: "Tổng quan", icon: LayoutDashboard },
     ]
   },
   {
     title: "Quản lý vận hành",
     items: [
       { href: "/owner/boarding-houses", label: "Cơ sở", icon: Building2 },
-      { href: "/rooms", label: "Phòng", icon: Home },
+      { href: "/rooms", label: "Sơ đồ phòng", icon: Home },
       { href: "/owner/tenants", label: "Khách thuê", icon: Users },
       { href: "/contracts", label: "Hợp đồng", icon: FileText },
     ]
@@ -76,30 +83,17 @@ const navSections: NavSection[] = [
     title: "Tài chính & Hóa đơn",
     items: [
       { href: "/invoices", label: "Hóa đơn", icon: Receipt },
-      { href: "/deposits", label: "Tiền cọc", icon: Wallet },
-      { href: "/payments", label: "Thu tiền", icon: Wallet },
+      { href: "/deposits", label: "Tiền cọc QR", icon: QrCode },
+      { href: "/payments", label: "Thu tiền", icon: Banknote },
       { href: "/owner/transactions", label: "Sổ thu chi", icon: Repeat },
+      { href: "/owner/utilities", label: "Điện nước", icon: Gauge },
     ]
   },
-
   {
-    title: "Cấu hình",
+    title: "Hệ thống",
     items: [
+      { href: "/owner/settings", label: "Cài đặt hệ thống", icon: Settings },
       { href: "/owner/profile", label: "Hồ sơ chủ trọ", icon: UserCircle },
-      { 
-        href: "/owner/settings", 
-        label: "Cài đặt hệ thống", 
-        icon: Settings,
-        children: [
-          { href: "/owner/settings?tab=sepay-logs", label: "Kết nối SePay", icon: Layers },
-          { href: "/owner/settings?tab=zalo", label: "Kết nối Zalo", icon: MessageSquare },
-          { href: "/owner/settings?tab=notifications", label: "Nhận thông báo", icon: Bell },
-          { href: "/owner/settings?tab=overdue", label: "Hạn thanh toán & quá hạn", icon: Clock },
-          { href: "/owner/settings?tab=pricing", label: "Bảng giá dịch vụ", icon: Zap },
-          { href: "/owner/settings?tab=categories", label: "Danh mục thu chi", icon: Tag },
-          { href: "/owner/settings?tab=extension", label: "Ví & Dòng tiền", icon: Wallet },
-        ]
-      },
       { href: "/owner/feedback", label: "Báo cáo lỗi / Góp ý", icon: HelpCircle, permission: "feedback.view" },
     ]
   }
@@ -130,17 +124,31 @@ function SearchParamsHelper({ onChange }: { onChange: (params: any) => void }) {
 
 export default function OwnerWorkspaceShell({ children }: { children: React.ReactNode }) {
   const { canInstall, install } = usePWAInstall();
-  const { permission, subscribed, loading: pushLoading, isSupported: pushSupported, subscribe: subscribePush, unsubscribe: unsubscribePush } = usePushNotifications();
+  const { subscribed, loading: pushLoading, isSupported: pushSupported, subscribe: subscribePush, unsubscribe: unsubscribePush } = usePushNotifications();
   const router = useRouter();
   const queryClient = useQueryClient();
   const pathname = usePathname();
 
-  const [isSettingsOpen, setIsSettingsOpen] = useState(() => Boolean(pathname && pathname.startsWith("/owner/settings")));
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [commandOpen, setCommandOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [notificationItems, setNotificationItems] = useState<any[]>([]);
   // Never show a made-up badge while the notification request is in flight.
   // The API response is the only source of truth for unread state.
   const [unreadCount, setUnreadCount] = useState(0);
+  const [monthlyCostStatus, setMonthlyCostStatus] = useState<MonthlyCostStatus | null>(null);
+  const [monthlyModalOpen, setMonthlyModalOpen] = useState(false);
+
+  const fetchMonthlyCostStatus = useCallback(async () => {
+    try {
+      const res = await apiGet<any>("/owner/settings");
+      const rows = Array.isArray(res?.data) ? res.data : [];
+      const cfg = parseMonthlyCostConfig(rows);
+      setMonthlyCostStatus(evaluateMonthlyCostStatus(cfg));
+    } catch {
+      // Ignore if settings cannot be fetched yet
+    }
+  }, []);
 
   const fetchHeaderNotifications = useCallback(async () => {
     try {
@@ -182,9 +190,33 @@ export default function OwnerWorkspaceShell({ children }: { children: React.Reac
   }, []);
 
   useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setCommandOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  useEffect(() => {
     if (!authorized) return;
     fetchHeaderNotifications();
-  }, [authorized, fetchHeaderNotifications]);
+    fetchMonthlyCostStatus();
+  }, [authorized, fetchHeaderNotifications, fetchMonthlyCostStatus]);
+
+  useEffect(() => {
+    if (!authorized) return;
+    const onUpdated = () => fetchMonthlyCostStatus();
+    const onOpenModal = () => setMonthlyModalOpen(true);
+    window.addEventListener(MONTHLY_COST_UPDATED_EVENT, onUpdated);
+    window.addEventListener("trocare-open-monthly-cost-modal", onOpenModal);
+    return () => {
+      window.removeEventListener(MONTHLY_COST_UPDATED_EVENT, onUpdated);
+      window.removeEventListener("trocare-open-monthly-cost-modal", onOpenModal);
+    };
+  }, [authorized, fetchMonthlyCostStatus]);
 
   const toggleCollapse = () => {
     setIsCollapsed((prev) => {
@@ -210,14 +242,15 @@ export default function OwnerWorkspaceShell({ children }: { children: React.Reac
       return matches;
     }
     
-    if (hPath === "/owner/settings" && currentSearchParams?.get("tab")) {
-      return false;
-    }
-    
     return true;
   };
 
-  useEffect(() => { setDemo(isDemoMode()); }, []);
+  useEffect(() => {
+    setDemo(isDemoMode());
+    const onDemoEnabled = () => setDemo(true);
+    window.addEventListener(DEMO_ENABLED_EVENT, onDemoEnabled);
+    return () => window.removeEventListener(DEMO_ENABLED_EVENT, onDemoEnabled);
+  }, []);
 
   useEffect(() => {
     const check = async () => {
@@ -338,13 +371,7 @@ export default function OwnerWorkspaceShell({ children }: { children: React.Reac
     check();
   }, [router]);
 
-  // Auto-request push permission once user is authorized
-  useEffect(() => {
-    if (!authorized || !pushSupported || subscribed || permission === "denied") return;
-    // Small delay so the page settles before showing the browser dialog
-    const t = setTimeout(() => { subscribePush(); }, 1500);
-    return () => clearTimeout(t);
-  }, [authorized, pushSupported, subscribed, permission, subscribePush]);
+  // Push permission is toggled consciously by the owner in Settings or mobile menu (never auto-fired on login).
 
   const handleLogout = async () => {
     if (isDemoMode()) {
@@ -372,7 +399,7 @@ export default function OwnerWorkspaceShell({ children }: { children: React.Reac
 
   if (loading) {
     return (
-    <div className="flex min-h-screen bg-slate-50">
+    <div className="flex min-h-screen bg-[#F6F8FC]">
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-blue-600 focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white focus:shadow-lg"
@@ -382,8 +409,8 @@ export default function OwnerWorkspaceShell({ children }: { children: React.Reac
       <Suspense fallback={null}>
         <SearchParamsHelper onChange={setCurrentSearchParams} />
       </Suspense>
-        <aside className="hidden w-72 border-r border-slate-200 bg-white lg:block">
-          <div className="space-y-4 p-5">
+        <aside className="hidden w-[248px] border-r border-slate-200/85 bg-white lg:block">
+          <div className="space-y-4 p-4">
             <div className="h-8 w-36 animate-pulse rounded-lg bg-slate-100" />
             <div className="h-12 animate-pulse rounded-xl bg-slate-100" />
             <div className="space-y-2 pt-4">
@@ -404,14 +431,25 @@ export default function OwnerWorkspaceShell({ children }: { children: React.Reac
 
   if (!authorized) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-slate-50">
+      <div className="flex min-h-screen items-center justify-center bg-[#F6F8FC]">
         <Loader2 className="h-6 w-6 animate-spin text-blue-600" />
       </div>
     );
   }
 
+  const activeBreadcrumb = (() => {
+    for (const sec of navSections) {
+      for (const item of sec.items) {
+        if (isActiveRoute(pathname, item.href)) {
+          return { section: sec.title, label: item.label };
+        }
+      }
+    }
+    return { section: "Bàn điều hành", label: "Chủ trọ" };
+  })();
+
   return (
-    <div className="flex min-h-screen bg-slate-50">
+    <div className="flex min-h-screen bg-[#F6F8FC]">
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-blue-600 focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white focus:shadow-lg"
@@ -423,45 +461,46 @@ export default function OwnerWorkspaceShell({ children }: { children: React.Reac
       </Suspense>
       {sidebarOpen && (
         <div
-          className="fixed inset-0 z-20 bg-slate-950/40 backdrop-blur-sm transition-opacity duration-300 animate-in fade-in lg:hidden"
+          className="fixed inset-0 z-20 bg-[#0B1220]/35 backdrop-blur-sm transition-opacity duration-200 lg:hidden"
           onClick={() => setSidebarOpen(false)}
         />
       )}
 
       <aside
-        className={`fixed inset-y-0 left-0 z-30 flex flex-col border-r border-slate-200 bg-white transition-all duration-300 ease-out ${
+        className={`fixed inset-y-0 left-0 z-30 flex flex-col border-r border-slate-200/85 bg-white shadow-[1px_0_0_rgba(15,23,42,0.02)] transition-all duration-200 ease-out ${
           sidebarOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0"
-        } ${isCollapsed ? "w-72 lg:w-20" : "w-72"}`}
+        } ${isCollapsed ? "w-64 lg:w-[72px]" : "w-64 lg:w-[248px]"}`}
       >
-        <div className="flex flex-col border-b border-slate-200 shrink-0">
-          <div className="flex items-center justify-between px-5 py-4">
-            <Logo collapsed={isCollapsed} />
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={toggleCollapse}
-              aria-label={isCollapsed ? "Mở rộng menu" : "Thu hẹp menu"}
-              title={isCollapsed ? "Mở rộng menu" : "Thu hẹp menu"}
-              className="hidden lg:inline-flex h-7 w-7 px-0 bg-slate-50 text-slate-500"
-            >
-              {isCollapsed ? <ChevronRight size={14} /> : <ChevronLeft size={14} />}
-            </Button>
-          </div>
-          <div className={`flex items-center gap-3 px-5 pb-4 transition-all duration-300 ${isCollapsed ? "lg:hidden" : ""}`}>
-            <div className="min-w-0 flex-1">
-              <div className="truncate text-sm font-semibold text-slate-900">Chào, {ownerName || "bạn"}</div>
-            </div>
-            <button className="shrink-0 text-slate-500 lg:hidden" onClick={() => setSidebarOpen(false)} aria-label="Đóng menu">
-              <X size={20} />
-            </button>
-          </div>
+        <div className={`flex h-[60px] items-center border-b border-slate-200/80 shrink-0 ${isCollapsed ? "justify-between px-4 lg:justify-center lg:px-2" : "justify-between px-4"}`}>
+          <Link href="/owner/dashboard" className={isCollapsed ? "lg:hidden" : "inline-flex items-center"}>
+            <Logo compact />
+          </Link>
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            onClick={toggleCollapse}
+            aria-label={isCollapsed ? "Mở rộng menu" : "Thu hẹp menu"}
+            title={isCollapsed ? "Mở rộng menu" : "Thu hẹp menu"}
+            className="hidden lg:inline-flex h-8 w-8 p-0 rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+          >
+            {isCollapsed ? <PanelLeftOpen size={18} strokeWidth={1.75} className="shrink-0" /> : <PanelLeftClose size={18} strokeWidth={1.75} className="shrink-0" />}
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            className="h-8 w-8 p-0 rounded-lg text-slate-500 hover:bg-slate-100 lg:hidden"
+            onClick={() => setSidebarOpen(false)}
+            aria-label="Đóng menu"
+          >
+            <X size={18} className="shrink-0" />
+          </Button>
         </div>
 
-        <nav className="flex flex-1 flex-col gap-5 overflow-y-auto px-3 py-5">
+        <nav className="flex flex-1 flex-col gap-5 overflow-y-auto px-3 py-4">
           {navSections.map((section) => {
             const filteredItems = section.items.filter((item) => {
-              // If item doesn't specify a permission constraint, show it.
               if (!("permission" in item)) return true;
               return userPermissions.includes(item.permission as string);
             });
@@ -469,8 +508,8 @@ export default function OwnerWorkspaceShell({ children }: { children: React.Reac
             if (filteredItems.length === 0) return null;
 
             return (
-              <div key={section.title} className="flex flex-col gap-0.5">
-                <div className={`px-3 mb-1 text-[11px] font-bold text-slate-400 uppercase tracking-wider transition-all duration-300 ${
+              <div key={section.title} className="flex flex-col gap-1">
+                <div className={`px-3 mb-1 text-[11px] font-semibold tracking-[0.03em] text-slate-400 transition-opacity duration-150 ${
                   isCollapsed ? "lg:hidden" : ""
                 }`}>
                   {section.title}
@@ -496,36 +535,33 @@ export default function OwnerWorkspaceShell({ children }: { children: React.Reac
                           }
                         }}
                         title={isCollapsed ? item.label : undefined}
-                        className={`flex items-center transition-all duration-150 group relative ${
-                          isCollapsed 
-                            ? "lg:justify-center lg:rounded-xl lg:p-2 lg:mx-auto lg:w-9 lg:h-9 gap-3 rounded-lg px-3 py-2 text-[13px] font-semibold" 
-                            : "gap-2.5 rounded-xl px-3 py-2 text-[13px] font-semibold border border-transparent"
+                        className={`flex items-center transition-all duration-150 group relative focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+                          isCollapsed
+                            ? "lg:justify-center lg:rounded-xl lg:p-0 lg:mx-auto lg:w-10 lg:h-10 gap-3 rounded-xl px-3 h-9 text-[13.5px]"
+                            : "gap-3 rounded-xl px-3 h-9 text-[13.5px]"
                         } ${
-                          active 
-                            ? "bg-blue-50/50 border-blue-100/50 text-blue-700 shadow-sm" 
-                            : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"
+                          active
+                            ? "bg-blue-50/90 font-semibold text-blue-700 ring-1 ring-blue-200/70"
+                            : "font-medium text-slate-700 hover:bg-slate-50 hover:text-slate-950"
                         }`}
                       >
-                        {active && !isCollapsed && (
-                          <span className="absolute left-0 top-2 bottom-2 w-[3px] rounded-r bg-blue-600" />
-                        )}
-                        <Icon size={16} className={`shrink-0 transition-colors ${active ? "text-blue-600" : "text-slate-400 group-hover:text-slate-600"}`} />
-                        <span className={`min-w-0 flex-1 truncate transition-all duration-150 ${
-                          isCollapsed ? "lg:hidden" : ""
-                        }`}>
+                        <Icon
+                          size={18}
+                          strokeWidth={active ? 2 : 1.75}
+                          className={`shrink-0 transition-colors ${active ? "text-blue-600" : "text-slate-400 group-hover:text-slate-700"}`}
+                        />
+                        <span className={`min-w-0 flex-1 truncate ${isCollapsed ? "lg:hidden" : ""}`}>
                           {item.label}
                         </span>
                         {item.badge && !isCollapsed && (
-                          <span className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none text-white ${
-                            item.badge === "PRO" ? "bg-gradient-to-r from-amber-500 to-orange-500 shadow-sm" : "bg-red-500"
-                          }`}>
+                          <span className="shrink-0 rounded-full bg-blue-600 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-white">
                             {item.badge}
                           </span>
                         )}
                         {isParent && !isCollapsed && (
                           <ChevronDown
                             size={14}
-                            className={`shrink-0 transition-transform duration-150 text-slate-400 group-hover:text-slate-600 ${
+                            className={`shrink-0 transition-transform duration-150 text-slate-400 group-hover:text-slate-700 ${
                               isSettingsOpen ? "" : "-rotate-90"
                             }`}
                           />
@@ -533,7 +569,7 @@ export default function OwnerWorkspaceShell({ children }: { children: React.Reac
                       </Link>
 
                       {item.children && !isCollapsed && isSettingsOpen && (
-                        <div className="flex flex-col gap-0.5 pl-4 mt-0.5 border-l border-slate-100 ml-4.5 animate-in slide-in-from-top-1 duration-150">
+                        <div className="flex flex-col gap-0.5 pl-3.5 mt-0.5 border-l border-slate-200 ml-3.5">
                           {item.children.map((child) => {
                             const ChildIcon = child.icon;
                             const childActive = isItemActive(child.href);
@@ -543,16 +579,13 @@ export default function OwnerWorkspaceShell({ children }: { children: React.Reac
                                 href={child.href}
                                 prefetch={true}
                                 onClick={() => setSidebarOpen(false)}
-                                className={`flex items-center gap-2 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all relative ${
-                                  childActive 
-                                    ? "text-blue-700 bg-blue-50/40" 
-                                    : "text-slate-500 hover:bg-slate-50/80 hover:text-slate-900"
+                                className={`flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors relative ${
+                                  childActive
+                                    ? "text-blue-700 font-medium bg-blue-50"
+                                    : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"
                                 }`}
                               >
-                                {childActive && (
-                                  <span className="absolute left-[-1px] top-2 bottom-2 w-[2px] bg-blue-600 rounded-full" />
-                                )}
-                                <ChildIcon size={12} className={`shrink-0 ${childActive ? "text-blue-600" : "text-slate-400"}`} />
+                                <ChildIcon size={13} className={`shrink-0 ${childActive ? "text-blue-600" : "text-slate-400"}`} />
                                 <span className="truncate">{child.label}</span>
                               </Link>
                             );
@@ -567,122 +600,171 @@ export default function OwnerWorkspaceShell({ children }: { children: React.Reac
           })}
         </nav>
 
-        <div className="border-t border-slate-100 p-3 space-y-1">
+        <div className="border-t border-slate-200/80 p-3 space-y-1.5 shrink-0">
           {pushSupported && (
             <Button
               type="button"
               variant="ghost"
-              size="md"
+              size="sm"
               onClick={subscribed ? unsubscribePush : subscribePush}
               disabled={pushLoading}
-              className={`flex lg:hidden w-full justify-start gap-3 ${subscribed ? "text-emerald-600 hover:bg-emerald-50 hover:text-emerald-700" : ""}`}
+              className={`flex lg:hidden w-full justify-start gap-2.5 ${subscribed ? "text-emerald-700 hover:bg-emerald-50" : ""}`}
             >
-              {subscribed ? <Bell size={18} className="shrink-0" /> : <BellOff size={18} className="shrink-0" />}
+              {subscribed ? <Bell size={16} className="shrink-0" /> : <BellOff size={16} className="shrink-0" />}
               <span className="truncate">{subscribed ? "Thông báo đang bật" : "Bật thông báo"}</span>
-              {subscribed && <span className="ml-auto h-2 w-2 rounded-full bg-emerald-500 shrink-0" />}
             </Button>
           )}
           {canInstall && (
             <Button
               type="button"
               variant="ghost"
-              size="md"
+              size="sm"
               onClick={install}
-              className="w-full justify-start gap-3 text-blue-600 hover:bg-blue-50 hover:text-blue-700"
+              className="w-full justify-start gap-2.5 text-blue-700 hover:bg-blue-50"
             >
-              <svg className="shrink-0" width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-                <path d="M12 2a5 5 0 0 1 5 5v2h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2h2V7a5 5 0 0 1 5-5z"/>
-                <line x1="12" y1="11" x2="12" y2="17"/>
-                <line x1="9" y1="14" x2="15" y2="14"/>
-              </svg>
-              <span className="truncate">Cài ứng dụng</span>
+              <Plus size={16} className="shrink-0" />
+              <span className={`truncate ${isCollapsed ? "lg:hidden" : ""}`}>Cài ứng dụng</span>
             </Button>
           )}
+          <div className={`hidden lg:flex items-center gap-2.5 rounded-xl border border-slate-200/75 bg-slate-50/90 p-2 ${isCollapsed ? "lg:justify-center lg:border-transparent lg:bg-transparent lg:p-0" : ""}`}>
+            <div className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-blue-600 to-indigo-600 text-xs font-semibold text-white shadow-sm uppercase ${isCollapsed ? "lg:hidden" : ""}`}>
+              {(ownerName || "O").charAt(0).toUpperCase()}
+            </div>
+            <div className={`min-w-0 flex-1 ${isCollapsed ? "lg:hidden" : ""}`}>
+              <div className="truncate text-xs font-medium text-slate-900">{ownerName || "Chủ trọ"}</div>
+              {ownerEmail && <div className="truncate text-[11px] text-slate-500">{ownerEmail}</div>}
+            </div>
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              onClick={handleLogout}
+              title="Đăng xuất"
+              aria-label="Đăng xuất"
+              className="h-8 w-8 p-0 rounded-lg text-slate-400 hover:bg-red-50 hover:text-red-600 shrink-0"
+            >
+              <LogOut size={16} strokeWidth={1.85} className="shrink-0" />
+            </Button>
+          </div>
           <Button
             type="button"
             variant="danger-ghost"
-            size="md"
+            size="sm"
             onClick={handleLogout}
-            className="flex lg:hidden w-full justify-start gap-3"
+            className="flex lg:hidden w-full justify-start gap-2.5"
           >
-            <LogOut size={18} className="shrink-0" />
+            <LogOut size={16} className="shrink-0" />
             <span className="truncate">Đăng xuất</span>
           </Button>
         </div>
       </aside>
 
-      <div className={`flex min-w-0 flex-1 flex-col transition-all duration-300 ${isCollapsed ? "lg:pl-20" : "lg:pl-72"}`}>
-        <header className="pwa-safe-top sticky top-0 z-20 flex items-center justify-between border-b border-slate-100 bg-white/80 px-4 py-3 backdrop-blur-xl lg:hidden">
-          <div className="flex items-center gap-3">
+      <div className={`flex min-w-0 flex-1 flex-col transition-all duration-200 ${isCollapsed ? "lg:pl-[72px]" : "lg:pl-[248px]"}`}>
+        {/* Mobile Header: crisp white bar, clear full-size icons, blue QR chip, avatar */}
+        <header className="pwa-safe-top sticky top-0 z-20 flex h-14 items-center justify-between border-b border-slate-200/85 bg-white/95 px-3.5 backdrop-blur-md lg:hidden">
+          <div className="flex min-w-0 items-center gap-2">
+            <Logo compact />
+          </div>
+          <div className="flex items-center gap-1.5">
             <Button
               type="button"
               variant="ghost"
               size="sm"
-              className="h-9 w-9 px-0 rounded-xl bg-slate-100 text-slate-700 hover:bg-slate-200"
-              onClick={() => setSidebarOpen(true)}
-              aria-label="Mở menu"
+              onClick={() => setCommandOpen(true)}
+              aria-label="Tìm nhanh phòng, khách thuê"
+              className="h-9 w-9 p-0 rounded-xl text-slate-600 hover:bg-slate-100 hover:text-slate-900"
             >
-              <Menu size={20} />
+              <Search size={18} strokeWidth={1.85} className="shrink-0" />
             </Button>
-            <Logo />
-          </div>
-          <div className="flex items-center gap-2">
+            <Button
+              href="/deposits/new"
+              variant="soft-primary"
+              size="xs"
+              icon={<QrCode size={15} strokeWidth={1.85} />}
+              className="h-9 !rounded-xl px-2.5"
+            >
+              Cọc QR
+            </Button>
             {/* Mobile Notification Bell */}
             <div className="relative">
               <Button
                 type="button"
-                variant="outline"
+                variant="ghost"
                 size="sm"
                 onClick={() => {
                   const next = !notificationsOpen;
                   setNotificationsOpen(next);
                   if (next) fetchHeaderNotifications();
                 }}
-                className="relative h-9 w-9 px-0 rounded-xl bg-slate-50 text-slate-500"
+                className="relative h-9 w-9 p-0 rounded-xl text-slate-600 hover:bg-slate-100 hover:text-slate-900"
                 aria-label="Thông báo hệ thống"
                 aria-expanded={notificationsOpen}
                 title="Thông báo hệ thống"
               >
-                <Bell size={18} />
-                {unreadCount > 0 && (
-                  <span className="absolute -top-1 -right-1 flex h-4 w-4 items-center justify-center rounded-full bg-red-500 text-[10px] font-bold text-white shadow-xs">
-                    {unreadCount}
+                <Bell size={20} strokeWidth={1.85} className="shrink-0" />
+                {(unreadCount > 0 || monthlyCostStatus?.isDue) && (
+                  <span className="absolute -top-0.5 -right-0.5 flex min-w-[18px] h-[18px] items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-semibold text-white ring-2 ring-white">
+                    {monthlyCostStatus?.isDue && (
+                      <span className="absolute inset-0 animate-ping rounded-full bg-red-500 opacity-70" />
+                    )}
+                    <span className="relative">{unreadCount + (monthlyCostStatus?.isDue ? 1 : 0)}</span>
                   </span>
                 )}
               </Button>
               {notificationsOpen && (
                 <>
                   <div className="fixed inset-0 z-30" onClick={() => setNotificationsOpen(false)} />
-                  <div className="absolute right-0 mt-2.5 w-80 max-w-[calc(100vw-2rem)] rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xl z-40">
+                  <div className="absolute right-0 mt-2 w-80 max-w-[calc(100vw-2rem)] rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xl z-40">
                     <div className="flex items-center justify-between border-b border-slate-100 pb-2 mb-2">
-                      <span className="text-xs font-bold text-slate-900">Thông báo</span>
+                      <span className="text-xs font-semibold text-slate-900">Thông báo</span>
                       <Link
                         href="/owner/notifications"
                         onClick={() => setNotificationsOpen(false)}
-                        className="text-[11px] font-bold text-blue-600 hover:underline"
+                        className="text-[11px] font-medium text-blue-600 hover:underline"
                       >
                         Xem tất cả
                       </Link>
                     </div>
-                    <div className="space-y-2 max-h-64 overflow-y-auto">
+                    <div className="space-y-1.5 max-h-60 overflow-y-auto">
+                      {monthlyCostStatus?.isDue && (
+                        <Button
+                          type="button"
+                          variant="danger-outline"
+                          size="xs"
+                          onClick={() => {
+                            setNotificationsOpen(false);
+                            setMonthlyModalOpen(true);
+                          }}
+                          className="w-full !justify-start !text-left !h-auto py-2 px-2.5 !rounded-xl"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <p className="text-xs font-semibold text-rose-800 truncate">
+                              Chưa chốt chi phí {monthlyCostStatus.periodLabel}
+                            </p>
+                            <p className="text-[11px] font-normal text-rose-700 truncate">
+                              Nhấn nhập điện, nước, wifi, rác, chi khác
+                            </p>
+                          </div>
+                        </Button>
+                      )}
                       {notificationItems.length > 0 ? (
                         notificationItems.map((item, idx) => (
                           <Link
                             key={item.id || idx}
                             href={item.href || "/owner/notifications"}
                             onClick={() => setNotificationsOpen(false)}
-                            className="flex gap-2 items-start p-2 rounded-xl hover:bg-slate-50 transition-colors"
+                            className="flex gap-2 items-start p-2 rounded-lg hover:bg-slate-50 transition-colors"
                           >
                             <div className="w-2 h-2 rounded-full mt-1.5 shrink-0 bg-blue-500" />
                             <div className="min-w-0 flex-1">
-                              <p className="text-xs font-bold text-slate-800 truncate">{item.title}</p>
+                              <p className="text-xs font-medium text-slate-800 truncate">{item.title}</p>
                               <p className="text-xs text-slate-600 truncate">{item.body}</p>
                             </div>
                           </Link>
                         ))
-                      ) : (
-                        <div className="p-4 text-center text-xs text-slate-400">Chưa có thông báo mới</div>
-                      )}
+                      ) : !monthlyCostStatus?.isDue ? (
+                        <div className="p-3 text-center text-xs text-slate-500">Chưa có thông báo mới</div>
+                      ) : null}
                     </div>
                   </div>
                 </>
@@ -692,82 +774,122 @@ export default function OwnerWorkspaceShell({ children }: { children: React.Reac
             <div className="relative">
               <Button
                 type="button"
-                variant="secondary"
+                variant="ghost"
                 size="sm"
                 onClick={() => setDropdownOpen(!dropdownOpen)}
-                className="h-9 w-9 px-0 rounded-full bg-gradient-to-br from-slate-700 to-slate-950"
+                className="!h-8 !w-8 !min-h-0 p-0 !rounded-full !border-0 !bg-gradient-to-br !from-blue-600 !to-indigo-600 text-xs font-semibold !text-white shadow-sm hover:opacity-95"
                 aria-label="Tài khoản"
                 aria-expanded={dropdownOpen}
               >
                 {(ownerName || "O").charAt(0).toUpperCase()}
               </Button>
 
-            {dropdownOpen && (
-              <>
-                <div className="fixed inset-0 z-30" onClick={() => setDropdownOpen(false)} />
-                <div className="absolute right-0 mt-2.5 w-52 rounded-2xl border border-slate-200 bg-white p-2 shadow-xl z-40 animate-in fade-in slide-in-from-top-2 duration-150">
-                  <div className="px-3 py-2 border-b border-slate-100">
-                    <div className="text-xs font-bold text-slate-800 truncate">{ownerName}</div>
-                    <div className="text-xs text-slate-500 truncate mt-0.5">{ownerEmail}</div>
+              {dropdownOpen && (
+                <>
+                  <div className="fixed inset-0 z-30" onClick={() => setDropdownOpen(false)} />
+                  <div className="absolute right-0 mt-2 w-52 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-xl z-40">
+                    <div className="px-2.5 py-2 border-b border-slate-100">
+                      <div className="text-xs font-semibold text-slate-800 truncate">{ownerName}</div>
+                      <div className="text-xs text-slate-500 truncate mt-0.5">{ownerEmail}</div>
+                    </div>
+                    <Link
+                      href="/owner/profile"
+                      onClick={() => setDropdownOpen(false)}
+                      className="flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium text-slate-700 hover:bg-slate-50 mt-1"
+                    >
+                      <UserCircle size={16} />
+                      Thông tin hồ sơ
+                    </Link>
+                    <Link
+                      href="/owner/settings"
+                      onClick={() => setDropdownOpen(false)}
+                      className="flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium text-slate-700 hover:bg-slate-50"
+                    >
+                      <Settings size={16} />
+                      Cài đặt hệ thống
+                    </Link>
+                    <Button
+                      type="button"
+                      variant="danger-ghost"
+                      size="sm"
+                      onClick={() => { setDropdownOpen(false); handleLogout(); }}
+                      className="w-full justify-start gap-2 rounded-lg border-t border-slate-100 mt-1"
+                    >
+                      <LogOut size={15} />
+                      Đăng xuất
+                    </Button>
                   </div>
-                  <Link 
-                    href="/owner/profile"
-                    onClick={() => setDropdownOpen(false)}
-                    className="flex items-center gap-2 px-3 py-2.5 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-50 hover:text-slate-800 transition-all mt-1"
-                  >
-                    <UserCircle size={15} />
-                    Thông tin hồ sơ
-                  </Link>
-                  <Link 
-                    href="/owner/settings"
-                    onClick={() => setDropdownOpen(false)}
-                    className="flex items-center gap-2 px-3 py-2.5 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-50 hover:text-slate-800 transition-all"
-                  >
-                    <Settings size={15} />
-                    Cài đặt hệ thống
-                  </Link>
-                  <Button
-                    type="button"
-                    variant="danger-ghost"
-                    size="sm"
-                    onClick={() => { setDropdownOpen(false); handleLogout(); }}
-                    className="w-full justify-start gap-2 rounded-xl border-t border-slate-100 mt-1"
-                  >
-                    <LogOut size={15} />
-                    Đăng xuất
-                  </Button>
-                </div>
-              </>
-            )}
+                </>
+              )}
+            </div>
           </div>
-        </div>
-      </header>
+        </header>
 
-        {/* Desktop Header */}
-        <header className="hidden lg:flex items-center justify-end bg-white border-b border-slate-100 px-6 py-3.5 sticky top-0 z-20">
-          <div className="flex items-center gap-4">
-            
+        {/* Desktop Header (60px balanced 3-zone bar: crisp breadcrumb · centered ⌘K command search · clean utility cluster) */}
+        <header className="hidden lg:flex h-[60px] items-center justify-between gap-6 bg-white/95 backdrop-blur-md border-b border-slate-200/80 px-6 sticky top-0 z-20">
+          {/* Zone 1: Clean Breadcrumb */}
+          <div className="flex items-center gap-1.5 text-[13px] shrink-0">
+            <span className="font-normal text-slate-400">{activeBreadcrumb.section}</span>
+            <ChevronRight size={14} className="shrink-0 text-slate-300" />
+            <span className="font-semibold text-slate-900">{activeBreadcrumb.label}</span>
+          </div>
+
+          {/* Zone 2: Sleek Centered Global Search Trigger */}
+          <div className="flex flex-1 justify-center max-w-[380px] mx-auto">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setCommandOpen(true)}
+              className="w-full h-9 !justify-between !rounded-xl !border-slate-200/90 !bg-slate-100/80 px-3.5 !font-normal !text-slate-500 !shadow-none hover:!bg-white hover:!border-slate-300 hover:!text-slate-800"
+            >
+              <span className="flex items-center gap-2.5 truncate">
+                <Search size={15} strokeWidth={1.85} className="shrink-0 text-slate-400" />
+                <span className="truncate text-[13px]">Tìm nhanh phòng, khách, hóa đơn...</span>
+              </span>
+              <kbd className="shrink-0 rounded-md border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[11px] font-medium text-slate-500 shadow-[0_1px_1px_rgba(15,23,42,0.04)]">
+                ⌘K
+              </kbd>
+            </Button>
+          </div>
+
+          {/* Zone 3: Right Utility Cluster (1 tinted quick action | crisp 20px bell + borderless profile pill) */}
+          <div className="flex items-center gap-2 shrink-0">
+            <Button
+              href="/deposits/new"
+              variant="soft-primary"
+              size="sm"
+              icon={<QrCode size={16} strokeWidth={1.85} />}
+              className="h-9 !rounded-xl px-3.5 text-[13px]"
+            >
+              Tạo phiếu cọc QR
+            </Button>
+
+            <div className="mx-1 h-5 w-px bg-slate-200/90" aria-hidden="true" />
 
             {/* Notification Bell Dropdown */}
             <div className="relative">
               <Button
                 type="button"
-                variant="outline"
+                variant="ghost"
                 size="sm"
                 onClick={() => {
                   const next = !notificationsOpen;
                   setNotificationsOpen(next);
                   if (next) fetchHeaderNotifications();
                 }}
-                className="relative h-9 w-9 px-0 rounded-xl bg-slate-50 text-slate-500"
+                className="relative h-9 w-9 p-0 rounded-xl text-slate-600 hover:bg-slate-100 hover:text-slate-900"
                 aria-label="Thông báo hệ thống"
                 aria-expanded={notificationsOpen}
                 title="Thông báo hệ thống"
               >
-                <Bell size={18} />
-                {unreadCount > 0 && (
-                  <span className="absolute -top-1 -right-1 flex h-4 w-4 items-center justify-center rounded-full bg-red-500 text-[10px] font-bold text-white shadow-xs">
-                    {unreadCount}
+                <Bell size={20} strokeWidth={1.85} className="shrink-0" />
+                {(unreadCount > 0 || monthlyCostStatus?.isDue) && (
+                  <span className="absolute -top-0.5 -right-0.5 flex min-w-[18px] h-[18px] items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-semibold text-white ring-2 ring-white">
+                    {monthlyCostStatus?.isDue && (
+                      <span className="absolute inset-0 animate-ping rounded-full bg-red-500 opacity-70" />
+                    )}
+                    <span className="relative">{unreadCount + (monthlyCostStatus?.isDue ? 1 : 0)}</span>
                   </span>
                 )}
               </Button>
@@ -777,7 +899,7 @@ export default function OwnerWorkspaceShell({ children }: { children: React.Reac
                   <div className="fixed inset-0 z-40" onClick={() => setNotificationsOpen(false)} />
                   <div className="absolute right-0 mt-2.5 w-80 rounded-2xl border border-slate-200 bg-white p-4 shadow-xl z-50 animate-in fade-in slide-in-from-top-2 duration-200">
                     <div className="flex items-center justify-between border-b border-slate-100 pb-2 mb-3">
-                      <span className="text-xs font-black text-slate-800">Thông báo hệ thống</span>
+                      <span className="text-xs font-semibold text-slate-900">Thông báo hệ thống</span>
                       <button
                         type="button"
                         onClick={async () => {
@@ -791,13 +913,34 @@ export default function OwnerWorkspaceShell({ children }: { children: React.Reac
                             // Suppress fallback error
                           }
                         }}
-                        className="text-[10px] font-bold text-blue-600 hover:underline"
+                        className="text-[11px] font-medium text-blue-600 hover:underline"
                       >
                         Đọc tất cả
                       </button>
                     </div>
 
                       <div className="space-y-2 max-h-64 overflow-y-auto">
+                        {monthlyCostStatus?.isDue && (
+                          <Button
+                            type="button"
+                            variant="danger-outline"
+                            size="xs"
+                            onClick={() => {
+                              setNotificationsOpen(false);
+                              setMonthlyModalOpen(true);
+                            }}
+                            className="w-full !justify-start !text-left !h-auto py-2 px-2.5 !rounded-xl"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <p className="text-xs font-semibold text-rose-800 truncate">
+                                Chưa chốt chi phí vận hành {monthlyCostStatus.periodLabel}
+                              </p>
+                              <p className="text-[11px] font-normal text-rose-700 truncate">
+                                Nhấn để nhập điện, nước, wifi, rác, chi khác
+                              </p>
+                            </div>
+                          </Button>
+                        )}
                         {notificationItems.length > 0 ? (
                           notificationItems.map((item, idx) => (
                             <Link
@@ -816,10 +959,10 @@ export default function OwnerWorkspaceShell({ children }: { children: React.Reac
                                 }`}
                               />
                               <div className="space-y-0.5 min-w-0 flex-1">
-                                <p className="text-xs font-bold text-slate-800 group-hover/item:text-blue-600 transition-colors truncate">
+                                <p className="text-xs font-medium text-slate-900 group-hover/item:text-blue-600 transition-colors truncate">
                                   {item.title}
                                 </p>
-                                <p className="text-xs text-slate-600 font-medium truncate">
+                                <p className="text-xs text-slate-600 font-normal truncate">
                                   {item.body}
                                 </p>
                                 <p className="text-[10px] text-slate-400 font-medium">
@@ -828,18 +971,18 @@ export default function OwnerWorkspaceShell({ children }: { children: React.Reac
                               </div>
                             </Link>
                           ))
-                        ) : (
+                        ) : !monthlyCostStatus?.isDue ? (
                           <div className="p-4 text-center text-xs text-slate-400">
                             Chưa có thông báo mới
                           </div>
-                        )}
+                        ) : null}
                       </div>
 
                       <div className="border-t border-slate-100 pt-2.5 mt-3 text-center">
                         <Link
                           href="/owner/notifications"
                           onClick={() => setNotificationsOpen(false)}
-                          className="text-xs font-bold text-slate-600 hover:text-slate-900"
+                          className="text-xs font-medium text-slate-600 hover:text-slate-900"
                         >
                           Xem tất cả thông báo
                         </Link>
@@ -853,41 +996,41 @@ export default function OwnerWorkspaceShell({ children }: { children: React.Reac
             <div className="relative">
               <Button
                 type="button"
-                variant="outline"
+                variant="ghost"
                 size="sm"
                 onClick={() => setDropdownOpen(!dropdownOpen)}
                 aria-expanded={dropdownOpen}
-                className="h-9 rounded-xl bg-slate-50 px-3 text-xs font-bold text-slate-700"
+                className="h-9 rounded-xl pl-1.5 pr-2.5 gap-2 text-[13px] font-medium text-slate-800 hover:bg-slate-100"
               >
-                <div className="w-6 h-6 rounded-full bg-gradient-to-br from-slate-700 to-slate-950 text-white flex items-center justify-center font-bold text-[10px] uppercase shadow-sm">
+                <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-blue-600 to-indigo-600 text-xs font-semibold text-white shadow-sm uppercase">
                   {(ownerName || "O").charAt(0).toUpperCase()}
                 </div>
-                <span className="max-w-[120px] truncate">{ownerName || "Chủ trọ"}</span>
-                <ChevronDown size={14} className={`text-slate-400 transition-transform ${dropdownOpen ? "rotate-180" : ""}`} />
+                <span className="max-w-[130px] truncate">{ownerName || "Chủ trọ"}</span>
+                <ChevronDown size={15} className={`shrink-0 text-slate-400 transition-transform ${dropdownOpen ? "rotate-180" : ""}`} />
               </Button>
 
               {dropdownOpen && (
                 <>
                   <div className="fixed inset-0 z-30" onClick={() => setDropdownOpen(false)} />
-                  <div className="absolute right-0 mt-2 w-52 rounded-2xl border border-slate-200 bg-white p-2 shadow-xl z-40 animate-in fade-in slide-in-from-top-2 duration-150">
+                  <div className="absolute right-0 mt-2 w-56 rounded-2xl border border-slate-200 bg-white p-2 shadow-xl z-40 animate-in fade-in slide-in-from-top-2 duration-150">
                     <div className="px-3 py-2 border-b border-slate-100">
-                      <div className="text-xs font-bold text-slate-800 truncate">{ownerName}</div>
+                      <div className="text-xs font-semibold text-slate-900 truncate">{ownerName}</div>
                       <div className="text-xs text-slate-500 truncate mt-0.5">{ownerEmail}</div>
                     </div>
                     <Link 
                       href="/owner/profile"
                       onClick={() => setDropdownOpen(false)}
-                      className="flex items-center gap-2 px-3 py-2.5 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-50 hover:text-slate-800 transition-all mt-1"
+                      className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-colors mt-1"
                     >
-                      <UserCircle size={15} />
+                      <UserCircle size={16} className="text-slate-400" />
                       Thông tin hồ sơ
                     </Link>
                     <Link 
                       href="/owner/settings"
                       onClick={() => setDropdownOpen(false)}
-                      className="flex items-center gap-2 px-3 py-2.5 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-50 hover:text-slate-800 transition-all"
+                      className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-colors"
                     >
-                      <Settings size={15} />
+                      <Settings size={16} className="text-slate-400" />
                       Cài đặt hệ thống
                     </Link>
                     <Button
@@ -895,7 +1038,7 @@ export default function OwnerWorkspaceShell({ children }: { children: React.Reac
                       variant="danger-ghost"
                       size="sm"
                       onClick={() => { setDropdownOpen(false); handleLogout(); }}
-                      className="w-full justify-start gap-2 rounded-xl border-t border-slate-100 mt-1"
+                      className="w-full justify-start gap-2.5 rounded-xl border-t border-slate-100 mt-1"
                     >
                       <LogOut size={15} />
                       Đăng xuất
@@ -907,16 +1050,16 @@ export default function OwnerWorkspaceShell({ children }: { children: React.Reac
           </div>
         </header>
         {demo && (
-          <div className="flex items-center justify-between gap-3 border-b border-amber-200 bg-amber-50 px-4 py-2 text-amber-800">
-            <div className="flex items-center gap-2 text-xs font-semibold">
-              <span className="flex h-5 items-center rounded-full bg-amber-500 px-2 text-[10px] font-bold uppercase tracking-wide text-white">Demo</span>
-              <span className="hidden sm:inline">Bạn đang xem dữ liệu mẫu — mọi thay đổi không được lưu.</span>
-              <span className="sm:hidden">Dữ liệu mẫu, không lưu.</span>
+          <div className="flex items-center justify-between gap-3 border-b border-amber-200/80 bg-amber-50/85 px-4 sm:px-6 py-1.5 text-amber-950">
+            <div className="flex items-center gap-2 text-xs font-normal">
+              <span className="flex h-5 items-center rounded-full border border-amber-300 bg-amber-100 px-2 text-[10px] font-semibold uppercase tracking-wide text-amber-900">Demo</span>
+              <span className="hidden sm:inline">Bạn đang xem dữ liệu mẫu local — mọi thay đổi không ghi lên hệ thống thật.</span>
+              <span className="sm:hidden">Dữ liệu mẫu local.</span>
             </div>
             <Button
               type="button"
               variant="warning"
-              size="sm"
+              size="xs"
               onClick={handleLogout}
               className="shrink-0 bg-white"
             >
@@ -924,10 +1067,18 @@ export default function OwnerWorkspaceShell({ children }: { children: React.Reac
             </Button>
           </div>
         )}
+        <MonthlyCostGate
+          status={monthlyCostStatus}
+          pathname={pathname}
+          forceOpen={monthlyModalOpen}
+          onCloseForceOpen={() => setMonthlyModalOpen(false)}
+          onCompleted={fetchMonthlyCostStatus}
+        />
         <main id="main-content" className="has-bottom-nav flex-1 px-4 py-4 sm:px-6 sm:py-5 lg:pb-6">{children}</main>
       </div>
 
       <OwnerBottomNav pathname={pathname} onMore={() => setSidebarOpen(true)} />
+      <OwnerCommandPalette open={commandOpen} onClose={() => setCommandOpen(false)} />
     </div>
   );
 }

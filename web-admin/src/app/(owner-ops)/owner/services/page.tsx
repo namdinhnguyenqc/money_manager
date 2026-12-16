@@ -22,6 +22,7 @@ import { useToast } from "@/components/ui/Toast";
 import Button from "@/components/ui/Button";
 import Card from "@/components/ui/Card";
 import Input, { Label, Select } from "@/components/ui/Input";
+import MetricStrip from "@/components/ui/MetricStrip";
 import PageHeader from "@/components/ui/PageHeader";
 import PageContainer from "@/components/ui/PageContainer";
 
@@ -225,19 +226,30 @@ export default function ServicesPage() {
     }
   };
 
+  const activeSvcCount = services.filter((s) => s.active !== false).length;
+  const meteredSvcCount = services.filter((s) => s.type === "metered" || s.type === "meter").length;
+
   return (
-    <PageContainer width="default" className="animate-in fade-in duration-500">
+    <PageContainer width="default">
       <PageHeader
-        subtitle="Cấu hình"
         title="Dịch vụ & Phụ phí"
-        description="Quản lý các dịch vụ tính phí trong hóa đơn hàng tháng."
-        icon={<Zap size={14} />}
+        description="Quản lý đơn giá điện, nước và các tiện ích tính phí hàng tháng trong hợp đồng thuê."
         actions={
-          <Button variant="primary" icon={<Plus size={16} />} onClick={openAdd}>
+          <Button variant="primary" size="md" icon={<Plus size={15} />} onClick={openAdd}>
             Thêm dịch vụ
           </Button>
         }
       />
+
+      {services.length > 0 && (
+        <MetricStrip
+          items={[
+            { label: "Tổng dịch vụ", value: `${services.length} dịch vụ`, tone: "primary" },
+            { label: "Đang áp dụng", value: `${activeSvcCount} dịch vụ`, tone: "success" },
+            { label: "Tính theo chỉ số đo", value: `${meteredSvcCount} dịch vụ` },
+          ]}
+        />
+      )}
 
       {/* Inline form */}
       {formOpen && (
@@ -248,7 +260,7 @@ export default function ServicesPage() {
         >
         <div role="dialog" aria-modal="true" aria-labelledby="service-form-title" className="w-full max-w-lg rounded-xl bg-white p-6 shadow-2xl animate-in zoom-in-95 duration-300">
           <div className="mb-5 flex items-center justify-between">
-            <h2 id="service-form-title" className="text-xl font-bold text-slate-900">
+            <h2 id="service-form-title" className="text-xl font-semibold text-slate-900">
               {editingService ? "Chỉnh sửa dịch vụ" : "Thêm dịch vụ mới"}
             </h2>
             <Button type="button" variant="ghost" size="sm" disabled={saving} onClick={closeForm} aria-label="Đóng" icon={<X size={18} />} />
@@ -363,7 +375,7 @@ export default function ServicesPage() {
           <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-xl bg-slate-100 text-slate-400">
             <Zap size={32} />
           </div>
-          <h3 className="text-base font-bold text-slate-900">Chưa có dịch vụ nào</h3>
+          <h3 className="text-base font-semibold text-slate-900">Chưa có dịch vụ nào</h3>
           <p className="mt-2 text-sm text-slate-500">
             Hóa đơn cần dịch vụ để tính tiền điện, nước, wifi... Tạo nhanh bộ mẫu rồi chỉnh giá theo nhà bạn.
           </p>
@@ -387,14 +399,14 @@ export default function ServicesPage() {
                     {svc.icon || "🔧"}
                   </div>
                   <div className="min-w-0">
-                    <div className="font-bold text-slate-900 truncate">{svc.name}</div>
+                    <div className="font-semibold text-slate-900 truncate">{svc.name}</div>
                     <span className={`mt-1 inline-block rounded-full px-2 py-0.5 text-xs font-semibold ${typeChipColor[svc.type] || typeChipColor.fixed}`}>
                       {describeServiceType(svc)}
                     </span>
                   </div>
                 </div>
                 <div className="shrink-0 text-right">
-                  <div className={`text-base font-bold whitespace-nowrap ${svc.unit_price ? "text-slate-900" : "text-emerald-600"}`}>{formatMoneyOrFree(svc.unit_price)}</div>
+                  <div className={`text-base font-semibold whitespace-nowrap ${svc.unit_price ? "text-slate-900" : "text-emerald-600"}`}>{formatMoneyOrFree(svc.unit_price)}</div>
                   {svc.unit_price && svc.unit_price_ac && (
                     <div className="text-xs text-slate-400 whitespace-nowrap">AC: {formatMoney(svc.unit_price_ac)}</div>
                   )}
@@ -471,7 +483,7 @@ export default function ServicesPage() {
           <div role="dialog" aria-modal="true" aria-labelledby="price-update-title" className="w-full max-w-md rounded-xl bg-white p-5 shadow-xl sm:p-6">
             <div className="mb-5 flex items-start justify-between gap-4">
               <div>
-                <h2 id="price-update-title" className="text-xl font-bold text-slate-950">Cập nhật giá — {priceService.name}</h2>
+                <h2 id="price-update-title" className="text-xl font-semibold text-slate-950">Cập nhật giá — {priceService.name}</h2>
                 <p className="mt-1 text-sm text-slate-600">
                   Giá hiện tại: {formatMoney(priceService.unit_price)}. Bill cũ giữ nguyên giá cũ, chỉ bill từ kỳ áp dụng mới trở đi dùng giá mới.
                 </p>
@@ -540,7 +552,7 @@ function PriceHistoryModal({ serviceId, onClose }: { serviceId: string; onClose:
     >
       <div role="dialog" aria-modal="true" aria-labelledby="price-history-title" className="w-full max-w-lg rounded-xl bg-white p-5 shadow-xl sm:p-6">
         <div className="mb-5 flex items-start justify-between gap-4">
-          <h2 id="price-history-title" className="text-xl font-bold text-slate-950">Lịch sử giá</h2>
+          <h2 id="price-history-title" className="text-xl font-semibold text-slate-950">Lịch sử giá</h2>
           <Button type="button" variant="ghost" size="sm" aria-label="Đóng" onClick={onClose}>
             <X size={18} />
           </Button>
@@ -555,7 +567,7 @@ function PriceHistoryModal({ serviceId, onClose }: { serviceId: string; onClose:
               <div key={h.id} className="rounded-lg border border-slate-100 p-3 text-sm">
                 <div className="flex items-center justify-between">
                   <span className="text-slate-500 line-through">{formatMoney(h.old_unit_price)}</span>
-                  <span className="font-bold text-slate-900">{formatMoney(h.new_unit_price)}</span>
+                  <span className="font-semibold text-slate-900">{formatMoney(h.new_unit_price)}</span>
                 </div>
                 <div className="mt-1 flex items-center justify-between text-xs text-slate-400">
                   <span>Áp dụng từ {h.effective_date}</span>

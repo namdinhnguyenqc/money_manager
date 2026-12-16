@@ -110,7 +110,7 @@ export default function MeterOcrImportModal({ isOpen, onClose, rooms, onApply }:
       <div className="bg-white rounded-xl shadow-2xl w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden">
         <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/50">
           <div>
-            <h3 className="text-xl font-bold text-slate-800">Nhập số từ ảnh đồng hồ (OCR miễn phí)</h3>
+            <h3 className="text-xl font-semibold text-slate-800">Nhập số từ ảnh đồng hồ (OCR miễn phí)</h3>
             <p className="text-sm text-slate-500 mt-1">
               Ảnh không có số phòng — hệ thống gán tạm theo thứ tự upload, bạn cần kiểm tra lại trước khi lưu.
             </p>
@@ -181,13 +181,13 @@ export default function MeterOcrImportModal({ isOpen, onClose, rooms, onApply }:
 
                     <div className="flex-1 min-w-0 grid sm:grid-cols-2 gap-3">
                       <div>
-                        <label className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Số đọc được</label>
+                        <label className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Số đọc được</label>
                         <input
                           type="text"
                           value={row.number}
                           onChange={(e) => updateRow(row.id, { number: e.target.value })}
                           placeholder="Chưa đọc được, nhập tay"
-                          className="w-full mt-1 rounded-lg border border-slate-200 px-3 py-1.5 text-sm font-bold focus:ring-2 focus:ring-blue-500 outline-none"
+                          className="w-full mt-1 rounded-lg border border-slate-200 px-3 py-1.5 text-sm font-semibold focus:ring-2 focus:ring-blue-500 outline-none"
                         />
                         {row.confidence > 0 && (
                           <span className={`text-[10px] mt-1 block ${row.confidence < 60 ? "text-amber-600" : "text-slate-400"}`}>
@@ -197,7 +197,7 @@ export default function MeterOcrImportModal({ isOpen, onClose, rooms, onApply }:
                       </div>
 
                       <div>
-                        <label className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Gán vào phòng</label>
+                        <label className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Gán vào phòng</label>
                         <select
                           value={row.roomId}
                           onChange={(e) => updateRow(row.id, { roomId: e.target.value })}

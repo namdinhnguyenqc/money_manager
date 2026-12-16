@@ -2,28 +2,58 @@
 
 import React, { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
+import { useQueryClient } from "@tanstack/react-query";
 import Logo from "@/components/ui/Logo";
 import OwnerGoogleLoginButton from "@/components/OwnerGoogleLoginButton";
-import { getStoredAccessToken } from "@/utils/session";
+import { clearClientSession, getStoredAccessToken } from "@/utils/session";
+import { isDemoMode, isLocalBrowserHost, startDemoSession } from "@/utils/demoSession";
+import Input, { Label } from "@/components/ui/Input";
+import Button from "@/components/ui/Button";
 
 export default function LoginPage() {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const [mounted, setMounted] = useState(false);
   const [redirecting, setRedirecting] = useState(false);
   const [agreed, setAgreed] = useState(false);
   const [needsAgreement, setNeedsAgreement] = useState(false);
+  const [isLocalHost, setIsLocalHost] = useState(false);
+  const [localUser, setLocalUser] = useState("admin");
+  const [localPass, setLocalPass] = useState("123123");
+  const [localError, setLocalError] = useState("");
 
   useEffect(() => {
     setMounted(true);
+    const local = isLocalBrowserHost();
+    setIsLocalHost(local);
     // Auto-redirect to dashboard if user has an active session and goes back to login page
     const token = getStoredAccessToken();
     if (token) {
+      // On local HTTP, a stale non-demo token from an earlier session would hit CORS/offline backend.
+      // Clear it cleanly when visiting /login so the quick admin/123123 demo login is immediately usable.
+      if (local && !isDemoMode()) {
+        clearClientSession({ broadcast: false });
+        return;
+      }
       setRedirecting(true);
       const isProfileCompleted = localStorage.getItem("isProfileCompleted") === "true";
       const approvalStatus = localStorage.getItem("approvalStatus") || localStorage.getItem("userStatus");
       router.replace(!isProfileCompleted ? "/complete-profile" : approvalStatus === "PENDING_APPROVAL" ? "/pending-approval" : "/owner/dashboard");
     }
   }, [router]);
+
+  const handleLocalLogin = (e: React.FormEvent) => {
+    e.preventDefault();
+    setLocalError("");
+    if (localUser.trim().toLowerCase() !== "admin" || localPass !== "123123") {
+      setLocalError("Tài khoản local mẫu là admin / 123123.");
+      return;
+    }
+    queryClient.clear();
+    startDemoSession({ name: "Admin Local", email: "admin@trocare.local" });
+    setRedirecting(true);
+    router.replace("/owner/dashboard");
+  };
 
   if (!mounted || redirecting) {
     return (
@@ -56,7 +86,7 @@ export default function LoginPage() {
         `
       }} />
 
-      <section className="relative w-full max-w-[1360px] min-h-0 lg:h-full lg:max-h-[820px] grid grid-cols-1 lg:grid-cols-[1.12fr_.78fr] gap-8 items-stretch z-10">
+      <section className="relative w-full max-w-[1360px] min-h-0 grid grid-cols-1 lg:grid-cols-[1.12fr_.78fr] gap-8 items-stretch z-10">
         
         {/* Left Hero Card */}
         <aside className="relative hidden lg:flex flex-col justify-between overflow-hidden rounded-[32px] p-10 text-white shadow-[0_32px_100px_rgba(15,23,42,0.24)]" style={{
@@ -193,18 +223,65 @@ export default function LoginPage() {
                 Vui lòng tick đồng ý điều khoản trước khi đăng nhập.
               </p>
             )}
+
+            {isLocalHost && (
+              <form
+                onSubmit={handleLocalLogin}
+                className="mt-4 space-y-3 rounded-2xl border border-[#DFDFDB] bg-[#F8F9F8] p-4"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-[#0B1220]">
+                    Đăng nhập nhanh môi trường Local (Dữ liệu mẫu)
+                  </span>
+                  <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 font-mono text-[10px] font-medium text-emerald-800">
+                    admin / 123123
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <Label htmlFor="local-username">Tài khoản</Label>
+                    <Input
+                      id="local-username"
+                      value={localUser}
+                      onChange={(e) => setLocalUser(e.target.value)}
+                      placeholder="admin"
+                      autoComplete="username"
+                    />
+                  </div>
+                  <div>
+                    <Label htmlFor="local-password">Mật khẩu</Label>
+                    <Input
+                      id="local-password"
+                      type="password"
+                      value={localPass}
+                      onChange={(e) => setLocalPass(e.target.value)}
+                      placeholder="123123"
+                      autoComplete="current-password"
+                    />
+                  </div>
+                </div>
+                {localError && (
+                  <p className="text-xs font-medium text-rose-700">{localError}</p>
+                )}
+                <Button type="submit" variant="primary" size="md" className="w-full">
+                  Vào ngay với dữ liệu mẫu (3 cơ sở · 12 phòng)
+                </Button>
+              </form>
+            )}
           </div>
 
-          <div className="mt-8 mb-6 relative flex justify-center items-center h-20">
-            <div className="absolute left-1/2 -translate-x-1/2 w-[64px] h-[64px] grid place-items-center rounded-2xl bg-gradient-to-br from-blue-600/8 to-cyan-500/8 shadow-sm">
-              <svg className="w-10 h-10 text-[#2563EB]/20" viewBox="0 0 64 64" fill="none">
-                <path d="M32 7l21 8v15c0 13.5-8.7 23.2-21 28-12.3-4.8-21-14.5-21-28V15l21-8z" fill="currentColor" />
-                <path d="M22 32l7 7 14-16" stroke="white" strokeWidth="6" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
+          {!isLocalHost && (
+            <div className="mt-8 mb-6 relative flex justify-center items-center h-20">
+              <div className="absolute left-1/2 -translate-x-1/2 w-[64px] h-[64px] grid place-items-center rounded-2xl bg-gradient-to-br from-blue-600/8 to-cyan-500/8 shadow-sm">
+                <svg className="w-10 h-10 text-[#2563EB]/20" viewBox="0 0 64 64" fill="none">
+                  <path d="M32 7l21 8v15c0 13.5-8.7 23.2-21 28-12.3-4.8-21-14.5-21-28V15l21-8z" fill="currentColor" />
+                  <path d="M22 32l7 7 14-16" stroke="white" strokeWidth="6" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              </div>
             </div>
-          </div>
+          )}
 
-          <div className="grid grid-cols-3 gap-2">
+          <div className={`grid grid-cols-3 gap-2 ${isLocalHost ? "mt-5" : ""}`}>
             {[
               { t: 'Bảo mật', d: 'Tiêu chuẩn', i: 'M7 11V8a5 5 0 0 1 10 0v3M6 11h12v9H6v-9z' },
               { t: 'Đồng bộ', d: 'Tức thì', i: 'M13 2L4 14h7l-1 8 10-13h-7l0-7z' },

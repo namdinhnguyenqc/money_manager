@@ -75,13 +75,13 @@ export default function OwnerProfileSettingsPage() {
   };
 
   return (
-    <PageContainer width="narrow">
+    <PageContainer width="default">
       <PageHeader
         title="Cài đặt hồ sơ"
-        description="Cập nhật thông tin liên hệ của chủ trọ. Email, role và provider chỉ đọc."
+        description="Cập nhật thông tin liên hệ của chủ trọ. Email, vai trò và phương thức đăng nhập ở chế độ chỉ đọc."
         breadcrumb={
-          <Link href="/owner/profile" className="inline-flex items-center gap-2 font-semibold text-slate-500 hover:text-slate-900">
-            <ArrowLeft size={16} />
+          <Link href="/owner/profile" className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-blue-700">
+            <ArrowLeft size={14} />
             Quay lại hồ sơ
           </Link>
         }

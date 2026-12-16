@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import Link from "next/link";
 import { Building2, Eye, MoreHorizontal, Pencil, Plus, Trash2, X } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import ConfirmDialog from "@/components/ops/ConfirmDialog";
 import EmptyState from "@/components/ops/EmptyState";
 import LoadingSkeleton from "@/components/ops/LoadingSkeleton";
 import { createBoardingHouse, createFacilityBlock, deleteBoardingHouse, loadBoardingHouses, loadRentalRooms, normalizeRoomStatus, updateBoardingHouse } from "@/lib/rentalOps";
@@ -12,6 +13,8 @@ import FacilityBlocksField, { createFacilityBlocks } from "@/components/ops/Faci
 import { useToast } from "@/components/ui/Toast";
 import Button from "@/components/ui/Button";
 import Badge from "@/components/ui/Badge";
+import Input, { Label, Textarea } from "@/components/ui/Input";
+import MetricStrip from "@/components/ui/MetricStrip";
 import PageHeader from "@/components/ui/PageHeader";
 import PageContainer from "@/components/ui/PageContainer";
 
@@ -20,6 +23,7 @@ export default function FacilitiesPage() {
   const { showToast } = useToast();
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [editingFacility, setEditingFacility] = useState<any | null>(null);
+  const [confirmDeleteFacility, setConfirmDeleteFacility] = useState<any | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const housesQuery = useQuery({ queryKey: ["facilities"], queryFn: loadBoardingHouses, staleTime: 30_000 });
   // One request for every room, grouped client-side. This previously fanned out
@@ -68,12 +72,23 @@ export default function FacilitiesPage() {
 
   const houses = housesQuery.data || [];
   const summaries = summariesQuery.data || {};
+  const portfolio = Object.values(summaries).reduce(
+    (acc, s) => ({
+      total: acc.total + s.total,
+      occupied: acc.occupied + s.occupied,
+      vacant: acc.vacant + s.vacant,
+      reserved: acc.reserved + (s.reserved ?? 0),
+    }),
+    { total: 0, occupied: 0, vacant: 0, reserved: 0 },
+  );
 
-  const handleDelete = async (facility: any) => {
-    if (!window.confirm(`Xóa cơ sở “${facility.name}”? Cơ sở chỉ có thể xóa khi không còn phòng hoặc dữ liệu liên quan.`)) return;
+  const executeDelete = async () => {
+    const facility = confirmDeleteFacility;
+    if (!facility) return;
     setDeletingId(facility.id);
     try {
       await deleteBoardingHouse(facility.id);
+      setConfirmDeleteFacility(null);
       showToast("Đã xóa cơ sở.", "success");
       void invalidateOwnerOpsQueries(queryClient, { facilityId: facility.id });
     } catch (err: any) {
@@ -95,49 +110,72 @@ export default function FacilitiesPage() {
         }
       />
 
+      {houses.length > 0 && (
+        <MetricStrip
+          items={[
+            { label: "Tổng cơ sở", value: `${houses.length} cơ sở`, tone: "primary" },
+            { label: "Tổng số phòng", value: `${portfolio.total} phòng` },
+            { label: "Đang cho thuê", value: `${portfolio.occupied} phòng`, tone: "success" },
+            { label: "Trống / Giữ cọc", value: `${portfolio.vacant} trống · ${portfolio.reserved} cọc`, tone: "warning" },
+          ]}
+        />
+      )}
+
       {housesQuery.isLoading ? <LoadingSkeleton rows={3} /> : null}
       {!housesQuery.isLoading && houses.length === 0 ? (
         <EmptyState icon={<Building2 size={20} />} message="Chưa có cơ sở nào. Bắt đầu bằng cách thêm cơ sở đầu tiên." action={<Button type="button" variant="primary" onClick={() => setShowCreateForm(true)}>Thêm cơ sở</Button>} />
       ) : null}
 
-      <div className="flex flex-col gap-3">
+      <div className="flex flex-col gap-2.5">
         {houses.map((facility) => {
           const summary = summaries[facility.id] || { total: 0, vacant: 0, occupied: 0, maintenance: 0, reserved: 0 };
+          const occPct = summary.total > 0 ? Math.round((summary.occupied / summary.total) * 100) : 0;
           const isDeleting = deletingId === facility.id;
           return (
             <article
               key={facility.id}
-              className={`relative rounded-lg border border-slate-200 bg-white shadow-sm transition hover:border-blue-300 has-[details[open]]:z-10 ${isDeleting ? "pointer-events-none opacity-60" : ""}`}
+              className={`relative rounded-xl border border-[#E3E5E3] bg-white shadow-[0_1px_2px_rgba(11,18,32,0.03)] transition-all hover:border-[#CDD1CD] hover:shadow-[0_4px_12px_-2px_rgba(11,18,32,0.06)] has-[details[open]]:z-10 ${isDeleting ? "pointer-events-none opacity-60" : ""}`}
             >
               <FacilityActionMenu
                 facilityId={facility.id}
                 onEdit={() => setEditingFacility(facility)}
-                onDelete={() => handleDelete(facility)}
+                onDelete={() => setConfirmDeleteFacility(facility)}
               />
               <Link
                 href={`/rooms?facility_id=${encodeURIComponent(facility.id)}`}
                 className="block px-4 py-3.5 pr-12 sm:px-5 sm:py-4 sm:pr-14"
               >
-                <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="truncate text-base font-bold text-slate-950">{facility.name}</h3>
+                      <h3 className="truncate text-base font-semibold text-[#0B1220]">{facility.name}</h3>
                       {facility.status ? (
                         <Badge variant={facility.status === "ACTIVE" ? "success" : "neutral"}>
                           {facility.status === "ACTIVE" ? "Đang hoạt động" : "Ngưng hoạt động"}
                         </Badge>
                       ) : null}
                     </div>
-                    <p className="mt-0.5 truncate text-sm text-slate-500">{facility.address || "Chưa có địa chỉ"}</p>
+                    <p className="mt-0.5 truncate text-sm text-slate-600">{facility.address || "Chưa có địa chỉ"}</p>
                   </div>
-                  <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5">
-                    <FacilityStat value={summary.total} label="Tổng phòng" />
-                    <FacilityStat value={summary.occupied} label="Đang thuê" dotClassName="bg-blue-600" />
-                    {/* Reserved rooms used to fall into "Trống", which reads as
-                        available to let even though a deposit is already held. */}
-                    <FacilityStat value={summary.vacant} label="Trống" dotClassName="bg-green-600" />
-                    <FacilityStat value={summary.reserved ?? 0} label="Đã cọc" dotClassName="bg-orange-500" />
-                    <FacilityStat value={summary.maintenance} label="Bảo trì" dotClassName="bg-red-600" />
+                  <div className="flex flex-col gap-2 sm:items-end">
+                    <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5">
+                      <FacilityStat value={summary.total} label="Tổng phòng" />
+                      <FacilityStat value={summary.occupied} label="Đang thuê" dotClassName="bg-emerald-500" />
+                      <FacilityStat value={summary.vacant} label="Trống" dotClassName="bg-slate-400" />
+                      <FacilityStat value={summary.reserved ?? 0} label="Đã cọc" dotClassName="bg-amber-500" />
+                      <FacilityStat value={summary.maintenance} label="Bảo trì" dotClassName="bg-rose-500" />
+                    </div>
+                    <div className="flex w-full max-w-[240px] items-center gap-2.5">
+                      <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[#ECEEEB]">
+                        <div
+                          className="h-full rounded-full bg-emerald-500 transition-all"
+                          style={{ width: `${occPct}%` }}
+                        />
+                      </div>
+                      <span className="shrink-0 text-[11px] font-semibold tabular-nums text-slate-600">
+                        {occPct}% lấp đầy
+                      </span>
+                    </div>
                   </div>
                 </div>
               </Link>
@@ -167,6 +205,16 @@ export default function FacilitiesPage() {
           }}
         />
       ) : null}
+
+      {confirmDeleteFacility && (
+        <ConfirmDialog
+          title={`Xóa cơ sở "${confirmDeleteFacility.name}"?`}
+          description="Cơ sở chỉ có thể xóa khi không còn phòng hoặc dữ liệu liên quan. Hành động này không thể hoàn tác."
+          isLoading={deletingId === confirmDeleteFacility.id}
+          onConfirm={executeDelete}
+          onCancel={() => setConfirmDeleteFacility(null)}
+        />
+      )}
     </PageContainer>
   );
 }
@@ -220,34 +268,36 @@ function FacilityFormModal({ queryClient, facility, onClose, onCreated, onSaved 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 p-4" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
       <div role="dialog" aria-modal="true" aria-labelledby="create-facility-title" className="w-full max-w-lg rounded-xl bg-white p-5 shadow-xl sm:p-6">
-        <div className="mb-5 flex items-start justify-between gap-4">
+        <div className="mb-4 flex items-start justify-between gap-4 border-b border-slate-100 pb-3">
           <div>
-            <h2 id="create-facility-title" className="text-xl font-bold text-slate-950">{isEditing ? "Chỉnh sửa cơ sở" : "Thêm cơ sở"}</h2>
-            <p className="mt-1 text-sm text-slate-600">{isEditing ? "Cập nhật tên, địa chỉ hoặc ghi chú của cơ sở." : "Nhập thông tin cơ sở để bắt đầu quản lý phòng."}</p>
+            <h2 id="create-facility-title" className="text-base font-semibold text-slate-950">{isEditing ? "Chỉnh sửa cơ sở" : "Thêm cơ sở"}</h2>
+            <p className="mt-0.5 text-xs text-slate-500">{isEditing ? "Cập nhật tên, địa chỉ hoặc ghi chú của cơ sở." : "Nhập thông tin cơ sở để bắt đầu quản lý phòng."}</p>
           </div>
-          <Button type="button" variant="ghost" size="sm" onClick={onClose} aria-label="Đóng form" icon={<X size={18} />} />
+          <Button type="button" variant="ghost" size="xs" onClick={onClose} aria-label="Đóng form" className="h-7 w-7 px-0" icon={<X size={16} />} />
         </div>
 
-        {error ? <div role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm font-semibold text-red-700">{error}</div> : null}
+        {error ? <div role="alert" className="mb-3.5 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-semibold text-red-700">{error}</div> : null}
 
-        <form onSubmit={submit} className="space-y-4">
-          <label className="block">
-            <span className="mb-1 block text-sm font-semibold text-slate-700">Tên cơ sở *</span>
-            <input autoFocus className="input" value={form.name} onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))} placeholder="Ví dụ: Trọ Nam" required />
-          </label>
-          <label className="block">
-            <span className="mb-1 block text-sm font-semibold text-slate-700">Địa chỉ</span>
-            <input className="input" value={form.address} onChange={(event) => setForm((current) => ({ ...current, address: event.target.value }))} placeholder="Số nhà, đường, phường/xã, quận/huyện" />
-          </label>
-          <label className="block">
-            <span className="mb-1 block text-sm font-semibold text-slate-700">Ghi chú</span>
-            <textarea className="input min-h-24 resize-y" value={form.description} onChange={(event) => setForm((current) => ({ ...current, description: event.target.value }))} placeholder="Thông tin nội bộ cho cơ sở này" />
-          </label>
+        <form onSubmit={submit} className="space-y-3.5">
+          <div>
+            <Label>Tên cơ sở *</Label>
+            <Input autoFocus value={form.name} onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))} placeholder="Ví dụ: Nhà trọ Minh Anh" required />
+          </div>
+          <div>
+            <Label>Địa chỉ</Label>
+            <Input value={form.address} onChange={(event) => setForm((current) => ({ ...current, address: event.target.value }))} placeholder="Số nhà, đường, phường/xã, quận/huyện" />
+          </div>
+          <div>
+            <Label>Ghi chú</Label>
+            <Textarea rows={3} value={form.description} onChange={(event) => setForm((current) => ({ ...current, description: event.target.value }))} placeholder="Thông tin nội bộ cho cơ sở này" />
+          </div>
 
           {!isEditing ? (
-            <FacilityBlocksField value={blockNames} onChange={setBlockNames} dense />
+            <div className="border-t border-slate-100 pt-3.5">
+              <FacilityBlocksField value={blockNames} onChange={setBlockNames} dense />
+            </div>
           ) : null}
-          <div className="flex flex-col-reverse gap-2 border-t border-slate-200 pt-4 sm:flex-row sm:justify-end">
+          <div className="flex flex-col-reverse gap-2 border-t border-slate-100 pt-3.5 sm:flex-row sm:justify-end">
             <Button type="button" variant="outline" onClick={onClose}>Hủy</Button>
             <Button type="submit" variant="primary" loading={mutation.isPending}>{mutation.isPending ? "Đang lưu..." : isEditing ? "Lưu thay đổi" : "Tạo cơ sở"}</Button>
           </div>
@@ -261,7 +311,7 @@ function FacilityStat({ value, label, dotClassName }: { value: number; label: st
   return (
     <div className="flex items-center gap-1.5 whitespace-nowrap text-sm">
       {dotClassName ? <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${dotClassName}`} aria-hidden="true" /> : null}
-      <span className="font-bold text-slate-900">{value}</span>
+      <span className="font-semibold text-slate-900">{value}</span>
       <span className="text-slate-500">{label}</span>
     </div>
   );

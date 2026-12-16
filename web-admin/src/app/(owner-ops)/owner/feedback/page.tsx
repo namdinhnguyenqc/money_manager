@@ -18,6 +18,8 @@ import {
 } from "lucide-react";
 import { apiGet, apiPost } from "@/utils/apiClient";
 import PageHeader from "@/components/ui/PageHeader";
+import MetricStrip from "@/components/ui/MetricStrip";
+import FilterToolbar from "@/components/ui/FilterToolbar";
 import Button from "@/components/ui/Button";
 import Card from "@/components/ui/Card";
 import Input, { Label, Select as UISelect, Textarea } from "@/components/ui/Input";
@@ -91,6 +93,7 @@ const priorityConfig = {
 export default function OwnerFeedbackPage() {
   const { showToast } = useToast();
   const [reports, setReports] = useState<FeedbackReport[]>([]);
+  const [statusTab, setStatusTab] = useState<"all" | "open" | "resolved">("all");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
@@ -281,29 +284,54 @@ export default function OwnerFeedbackPage() {
     }
   };
 
+  const openReportsCount = reports.filter((r) => ["new", "in_progress", "reopened"].includes(r.status)).length;
+  const resolvedReportsCount = reports.filter((r) => ["resolved", "closed"].includes(r.status)).length;
+  const visibleReports = reports.filter((r) => {
+    if (statusTab === "open") return ["new", "in_progress", "reopened"].includes(r.status);
+    if (statusTab === "resolved") return ["resolved", "closed"].includes(r.status);
+    return true;
+  });
+
   return (
-    <PageContainer width="wide" className="animate-in fade-in duration-500 pb-16">
+    <PageContainer width="wide" className="pb-12">
       <PageHeader
         title="Báo cáo lỗi / Góp ý"
-        subtitle="Ý kiến của bạn giúp TrọCare hoạt động mượt mà và thông minh hơn."
+        description="Gửi yêu cầu hỗ trợ kỹ thuật, báo lỗi giao diện hoặc đề xuất tính năng mới."
         actions={
-          <div className="flex gap-2.5">
-            <Button 
-              variant="primary" 
-              icon={<Plus size={15} />} 
-              onClick={() => setShowCreateModal(true)} 
-                         >
-              Tạo báo cáo mới
-            </Button>
-          </div>
+          <Button
+            variant="primary"
+            size="md"
+            icon={<Plus size={15} />}
+            onClick={() => setShowCreateModal(true)}
+          >
+            Tạo báo cáo mới
+          </Button>
         }
       />
 
+      <MetricStrip
+        items={[
+          { label: "Tổng yêu cầu đã gửi", value: `${reports.length} phiếu`, tone: "primary" },
+          { label: "Đang xử lý", value: `${openReportsCount} phiếu`, tone: "warning" },
+          { label: "Đã xử lý xong", value: `${resolvedReportsCount} phiếu`, tone: "success" },
+        ]}
+      />
+
+      <FilterToolbar
+        tabs={[
+          { value: "all", label: "Tất cả", count: reports.length },
+          { value: "open", label: "Đang mở", count: openReportsCount },
+          { value: "resolved", label: "Đã đóng / Xử lý xong", count: resolvedReportsCount },
+        ]}
+        activeTab={statusTab}
+        onTabChange={setStatusTab}
+      />
+
       {(error || success) && (
-        <div className={`mb-6 rounded-xl p-4 text-sm font-semibold flex items-center gap-3 border shadow-sm transition-all animate-in slide-in-from-top-2 ${
-          error 
-            ? "border-red-100 bg-red-50/70 text-red-700" 
-            : "border-emerald-100 bg-emerald-50/70 text-emerald-700"
+        <div className={`mb-4 rounded-xl px-4 py-3 text-xs font-semibold flex items-center gap-2.5 border ${
+          error
+            ? "border-red-200 bg-red-50 text-red-700"
+            : "border-emerald-200 bg-emerald-50 text-emerald-700"
         }`}>
           <div className={`w-2 h-2 rounded-full ${error ? "bg-red-500" : "bg-emerald-500"}`} />
           <span className="flex-1">{error || success}</span>
@@ -311,45 +339,46 @@ export default function OwnerFeedbackPage() {
       )}
 
       {loading ? (
-        <div className="py-24 text-center">
-          <RefreshCw className="animate-spin mx-auto text-slate-400 mb-3" size={32} />
-          <span className="text-sm font-medium text-slate-500">Đang tải danh sách báo cáo...</span>
+        <div className="py-16 text-center">
+          <RefreshCw className="animate-spin mx-auto text-slate-400 mb-3" size={26} />
+          <span className="text-xs font-medium text-slate-500">Đang tải danh sách báo cáo...</span>
         </div>
-      ) : reports.length === 0 ? (
-        <Card className="flex flex-col items-center border border-slate-200/60 bg-white p-16 text-center">
-          <HelpCircle size={48} className="text-slate-300 mb-4" />
-          <h3 className="text-lg font-black text-slate-800 tracking-tight">Chưa có báo cáo lỗi hoặc góp ý nào</h3>
-          <p className="text-slate-400 text-sm mt-1.5 max-w-sm">Bất cứ lúc nào hệ thống gặp lỗi hoặc bạn có ý tưởng cải tiến, hãy gửi ngay cho đội ngũ kỹ thuật.</p>
-          <Button variant="primary" onClick={() => setShowCreateModal(true)} className="mt-5 rounded-xl bg-slate-900 text-white font-bold px-6">
-            Gửi báo cáo đầu tiên
+      ) : visibleReports.length === 0 ? (
+        <Card className="flex flex-col items-center p-12 text-center">
+          <HelpCircle size={36} className="text-slate-300 mb-3" />
+          <h3 className="text-sm font-semibold text-slate-800">Chưa có báo cáo hoặc góp ý phù hợp</h3>
+          <p className="text-slate-500 text-xs mt-1 max-w-sm">Bất cứ lúc nào hệ thống gặp lỗi hoặc bạn có ý tưởng cải tiến, hãy gửi ngay cho đội ngũ kỹ thuật.</p>
+          <Button variant="primary" size="md" onClick={() => setShowCreateModal(true)} className="mt-4">
+            Gửi báo cáo mới
           </Button>
         </Card>
       ) : (
-        <div className="grid gap-4 sm:grid-cols-1 md:grid-cols-2">
-          {reports.map((report) => {
+        <div className="grid gap-3.5 sm:grid-cols-1 md:grid-cols-2">
+          {visibleReports.map((report) => {
             const statusInfo = statusConfig[report.status] || { label: report.status, color: "bg-slate-100" };
             const priorityInfo = priorityConfig[report.priority] || { label: report.priority, color: "bg-slate-100" };
             
             return (
               <Card 
                 key={report.id} 
-                className={`flex cursor-pointer flex-col justify-between border border-slate-200/60 bg-white transition-all duration-300 hover:border-slate-400 hover:shadow-md ${surfacePadding}`}
+                hover
+                className={`flex cursor-pointer flex-col justify-between ${surfacePadding}`}
                 onClick={() => handleOpenDetail(report)}
               >
                 <div>
-                  <div className="flex items-center justify-between gap-2 mb-3">
-                    <span className="text-xs uppercase tracking-wider font-extrabold text-slate-500 bg-slate-100 px-2.5 py-1 rounded-full">
+                  <div className="flex items-center justify-between gap-2 mb-2.5">
+                    <span className="text-xs font-semibold text-slate-600 bg-slate-100 px-2.5 py-0.5 rounded-full">
                       {typeLabelMap[report.type] || report.type}
                     </span>
-                    <span className={`text-[11px] font-black border px-2.5 py-0.5 rounded-full ${statusInfo.color}`}>
+                    <span className={`text-[11px] font-semibold border px-2.5 py-0.5 rounded-full ${statusInfo.color}`}>
                       {statusInfo.label}
                     </span>
                   </div>
 
-                  <h3 className="text-base font-extrabold text-slate-900 tracking-tight mb-2 truncate">
+                  <h3 className="text-sm font-semibold text-slate-900 mb-1.5 truncate">
                     {report.title}
                   </h3>
-                  <p className="text-xs text-slate-500 font-medium line-clamp-2 mb-4 leading-relaxed">
+                  <p className="text-xs text-slate-500 line-clamp-2 mb-3 leading-relaxed">
                     {report.description}
                   </p>
                 </div>
@@ -383,7 +412,7 @@ export default function OwnerFeedbackPage() {
           <div className="bg-white rounded-xl w-full max-w-lg overflow-hidden border border-slate-200 shadow-2xl flex flex-col max-h-[90vh]">
               <div className="p-6 border-b border-slate-100 flex items-center justify-between">
                 <div>
-                  <h3 className="text-lg font-black text-slate-900 tracking-tight">Tạo báo cáo lỗi / Góp ý</h3>
+                  <h3 className="text-lg font-semibold text-slate-900 tracking-tight">Tạo báo cáo lỗi / Góp ý</h3>
                   <p className="text-xs text-slate-500">Mô tả cụ thể vấn đề của bạn để kỹ thuật viên xử lý nhanh nhất.</p>
                 </div>
                 <Button variant="ghost" size="sm" onClick={() => setShowCreateModal(false)} aria-label="Đóng"><X size={18} /></Button>
@@ -391,7 +420,7 @@ export default function OwnerFeedbackPage() {
 
               <form onSubmit={handleCreateReport} className="p-6 space-y-4 overflow-y-auto flex-1">
                 <div>
-                  <Label className="font-bold text-slate-800 text-xs">Tiêu đề ngắn gọn</Label>
+                  <Label className="text-slate-800 text-xs">Tiêu đề ngắn gọn</Label>
                   <Input
                     type="text"
                     required
@@ -404,7 +433,7 @@ export default function OwnerFeedbackPage() {
 
                 <div className="grid grid-cols-2 gap-4">
                   <div>
-                    <Label className="font-bold text-slate-800 text-xs">Loại báo cáo</Label>
+                    <Label className="text-slate-800 text-xs">Loại báo cáo</Label>
                     <UISelect
                       className="mt-1.5"
                       value={type}
@@ -417,7 +446,7 @@ export default function OwnerFeedbackPage() {
                   </div>
 
                   <div>
-                    <Label className="font-bold text-slate-800 text-xs">Mức độ ưu tiên</Label>
+                    <Label className="text-slate-800 text-xs">Mức độ ưu tiên</Label>
                     <UISelect
                       className="mt-1.5"
                       value={priority}
@@ -433,7 +462,7 @@ export default function OwnerFeedbackPage() {
 
                 <div className="grid grid-cols-2 gap-4">
                   <div>
-                    <Label className="font-bold text-slate-800 text-xs">Lĩnh vực phát sinh</Label>
+                    <Label className="text-slate-800 text-xs">Lĩnh vực phát sinh</Label>
                     <UISelect
                       className="mt-1.5"
                       value={category}
@@ -449,7 +478,7 @@ export default function OwnerFeedbackPage() {
                   </div>
 
                   <div>
-                    <Label className="font-bold text-slate-800 text-xs">Màn hình liên quan (nếu có)</Label>
+                    <Label className="text-slate-800 text-xs">Màn hình liên quan (nếu có)</Label>
                     <Input
                       type="text"
                       placeholder="Ví dụ: /invoices/new"
@@ -461,7 +490,7 @@ export default function OwnerFeedbackPage() {
                 </div>
 
                 <div>
-                  <Label className="font-bold text-slate-800 text-xs">Mô tả chi tiết</Label>
+                  <Label className="text-slate-800 text-xs">Mô tả chi tiết</Label>
                   <Textarea
                     required
                     rows={4}
@@ -473,7 +502,7 @@ export default function OwnerFeedbackPage() {
                 </div>
 
                 <div>
-                  <Label className="font-bold text-slate-800 text-xs block mb-1.5">Ảnh chụp màn hình ({attachments.length}/5)</Label>
+                  <Label className="text-slate-800 text-xs block mb-1.5">Ảnh chụp màn hình ({attachments.length}/5)</Label>
                   <div className="flex flex-wrap gap-2.5 items-center">
                     {attachments.map((att, idx) => (
                       <div key={idx} className="relative w-16 h-16 rounded-xl overflow-hidden border border-slate-200">
@@ -509,16 +538,16 @@ export default function OwnerFeedbackPage() {
           role="dialog"
           aria-modal="true"
           aria-label="Chi tiết báo cáo"
-          className="fixed inset-0 z-50 flex items-center justify-end p-0 bg-slate-900/30 backdrop-blur-xs animate-fade-in"
+          className="fixed inset-0 z-50 flex items-center justify-end p-0 bg-slate-900/35 backdrop-blur-sm animate-fade-in"
         >
           <div className="bg-white h-screen w-full max-w-xl border-l border-slate-200 shadow-2xl flex flex-col">
               {/* Header */}
-              <div className="p-6 border-b border-slate-100 bg-slate-50/50 flex items-center justify-between">
+              <div className="p-6 border-b border-slate-100 bg-[#F8F9F8] flex items-center justify-between">
                 <div>
-                  <span className="text-[10px] font-extrabold uppercase bg-slate-200/70 text-slate-600 px-2.5 py-0.5 rounded-full">
+                  <span className="inline-block rounded-full bg-[#ECEEEB] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-slate-700">
                     Mã ticket: {selectedReport.id.slice(0, 8)}
                   </span>
-                  <h3 className="text-lg font-black text-slate-900 tracking-tight mt-1 truncate max-w-sm">
+                  <h3 className="text-lg font-semibold text-slate-900 tracking-tight mt-1 truncate max-w-sm">
                     {selectedReport.title}
                   </h3>
                 </div>
@@ -535,7 +564,7 @@ export default function OwnerFeedbackPage() {
                       <Clock size={12} />
                       {new Date(selectedReport.created_at).toLocaleString("vi-VN")}
                     </span>
-                    <span className={`px-2.5 py-0.5 border rounded-full font-black ${statusConfig[selectedReport.status]?.color}`}>
+                    <span className={`px-2.5 py-0.5 border rounded-full font-semibold ${statusConfig[selectedReport.status]?.color}`}>
                       {statusConfig[selectedReport.status]?.label}
                     </span>
                   </div>
@@ -554,7 +583,7 @@ export default function OwnerFeedbackPage() {
                   {/* Image attachments */}
                   {selectedReport.attachments && selectedReport.attachments.length > 0 && (
                     <div className="mt-4 pt-3 border-t border-slate-200/50">
-                      <span className="text-xs font-black uppercase text-slate-500 tracking-wider">Ảnh đính kèm</span>
+                      <span className="text-xs font-semibold text-slate-700">Ảnh đính kèm</span>
                       <div className="flex flex-wrap gap-2 mt-2">
                         {selectedReport.attachments.map((att) => (
                           <a href={att.file_url} target="_blank" rel="noopener noreferrer" key={att.id} className="w-16 h-16 rounded-xl overflow-hidden border border-slate-200/60 hover:opacity-80 transition-opacity">
@@ -572,7 +601,7 @@ export default function OwnerFeedbackPage() {
                     <div className="flex items-start gap-3">
                       <AlertCircle className="text-emerald-600 mt-0.5 shrink-0" size={18} />
                       <div>
-                        <h4 className="text-sm font-bold text-slate-900">Vấn đề đã xử lý xong!</h4>
+                        <h4 className="text-sm font-semibold text-slate-900">Vấn đề đã xử lý xong!</h4>
                         <p className="text-xs text-slate-500 font-medium mt-0.5">Admin đã đánh dấu sự cố này được khắc phục. Vui lòng xác nhận kết quả kiểm tra lại của bạn.</p>
                       </div>
                     </div>
@@ -581,7 +610,7 @@ export default function OwnerFeedbackPage() {
                         onClick={handleCloseReport} 
                         variant="primary" 
                         icon={<CheckCircle size={14} />} 
-                        className="bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold px-4 py-2 text-xs flex-1"
+                        className="bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-semibold px-4 py-2 text-xs flex-1"
                       >
                         Đã ổn, đóng báo cáo
                       </Button>
@@ -589,7 +618,7 @@ export default function OwnerFeedbackPage() {
                         onClick={() => setShowReopenForm(true)} 
                         variant="outline" 
                         icon={<XCircle size={14} />} 
-                        className="border-red-200 bg-white hover:bg-red-50 text-red-600 rounded-xl font-bold px-4 py-2 text-xs flex-1"
+                        className="border-red-200 bg-white hover:bg-red-50 text-red-600 rounded-xl font-semibold px-4 py-2 text-xs flex-1"
                       >
                         Chưa đúng, gửi lại
                       </Button>
@@ -600,7 +629,7 @@ export default function OwnerFeedbackPage() {
                 {/* REOPEN REASON FORM */}
                 {showReopenForm && (
                   <Card className={`animate-in slide-in-from-bottom-3 border-2 border-red-200 bg-red-50/30 ${surfacePadding}`}>
-                    <h4 className="text-sm font-bold text-slate-900 mb-1">Mô tả lý do xử lý chưa đạt</h4>
+                    <h4 className="text-sm font-semibold text-slate-900 mb-1">Mô tả lý do xử lý chưa đạt</h4>
                     <p className="text-xs text-slate-500 font-medium mb-3">Vui lòng cung cấp chi tiết lỗi phát sinh thêm hoặc điểm chưa đúng.</p>
                     <form onSubmit={handleReopenReport} className="space-y-3">
                       <Textarea
@@ -625,7 +654,7 @@ export default function OwnerFeedbackPage() {
 
                 {/* Discussion Thread */}
                 <div className="space-y-4">
-                  <span className="text-xs font-black uppercase text-slate-500 tracking-widest block">Thảo luận / Trao đổi</span>
+                  <span className="block text-xs font-semibold text-slate-700">Thảo luận &amp; trao đổi</span>
 
                   {loadingDetails ? (
                     <div className="py-8 text-center">
@@ -645,11 +674,11 @@ export default function OwnerFeedbackPage() {
                             key={cmt.id} 
                             className={`flex gap-3 items-start ${isAdmin ? "flex-row-reverse text-right" : "text-left"}`}
                           >
-                            <div className="w-8 h-8 rounded-full bg-slate-200 flex items-center justify-center shrink-0 overflow-hidden border border-slate-100 shadow-xs">
+                            <div className="w-8 h-8 rounded-full bg-slate-200 flex items-center justify-center shrink-0 overflow-hidden border border-slate-100 shadow-sm">
                               {cmt.senderAvatar ? (
                                 <Image src={cmt.senderAvatar} alt="avatar" width={32} height={32} unoptimized className="w-full h-full object-cover" />
                               ) : (
-                                <span className="text-xs font-bold text-slate-500 uppercase">
+                                <span className="text-xs font-semibold text-slate-500 uppercase">
                                   {cmt.senderName.slice(0, 1)}
                                 </span>
                               )}
@@ -657,7 +686,7 @@ export default function OwnerFeedbackPage() {
 
                             <div className="max-w-[75%]">
                               <div className="flex items-center gap-2 mb-1 justify-start">
-                                <span className={`text-xs font-extrabold ${isAdmin ? "text-indigo-600" : "text-slate-700"}`}>
+                                <span className={`text-xs font-semibold ${isAdmin ? "text-indigo-600" : "text-slate-700"}`}>
                                   {cmt.senderName} {isAdmin && "🛡️ (Admin)"}
                                 </span>
                                 <span className="text-xs text-slate-500 font-semibold">

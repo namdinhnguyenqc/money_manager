@@ -2,10 +2,27 @@
 
 import React, { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { Printer, ArrowLeft } from "lucide-react";
-import { Invoice, Transaction, invoicePaymentView, formatMoney, loadInvoice, loadTransactionsByInvoice } from "@/lib/rentalOps";
+import { ArrowLeft, CheckCircle2, Printer } from "lucide-react";
+import {
+  Invoice,
+  Transaction,
+  formatMoney,
+  invoicePaymentView,
+  loadInvoice,
+  loadTransactionsByInvoice,
+} from "@/lib/rentalOps";
 import LoadingSkeleton from "@/components/ops/LoadingSkeleton";
 import Button from "@/components/ui/Button";
+
+function fmtViDate(value?: string | null): string {
+  if (!value) {
+    const now = new Date();
+    return `${String(now.getDate()).padStart(2, "0")}/${String(now.getMonth() + 1).padStart(2, "0")}/${now.getFullYear()}`;
+  }
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value));
+  if (!m) return String(value);
+  return `${m[3]}/${m[2]}/${m[1]}`;
+}
 
 export default function ReceiptViewPage() {
   const { id } = useParams();
@@ -25,9 +42,9 @@ export default function ReceiptViewPage() {
           loadTransactionsByInvoice(String(id)),
         ]);
         setInvoice(invoiceData);
-        setTransactions((txs || []).filter(t => String(t.invoice_id) === String(id)));
+        setTransactions((txs || []).filter((t) => String(t.invoice_id) === String(id)));
       } catch (err: any) {
-        setError(err?.message || "Không tải được thông báo thu tiền.");
+        setError(err?.message || "Không tải được biên lai thu tiền.");
       } finally {
         setLoading(false);
       }
@@ -35,212 +52,266 @@ export default function ReceiptViewPage() {
     load();
   }, [id]);
 
-  if (loading) return <div className="p-10"><LoadingSkeleton rows={10} /></div>;
-  if (error || !invoice) return <div className="p-10 text-center text-red-600">{error || "Không tìm thấy dữ liệu."}</div>;
+  if (loading) {
+    return (
+      <div className="mx-auto max-w-[21cm] p-6 sm:p-10">
+        <LoadingSkeleton rows={8} />
+      </div>
+    );
+  }
+  if (error || !invoice) {
+    return (
+      <div className="mx-auto max-w-[21cm] p-10 text-center text-sm font-medium text-rose-700">
+        {error || "Không tìm thấy dữ liệu hóa đơn."}
+      </div>
+    );
+  }
 
   const handlePrint = () => {
     window.print();
   };
 
-  // Helper to find item amount by name
-  const findItem = (pattern: string) => {
-    const item = (invoice.items || []).find(it => it.name?.toLowerCase().includes(pattern.toLowerCase()));
-    return item?.amount || 0;
-  };
-
-  const electricityAmount = findItem("điện");
-  const waterAmount = findItem("nước");
-  const wifiAmount = findItem("wifi");
-  const garbageAmount = findItem("rác");
-  
-  // Electricity usage detail
   const elecUsed = Math.max(0, (invoice.elec_new || 0) - (invoice.elec_old || 0));
   const waterUsed = Math.max(0, (invoice.water_new || 0) - (invoice.water_old || 0));
 
-  // Account, amount and QR come from the server, the same as the invoice screen
-  // and the tenant app. No hard-coded fallback account: with nothing configured
-  // the receipt shows no bank box rather than someone else's account.
+  const feeRows: Array<{ name: string; detail: string; amount: number }> = [
+    {
+      name: "Tiền thuê phòng",
+      detail: `Phòng ${invoice.room_name || ""} · Kỳ T${invoice.month}/${invoice.year}`,
+      amount: Number(invoice.room_fee || 0),
+    },
+    ...(invoice.items || []).map((item) => {
+      const lower = String(item.name || "").toLowerCase();
+      let detail = item.detail || "Phí dịch vụ";
+      if (lower.includes("điện") && (invoice.elec_new || invoice.elec_old)) {
+        detail = `${invoice.elec_old ?? 0} → ${invoice.elec_new ?? 0} (${elecUsed} kWh)`;
+      } else if (lower.includes("nước") && (invoice.water_new || invoice.water_old)) {
+        detail = `${invoice.water_old ?? 0} → ${invoice.water_new ?? 0} (${waterUsed} m³)`;
+      }
+      return {
+        name: item.name,
+        detail,
+        amount: Number(item.amount || 0),
+      };
+    }),
+  ];
+
   const pay = invoicePaymentView(invoice);
   const bankName1 = pay.bankId;
   const bankAccount1 = pay.accountNo;
   const bankOwner1 = pay.accountName;
-  const paymentNote = pay.content || "(Không ghi nội dung chuyển khoản)";
+  const paymentNote = pay.content || "";
   const qrUrl = pay.qrUrl || pay.staticQrUrl || "";
 
-  const isPaid = invoice.status === "paid" || (invoice.paid_amount || 0) >= invoice.total_amount;
-  const isPartial = (invoice.paid_amount || 0) > 0 && !isPaid;
+  const paid = Math.max(0, Number(invoice.paid_amount || 0));
+  const total = Math.max(0, Number(invoice.total_amount || 0));
+  const outstanding = Math.max(0, total - paid);
+  const isPaid = invoice.status === "paid" || paid >= total;
+  const isPartial = paid > 0 && !isPaid;
+
+  const facilityTitle = (invoice as any).facility_name || "Quản lý nhà trọ";
+  const issuerName =
+    (typeof window !== "undefined" ? window.localStorage.getItem("userName") : null) ||
+    bankOwner1 ||
+    "Đại diện chủ trọ";
 
   return (
-    <div className="min-h-screen bg-slate-100 py-10 print:bg-white print:py-0">
-      {/* Controls */}
-      <div className="mx-auto mb-6 flex max-w-[21cm] items-center justify-between px-4 print:hidden">
-        <button onClick={() => router.back()} className="flex items-center gap-2 text-sm font-semibold text-slate-600 hover:text-slate-900">
-          <ArrowLeft size={18} /> Quay lại
-        </button>
-        <div className="flex gap-3">
-          {isPartial && <span className="inline-flex items-center rounded-lg bg-amber-100 px-3 py-1 text-xs font-bold text-amber-700">Thanh toán dở dang</span>}
-          <Button type="button" variant="primary" size="lg" onClick={handlePrint} icon={<Printer size={18} />}>
+    <div className="min-h-screen bg-[#F4F5F4] py-6 px-4 sm:py-8 print:bg-white print:p-0">
+      {/* Top Action Bar (hidden when printing) */}
+      <div className="mx-auto mb-5 flex max-w-[21cm] flex-wrap items-center justify-between gap-3 print:hidden">
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          onClick={() => router.back()}
+          icon={<ArrowLeft size={15} />}
+        >
+          Quay lại
+        </Button>
+        <div className="flex items-center gap-2.5">
+          {isPartial && (
+            <span className="inline-flex items-center rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-800">
+              Thanh toán một phần
+            </span>
+          )}
+          <Button type="button" variant="primary" size="md" onClick={handlePrint} icon={<Printer size={15} />}>
             In {isPaid ? "biên lai" : "thông báo"}
           </Button>
         </div>
       </div>
 
-      {/* A4 Document */}
-      <div className="mx-auto bg-white p-[1.5cm_2cm] shadow-2xl print:p-0 print:shadow-none relative overflow-hidden" style={{ width: "21cm", minHeight: "29.7cm", fontFamily: "'Inter', system-ui, -apple-system, sans-serif" }}>
-        
-        {/* Modern decorative element */}
-        <div className="absolute top-0 right-0 w-64 h-64 bg-blue-600/5 rounded-full -mr-32 -mt-32 pointer-events-none"></div>
+      {/* Bank-Grade A4 Printable Receipt */}
+      <article className="mx-auto max-w-[21cm] overflow-hidden rounded-2xl border border-[#DFDFDB] bg-[#FFFEFB] shadow-[0_1px_2px_rgba(11,18,32,0.04),0_12px_32px_rgba(11,18,32,0.06)] print:max-w-none print:rounded-none print:border-0 print:bg-white print:shadow-none">
+        {/* Top architectural document accent strip */}
+        <div className={`h-1.5 w-full ${isPaid ? "bg-emerald-600" : "bg-blue-600"}`} />
 
-        {/* Paid Stamp - Modern version */}
-        {isPaid && (
-          <div className="absolute top-20 right-16 border-4 border-emerald-500 rounded-full w-32 h-32 flex items-center justify-center rotate-12 opacity-40 pointer-events-none z-10">
-            <span className="text-xl font-black text-emerald-600 uppercase text-center leading-tight">ĐÃ NHẬN<br/>TIỀN</span>
-          </div>
-        )}
-
-        <div className="text-slate-800 text-[11pt] leading-[1.6]">
-          
-          {/* Friendly Header */}
-          <div className="flex justify-between items-center mb-10 pb-6 border-b border-slate-100">
-            <div className="flex items-center gap-4">
-              <div className="w-12 h-12 bg-blue-600 rounded-xl flex items-center justify-center text-white font-black text-xl shadow-lg shadow-blue-200">
-                {invoice.room_name?.substring(0, 1)}
+        <div className="p-6 sm:p-10 print:p-[1.2cm_1.6cm]">
+          {/* Header */}
+          <header className="flex flex-wrap items-start justify-between gap-4 border-b border-[#E7E7E2] pb-6">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 text-xs font-semibold text-blue-700">
+                <span>TrọCare</span>
+                <span className="text-slate-300">·</span>
+                <span className="font-medium text-slate-600">{facilityTitle}</span>
               </div>
-              <div className="flex flex-col">
-                <span className="text-[13pt] font-black text-slate-900 tracking-tight">NHÀ TRỌ NAM NAM</span>
-                <span className="text-[9pt] font-medium text-slate-500">60/7/4A Đường số 4, Thủ Đức</span>
-              </div>
-            </div>
-            <div className="text-right">
-              <div className="inline-block px-3 py-1 bg-slate-100 rounded-lg text-[9pt] font-bold text-slate-600 uppercase tracking-wider">
-                Mã đơn: #{invoice.id}
-              </div>
-              <p className="text-[9pt] text-slate-400 mt-1 font-medium">{new Date().toLocaleDateString('vi-VN')}</p>
-            </div>
-          </div>
-
-          <div className="mb-10">
-            <h1 className="text-[24pt] font-black text-slate-900 tracking-tight leading-none mb-2">
-              {isPaid ? "Phiếu Thu Tiền" : "Thông Báo Tiền Phòng"}
-            </h1>
-            <p className="text-[11pt] font-bold text-blue-600 uppercase tracking-widest">Kỳ thanh toán: Tháng {invoice.month} / {invoice.year}</p>
-          </div>
-
-          {/* Tenant Details Card */}
-          <div className="grid grid-cols-3 gap-6 mb-10">
-            <div className="bg-slate-50 p-4 rounded-2xl border border-slate-100">
-              <p className="text-[8pt] font-bold text-slate-400 uppercase tracking-wider mb-1">Khách thuê</p>
-              <p className="text-[11pt] font-black text-slate-900 uppercase">{invoice.tenant_name}</p>
-              <p className="text-[9pt] text-slate-500 font-medium">{invoice.tenant_phone || "N/A"}</p>
-            </div>
-            <div className="bg-blue-50 p-4 rounded-2xl border border-blue-100">
-              <p className="text-[8pt] font-bold text-blue-400 uppercase tracking-wider mb-1">Phòng số</p>
-              <p className="text-[14pt] font-black text-blue-700 uppercase">{invoice.room_name}</p>
-            </div>
-            <div className="bg-slate-50 p-4 rounded-2xl border border-slate-100">
-              <p className="text-[8pt] font-bold text-slate-400 uppercase tracking-wider mb-1">Trạng thái</p>
-              <p className={`text-[10pt] font-black mt-1 px-2 py-0.5 inline-block rounded-lg uppercase tracking-tighter ${
-                isPaid ? "bg-emerald-100 text-emerald-700" : isPartial ? "bg-amber-100 text-amber-700" : "bg-slate-200 text-slate-600"
-              }`}>
-                {isPaid ? "Hoàn tất" : isPartial ? "Còn nợ" : "Chưa trả"}
+              <h1 className="mt-2 text-2xl font-semibold tracking-tight text-[#0B1220] sm:text-[26px]">
+                {isPaid ? "Biên lai thu tiền phòng" : "Thông báo tiền phòng"}
+              </h1>
+              <p className="mt-1 text-sm font-medium text-slate-600">
+                Kỳ thanh toán tháng {invoice.month}/{invoice.year}
               </p>
             </div>
-          </div>
 
-          <div className="mb-8">
-            <p className="text-[10pt] font-bold text-slate-900 mb-4 flex items-center gap-2">
-              <span className="inline-block w-1.5 h-4 bg-blue-600 rounded-full"></span>
-              CHI TIẾT CÁC KHOẢN PHÍ
-            </p>
-            <table className="w-full border-collapse">
-              <thead>
-                <tr className="border-b-2 border-slate-900">
-                  <th className="pb-3 text-left text-[9pt] font-black text-slate-400 uppercase tracking-widest w-12">STT</th>
-                  <th className="pb-3 text-left text-[9pt] font-black text-slate-400 uppercase tracking-widest">Dịch vụ</th>
-                  <th className="pb-3 text-left text-[9pt] font-black text-slate-400 uppercase tracking-widest">Chỉ số / Chi tiết</th>
-                  <th className="pb-3 text-right text-[9pt] font-black text-slate-400 uppercase tracking-widest w-40">Thành tiền</th>
-                </tr>
-              </thead>
-              <tbody className="text-[10.5pt]">
-                <tr className="border-b border-slate-100">
-                  <td className="py-4 text-slate-400 font-bold">01</td>
-                  <td className="py-4 font-black text-slate-800">Tiền thuê phòng</td>
-                  <td className="py-4 text-slate-500 font-medium italic">Tiền phòng cố định</td>
-                  <td className="py-4 text-right font-black text-slate-900">{formatMoney(invoice.room_fee || 0)}</td>
-                </tr>
-                <tr className="border-b border-slate-100">
-                  <td className="py-4 text-slate-400 font-bold">02</td>
-                  <td className="py-4 font-black text-slate-800">Điện tiêu thụ</td>
-                  <td className="py-4 text-slate-500 font-medium italic">{invoice.elec_old} → {invoice.elec_new} ({elecUsed} kWh)</td>
-                  <td className="py-4 text-right font-black text-slate-900">{formatMoney(electricityAmount)}</td>
-                </tr>
-                <tr className="border-b border-slate-100">
-                  <td className="py-4 text-slate-400 font-bold">03</td>
-                  <td className="py-4 font-black text-slate-800">Nước tiêu thụ</td>
-                  <td className="py-4 text-slate-500 font-medium italic">{invoice.water_old} → {invoice.water_new} ({waterUsed} m³)</td>
-                  <td className="py-4 text-right font-black text-slate-900">{formatMoney(waterAmount)}</td>
-                </tr>
-                {wifiAmount > 0 && (
-                  <tr className="border-b border-slate-100">
-                    <td className="py-4 text-slate-400 font-bold">04</td>
-                    <td className="py-4 font-black text-slate-800">Internet / Wifi</td>
-                    <td className="py-4 text-slate-500 font-medium italic">Phí cố định tháng</td>
-                    <td className="py-4 text-right font-black text-slate-900">{formatMoney(wifiAmount)}</td>
+            <div className="flex flex-col items-start gap-1.5 sm:items-end">
+              <span className="inline-flex items-center rounded-md border border-[#E4E5E2] bg-[#F5F5F2] px-2.5 py-1 font-mono text-xs font-semibold text-[#0B1220]">
+                Mã hóa đơn: #{String(invoice.id).toUpperCase()}
+              </span>
+              <span className="text-xs font-medium tabular-nums text-slate-600">
+                Ngày xuất: {fmtViDate()}
+              </span>
+              {isPaid && (
+                <span className="mt-1 inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-800">
+                  <CheckCircle2 size={14} className="text-emerald-600" />
+                  Đã nhận đủ tiền
+                </span>
+              )}
+            </div>
+          </header>
+
+          {/* Recipient 3-Column Strip */}
+          <section className="my-6 grid gap-3 rounded-xl border border-[#EAEAE5] bg-[#F8F8F5] p-4 sm:grid-cols-3">
+            <div className="min-w-0">
+              <div className="text-xs font-medium text-slate-600">Khách thuê</div>
+              <div className="mt-0.5 truncate text-sm font-semibold text-[#0B1220]">
+                {invoice.tenant_name || "Khách thuê"}
+              </div>
+              <div className="mt-0.5 text-xs tabular-nums text-slate-600">
+                {invoice.tenant_phone || "—"}
+              </div>
+            </div>
+            <div className="min-w-0">
+              <div className="text-xs font-medium text-slate-600">Phòng thuê</div>
+              <div className="mt-1">
+                <span className="inline-flex items-center rounded-md border border-blue-200 bg-blue-50 px-2.5 py-0.5 text-sm font-semibold text-blue-700">
+                  {invoice.room_name || "—"}
+                </span>
+              </div>
+            </div>
+            <div className="min-w-0">
+              <div className="text-xs font-medium text-slate-600">Trạng thái thanh toán</div>
+              <div className="mt-1">
+                <span
+                  className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
+                    isPaid
+                      ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                      : isPartial
+                      ? "border-amber-200 bg-amber-50 text-amber-800"
+                      : "border-rose-200 bg-rose-50 text-rose-800"
+                  }`}
+                >
+                  {isPaid ? "Hoàn tất" : isPartial ? "Thanh toán một phần" : "Chưa thanh toán"}
+                </span>
+              </div>
+            </div>
+          </section>
+
+          {/* Hairline Fee Breakdown Table */}
+          <section className="mb-6">
+            <h2 className="mb-3 text-sm font-semibold text-[#0B1220]">Chi tiết các khoản phí</h2>
+            <div className="overflow-hidden rounded-xl border border-[#E4E5E2]">
+              <table className="w-full border-collapse text-left text-sm">
+                <thead>
+                  <tr className="border-b border-[#E4E5E2] bg-[#F5F5F2] text-xs font-semibold text-slate-600">
+                    <th className="w-12 px-3.5 py-2.5 text-center">#</th>
+                    <th className="px-3.5 py-2.5">Khoản mục</th>
+                    <th className="px-3.5 py-2.5">Chỉ số / Chi tiết</th>
+                    <th className="w-36 px-3.5 py-2.5 text-right">Thành tiền</th>
                   </tr>
-                )}
-                <tr className="border-b border-slate-200">
-                  <td className="py-4 text-slate-400 font-bold">{wifiAmount > 0 ? "05" : "04"}</td>
-                  <td className="py-4 font-black text-slate-800">Rác & Vệ sinh</td>
-                  <td className="py-4 text-slate-500 font-medium italic">Phí công cộng</td>
-                  <td className="py-4 text-right font-black text-slate-900">{formatMoney(garbageAmount)}</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody className="divide-y divide-[#ECECE8] bg-white text-xs sm:text-sm">
+                  {feeRows.map((row, idx) => (
+                    <tr key={`${row.name}-${idx}`}>
+                      <td className="px-3.5 py-3 text-center font-medium tabular-nums text-slate-600">
+                        {String(idx + 1).padStart(2, "0")}
+                      </td>
+                      <td className="px-3.5 py-3 font-semibold text-[#0B1220]">{row.name}</td>
+                      <td className="px-3.5 py-3 text-slate-600">{row.detail}</td>
+                      <td className="whitespace-nowrap px-3.5 py-3 text-right font-semibold tabular-nums text-[#0B1220]">
+                        {formatMoney(row.amount)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot>
+                  <tr className="border-t border-[#E4E5E2] bg-[#F8F8F5] text-sm">
+                    <td colSpan={3} className="px-3.5 py-3 text-right font-semibold text-[#0B1220]">
+                      Tổng phát sinh kỳ này
+                    </td>
+                    <td className="whitespace-nowrap px-3.5 py-3 text-right font-semibold tabular-nums text-[#0B1220]">
+                      {formatMoney(total)}
+                    </td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          </section>
 
-          <div className="flex justify-between items-start gap-12 mb-12">
-            <div className="flex-1">
-              <div className="bg-blue-50/50 rounded-[2rem] p-8 border border-blue-100 shadow-sm relative overflow-hidden">
-                {/* Subtle background decoration */}
-                <div className="absolute -right-4 -bottom-4 w-24 h-24 bg-blue-600/5 rounded-full"></div>
-                
-                <div className="flex justify-between items-center mb-6 border-b border-blue-200/50 pb-4">
-                  <span className="text-[10pt] font-black uppercase tracking-widest text-blue-800/60">Chi tiết thanh toán</span>
-                  <div className="px-3 py-1 bg-blue-600 text-white rounded-full text-[8pt] font-black tracking-tighter">VNĐ</div>
+          {/* Payment Summary & Optional VietQR */}
+          <section className="mb-10 flex flex-col gap-6 sm:flex-row sm:items-start">
+            <div className="min-w-0 flex-1 space-y-5">
+              <div className="rounded-xl border border-[#E4E5E2] bg-[#F8F8F5] p-5">
+                <div className="flex items-center justify-between border-b border-[#E5E6E2] pb-3">
+                  <span className="text-xs font-semibold text-[#0B1220]">Tổng kết thanh toán</span>
+                  <span className="rounded-md border border-[#E2E4E1] bg-white px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-600">
+                    VND
+                  </span>
                 </div>
-                <div className="space-y-4">
-                  <div className="flex justify-between text-[11pt] font-medium text-slate-600">
-                    <span>Số dư nợ tháng trước:</span>
-                    <span className="font-bold text-slate-900">{formatMoney(0)} đ</span>
+                <div className="mt-3 space-y-2 text-sm">
+                  <div className="flex items-center justify-between gap-4">
+                    <span className="text-slate-600">Tổng tiền kỳ này</span>
+                    <span className="whitespace-nowrap font-semibold tabular-nums text-[#0B1220]">
+                      {formatMoney(total)}
+                    </span>
                   </div>
-                  <div className="flex justify-between text-[11pt] font-medium text-slate-600">
-                    <span>Phát sinh trong kỳ:</span>
-                    <span className="font-bold text-slate-900">{formatMoney(invoice.total_amount)} đ</span>
+                  <div className="flex items-center justify-between gap-4">
+                    <span className="text-slate-600">Đã thanh toán</span>
+                    <span className="whitespace-nowrap font-semibold tabular-nums text-emerald-700">
+                      {formatMoney(paid)}
+                    </span>
                   </div>
-                  <div className="flex justify-between text-[11pt] font-medium text-slate-600">
-                    <span>Các khoản giảm trừ:</span>
-                    <span className="font-bold text-red-500">({formatMoney(0)}) đ</span>
-                  </div>
-                  <div className="flex justify-between pt-5 mt-2 border-t-2 border-dashed border-blue-200">
-                    <span className="text-[14pt] font-black text-slate-900 uppercase">{isPaid ? "Tổng tiền đã thu" : "Tổng tiền cần thu"}:</span>
-                    <span className={`text-[20pt] font-black leading-none ${isPaid ? "text-emerald-600" : "text-blue-600"}`}>
-                      {formatMoney(invoice.total_amount)}
+                  <div className="flex items-baseline justify-between gap-4 border-t border-dashed border-[#D6D8D4] pt-3">
+                    <span className="text-sm font-semibold text-[#0B1220]">
+                      {isPaid ? "Tổng tiền đã thu đủ" : "Còn phải thanh toán"}
+                    </span>
+                    <span
+                      className={`whitespace-nowrap text-xl font-semibold tracking-tight tabular-nums ${
+                        isPaid ? "text-emerald-700" : "text-blue-700"
+                      }`}
+                    >
+                      {formatMoney(isPaid ? paid : outstanding)}
                     </span>
                   </div>
                 </div>
               </div>
 
-              {isPaid && transactions.length > 0 && (
-                <div className="mt-8 px-4">
-                  <p className="text-[9pt] font-black text-slate-400 uppercase tracking-widest mb-4">Lịch sử nhận tiền</p>
-                  <div className="space-y-4">
+              {transactions.length > 0 && (
+                <div>
+                  <h3 className="mb-2.5 text-xs font-semibold text-[#0B1220]">Lịch sử nhận tiền</h3>
+                  <div className="divide-y divide-[#ECECE8] rounded-xl border border-[#E4E5E2] bg-white">
                     {transactions.map((tx, idx) => (
-                      <div key={idx} className="flex justify-between items-center text-[10pt] font-medium border-l-2 border-emerald-500 pl-4 py-1">
-                        <div className="flex flex-col">
-                          <span className="text-slate-900">{tx.description || "Thanh toán phòng"}</span>
-                          <span className="text-slate-400 text-[8pt]">{tx.date}</span>
+                      <div key={tx.id || idx} className="flex items-center justify-between gap-4 px-4 py-2.5 text-xs">
+                        <div className="min-w-0">
+                          <div className="truncate font-semibold text-[#0B1220]">
+                            {tx.description || "Thanh toán tiền phòng"}
+                          </div>
+                          <div className="mt-0.5 tabular-nums text-slate-600">
+                            {fmtViDate(tx.date)}
+                            {tx.wallet_name ? ` · ${tx.wallet_name}` : ""}
+                          </div>
                         </div>
-                        <span className="text-emerald-600 font-black">+{formatMoney(tx.amount)}</span>
+                        <span className="shrink-0 whitespace-nowrap font-semibold tabular-nums text-emerald-700">
+                          +{formatMoney(tx.amount)}
+                        </span>
                       </div>
                     ))}
                   </div>
@@ -248,42 +319,50 @@ export default function ReceiptViewPage() {
               )}
             </div>
 
-            {!isPaid && (bankAccount1 || qrUrl) ? (
-              <div className="w-64 flex flex-col items-center bg-slate-50 p-6 rounded-[2.5rem] border border-slate-200">
-                <p className="text-[8pt] font-black text-slate-400 uppercase tracking-widest mb-4">Quét để trả tiền</p>
-                {qrUrl ? <div className="bg-white p-3 rounded-3xl shadow-sm border border-slate-100 mb-6 w-full">
-                  {/* eslint-disable-next-line @next/next/no-img-element -- Printable QR image must remain raw img for print fidelity */}
-                  <img src={qrUrl} alt="QR" className="w-full h-auto rounded-2xl" />
-                </div> : null}
-                <div className="text-center w-full">
-                  {bankName1 ? <p className="text-[10pt] font-black text-slate-900">{bankName1}</p> : null}
-                  {bankAccount1 ? <p className="text-[12pt] font-black text-blue-600 tracking-wider mb-1">{bankAccount1}</p> : null}
-                  {bankOwner1 ? <p className="text-[8pt] font-bold text-slate-400 uppercase">{bankOwner1}</p> : null}
-                  <p className="mt-3 text-[8pt] font-black uppercase tracking-widest text-slate-400">Nội dung CK</p>
-                  <p className="font-mono text-[10pt] font-black text-blue-700">{paymentNote}</p>
+            {!isPaid && (bankAccount1 || qrUrl) && (
+              <div className="flex w-full shrink-0 flex-col items-center rounded-xl border border-[#E4E5E2] bg-white p-4 sm:w-60">
+                <span className="text-xs font-semibold text-slate-600">Quét VietQR để thanh toán</span>
+                {qrUrl && (
+                  <div className="my-3 rounded-lg border border-[#ECECE8] bg-white p-2">
+                    {/* eslint-disable-next-line @next/next/no-img-element -- Printable QR image must remain raw img for print fidelity */}
+                    <img src={qrUrl} alt="Mã VietQR thanh toán" className="h-44 w-44 object-contain" />
+                  </div>
+                )}
+                <div className="w-full space-y-1 text-center text-xs">
+                  {bankName1 && <div className="font-semibold text-[#0B1220]">{bankName1}</div>}
+                  {bankAccount1 && (
+                    <div className="font-mono text-sm font-semibold text-blue-700">{bankAccount1}</div>
+                  )}
+                  {bankOwner1 && (
+                    <div className="text-[11px] font-medium uppercase text-slate-600">{bankOwner1}</div>
+                  )}
+                  {paymentNote && (
+                    <div className="mt-2 rounded-md border border-[#E4E5E2] bg-[#F5F5F2] px-2 py-1 font-mono text-xs font-semibold text-[#0B1220]">
+                      {paymentNote}
+                    </div>
+                  )}
                 </div>
               </div>
-            ) : (
-              <div className="w-64 shrink-0"></div>
             )}
-          </div>
+          </section>
 
-          <div className="flex justify-between items-center px-8">
-            <div className="text-center">
-              <p className="text-[9pt] font-black text-slate-400 uppercase tracking-widest mb-12">Người nộp tiền</p>
-              <div className="w-32 h-px bg-slate-200 mx-auto"></div>
+          {/* Signature Footer */}
+          <footer className="grid grid-cols-2 gap-8 border-t border-[#EAEAE5] pt-8 text-center">
+            <div>
+              <div className="text-xs font-semibold text-slate-600">Người nộp tiền</div>
+              <div className="mt-14 text-xs font-semibold text-[#0B1220]">{invoice.tenant_name || ""}</div>
             </div>
-            <div className="text-center">
-              <p className="text-[9pt] font-black text-slate-400 uppercase tracking-widest mb-12">Người lập phiếu</p>
-              <p className="text-[12pt] font-black text-slate-900 uppercase">Hà Nam</p>
+            <div>
+              <div className="text-xs font-semibold text-slate-600">Người lập phiếu</div>
+              <div className="mt-14 text-xs font-semibold text-[#0B1220]">{issuerName}</div>
             </div>
-          </div>
+          </footer>
 
-          <div className="mt-16 text-center text-[8pt] text-slate-300 font-medium">
-            NAM NAM HOUSE · QUẢN LÝ NHÀ TRỌ THÔNG MINH · {new Date().getFullYear()}
+          <div className="mt-8 text-center text-[11px] font-medium text-slate-500">
+            Xuất từ hệ thống quản lý nhà trọ TrọCare · {new Date().getFullYear()}
           </div>
         </div>
-      </div>
+      </article>
     </div>
   );
 }

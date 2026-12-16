@@ -3,8 +3,9 @@
 import React, { useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
-import { RefreshCw, Trash2, Calendar, ChevronLeft, ChevronRight, FileSpreadsheet, AlertTriangle, Send, X, CheckCircle2 } from "lucide-react";
+import { Plus, RefreshCw, Trash2, Calendar, ChevronLeft, ChevronRight, FileSpreadsheet, AlertTriangle, Send, X, CheckCircle2 } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import ConfirmDialog from "@/components/ops/ConfirmDialog";
 import StatusBadge from "@/components/ops/StatusBadge";
 import { 
   Invoice, 
@@ -17,19 +18,18 @@ import {
 import { apiDelete, apiPost } from "@/utils/apiClient";
 import Button from "@/components/ui/Button";
 import PageHeader from "@/components/ui/PageHeader";
-import MetricCard from "@/components/ui/MetricCard";
+import MetricStrip from "@/components/ui/MetricStrip";
+import FilterToolbar, { type FilterTabItem } from "@/components/ui/FilterToolbar";
 import DataTable from "@/components/ui/DataTable";
 import Pagination from "@/components/ui/Pagination";
-import { filterPillActive, filterPillInactive } from "@/components/ui/design-tokens";
 import PageContainer from "@/components/ui/PageContainer";
-import FilterBar from "@/components/ui/FilterBar";
 import { Select } from "@/components/ui/Input";
 import { invalidateOwnerOpsQueries } from "@/utils/queryInvalidation";
 
 const BulkInvoiceModal = dynamic(() => import("@/components/ops/BulkInvoiceModal"), { ssr: false });
 const ExportExcelModal = dynamic(() => import("@/components/ops/ExportExcelModal"), { ssr: false });
 
-const statusTabs = ["Tất cả", "Chưa lập HĐ", "Chưa thu", "Chưa gửi", "Đã gửi", "Quá hạn", "Đã thanh toán"];
+const statusTabs = ["Tất cả", "Chưa lập HĐ", "Chưa thu", "Quá hạn", "Đã thanh toán"];
 const pageSize = 10;
 
 type ZaloBatchItem = {
@@ -147,7 +147,7 @@ function ZaloBatchGroup({
 
   return (
     <div className={`rounded-xl border p-3 ${toneClass}`}>
-      <div className="text-xs font-black uppercase tracking-wide">
+      <div className="text-xs font-semibold uppercase tracking-wide">
         {title} ({items.length})
       </div>
       {items.length === 0 ? (
@@ -156,7 +156,7 @@ function ZaloBatchGroup({
         <div className="mt-2 max-h-44 space-y-2 overflow-auto pr-1">
           {items.map((item) => (
             <div key={`${title}-${item.invoiceId}`} className="rounded-lg bg-white/70 px-2.5 py-2 text-xs">
-              <div className="font-bold text-slate-900">
+              <div className="font-semibold text-slate-900">
                 {item.roomName || item.invoiceCode || item.invoiceId}
                 {item.tenantName ? ` · ${item.tenantName}` : ""}
               </div>
@@ -195,7 +195,7 @@ function ZaloSendResultDialog({
             {hasSent ? <CheckCircle2 size={22} /> : <AlertTriangle size={21} />}
           </div>
           <div className="min-w-0 flex-1">
-            <h2 id="zalo-result-title" className="text-lg font-black text-slate-950">
+            <h2 id="zalo-result-title" className="text-lg font-semibold text-slate-950">
               {hasSent ? "Đã gửi Zalo thành công" : "Chưa gửi được hóa đơn nào"}
             </h2>
             <p className="mt-1 text-sm font-medium text-slate-600">
@@ -215,7 +215,7 @@ function ZaloSendResultDialog({
           ) : (
             <div className="space-y-3">
               <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-                <div className="font-bold">Cần xử lý thêm trước khi gửi lại</div>
+                <div className="font-semibold">Cần xử lý thêm trước khi gửi lại</div>
                 <div className="mt-1 text-amber-800">
                   Các hóa đơn dưới đây chưa gửi được. Bạn bổ sung SĐT khách hoặc kiểm tra tài khoản Zalo rồi bấm gửi lại.
                 </div>
@@ -258,7 +258,7 @@ function ZaloSendProgressDialog({ job }: { job: ZaloBulkJob }) {
               <RefreshCw size={20} className="animate-spin" />
             </div>
             <div className="min-w-0 flex-1">
-              <h2 id="zalo-progress-title" className="text-lg font-black text-slate-950">Đang gửi Zalo</h2>
+              <h2 id="zalo-progress-title" className="text-lg font-semibold text-slate-950">Đang gửi Zalo</h2>
               <p className="mt-1 text-sm font-medium text-slate-600">
                 Đang xử lý {job.processed}/{job.total} hóa đơn. Hệ thống gửi lần lượt để tránh Zalo giới hạn và không làm rớt cả batch.
               </p>
@@ -266,7 +266,7 @@ function ZaloSendProgressDialog({ job }: { job: ZaloBulkJob }) {
           </div>
 
           <div className="mt-5">
-            <div className="mb-2 flex items-center justify-between gap-3 text-xs font-bold text-slate-500">
+            <div className="mb-2 flex items-center justify-between gap-3 text-xs font-semibold text-slate-500">
               <span className="min-w-0 truncate">
                 {job.currentLabel || (job.status === "queued" ? "Đang xếp hàng..." : "Đang chuẩn bị ảnh hóa đơn...")}
               </span>
@@ -278,9 +278,9 @@ function ZaloSendProgressDialog({ job }: { job: ZaloBulkJob }) {
           </div>
 
           <div className="mt-4 grid grid-cols-3 gap-2 text-center text-xs">
-            <div className="rounded-xl bg-emerald-50 px-3 py-2 font-bold text-emerald-700">Gửi {job.summary.sent.length}</div>
-            <div className="rounded-xl bg-amber-50 px-3 py-2 font-bold text-amber-700">Thiếu SĐT {job.summary.missingPhone.length}</div>
-            <div className="rounded-xl bg-red-50 px-3 py-2 font-bold text-red-700">Lỗi {failedCount}</div>
+            <div className="rounded-xl bg-emerald-50 px-3 py-2 font-semibold text-emerald-700">Gửi {job.summary.sent.length}</div>
+            <div className="rounded-xl bg-amber-50 px-3 py-2 font-semibold text-amber-700">Thiếu SĐT {job.summary.missingPhone.length}</div>
+            <div className="rounded-xl bg-red-50 px-3 py-2 font-semibold text-red-700">Lỗi {failedCount}</div>
           </div>
         </div>
       </div>
@@ -292,12 +292,17 @@ export default function InvoicesPage() {
   const queryClient = useQueryClient();
   const [selectedHouse, setSelectedHouse] = useState("all");
   const [filter, setFilter] = useState("Tất cả");
+  const [sendFilter, setSendFilter] = useState<"all" | "draft" | "sent">("all");
 
   useEffect(() => {
     if (typeof window === "undefined") return;
     const raw = new URLSearchParams(window.location.search).get("filter");
     if (raw && statusTabs.includes(raw)) {
       setFilter(raw);
+    } else if (raw === "Chưa gửi") {
+      setSendFilter("draft");
+    } else if (raw === "Đã gửi") {
+      setSendFilter("sent");
     }
   }, []);
   const [selected, setSelected] = useState<Record<string, boolean>>({});
@@ -308,6 +313,8 @@ export default function InvoicesPage() {
   const [zaloJob, setZaloJob] = useState<ZaloBulkJob | null>(null);
   const [actionError, setActionError] = useState("");
   const [page, setPage] = useState(1);
+  const [confirmDeleteState, setConfirmDeleteState] = useState<{ mode: "single"; id: string } | { mode: "bulk"; ids: string[] } | null>(null);
+  const [deletingInvoices, setDeletingInvoices] = useState(false);
 
 
   
@@ -385,42 +392,52 @@ export default function InvoicesPage() {
     });
   };
 
-  const handleBulkDelete = async () => {
+  const handleBulkDelete = () => {
     const ids = Object.entries(selected)
       .filter(([, v]) => v)
       .map(([k]) => k);
     if (ids.length === 0) return;
-    if (!confirm(`Bạn có chắc muốn xóa ${ids.length} hóa đơn đã chọn không?`)) return;
-    setActionError("");
-    let hasError = false;
-    for (const id of ids) {
-      try {
-        await apiDelete(`/invoices/${id}`);
-      } catch (err: any) {
-        hasError = true;
-        setActionError(err?.message || "Xóa hóa đơn thất bại.");
-        break;
-      }
-    }
-    setSelected({});
-    if (!hasError) {
-      await invalidateOwnerOpsQueries(queryClient, {
-        facilityId: selectedHouse === "all" ? undefined : selectedHouse,
-      });
-    }
+    setConfirmDeleteState({ mode: "bulk", ids });
   };
 
-  const handleDeleteSingle = async (id: string) => {
-    if (!confirm("Bạn có chắc muốn xóa hóa đơn này không?")) return;
+  const handleDeleteSingle = (id: string) => {
+    setConfirmDeleteState({ mode: "single", id });
+  };
+
+  const executeConfirmedDelete = async () => {
+    if (!confirmDeleteState) return;
+    setDeletingInvoices(true);
     setActionError("");
     try {
-      await apiDelete(`/invoices/${id}`);
-      await invalidateOwnerOpsQueries(queryClient, {
-        facilityId: selectedHouse === "all" ? undefined : selectedHouse,
-        invoiceId: id,
-      });
+      if (confirmDeleteState.mode === "single") {
+        await apiDelete(`/invoices/${confirmDeleteState.id}`);
+        await invalidateOwnerOpsQueries(queryClient, {
+          facilityId: selectedHouse === "all" ? undefined : selectedHouse,
+          invoiceId: confirmDeleteState.id,
+        });
+      } else {
+        let hasError = false;
+        for (const id of confirmDeleteState.ids) {
+          try {
+            await apiDelete(`/invoices/${id}`);
+          } catch (err: any) {
+            hasError = true;
+            setActionError(err?.message || "Xóa hóa đơn thất bại.");
+            break;
+          }
+        }
+        setSelected({});
+        if (!hasError) {
+          await invalidateOwnerOpsQueries(queryClient, {
+            facilityId: selectedHouse === "all" ? undefined : selectedHouse,
+          });
+        }
+      }
+      setConfirmDeleteState(null);
     } catch (err: any) {
       setActionError(err?.message || "Xóa hóa đơn thất bại.");
+    } finally {
+      setDeletingInvoices(false);
     }
   };
 
@@ -438,7 +455,19 @@ export default function InvoicesPage() {
     () => invoices.filter((invoice) => isInvoiceBeforePeriod(invoice, period) && isInvoiceUnpaid(invoice)).length,
     [invoices, period],
   );
-  const filteredInvoices = useMemo(() => invoices.filter((invoice) => matchesStatus(invoice, filter, period)), [invoices, filter, period]);
+  const filteredInvoices = useMemo(
+    () =>
+      invoices.filter((invoice) => {
+        if (!matchesStatus(invoice, filter, period)) return false;
+        if (sendFilter === "draft") return normalizeInvoiceStatus(invoice) === "draft";
+        if (sendFilter === "sent") {
+          const s = normalizeInvoiceStatus(invoice);
+          return s === "sent" || s === "partial" || s === "paid";
+        }
+        return true;
+      }),
+    [invoices, filter, sendFilter, period],
+  );
   const filteredRows = filter === "Chưa lập HĐ" ? pendingRooms : filteredInvoices;
   const visibleInvoices = useMemo(() => filteredInvoices.slice((page - 1) * pageSize, page * pageSize), [filteredInvoices, page]);
   const visiblePendingRooms = useMemo(() => pendingRooms.slice((page - 1) * pageSize, page * pageSize), [pendingRooms, page]);
@@ -505,7 +534,7 @@ export default function InvoicesPage() {
     }
   };
 
-  useEffect(() => setPage(1), [filter, selectedHouse, period]);
+  useEffect(() => setPage(1), [filter, sendFilter, selectedHouse, period]);
 
   return (
     <PageContainer width="wide">
@@ -515,83 +544,103 @@ export default function InvoicesPage() {
         description="Tự động phát hiện phòng cần thanh toán và lập hóa đơn hàng loạt."
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center gap-1 rounded-lg border border-slate-200 bg-white p-1">
-              <Button type="button" variant="ghost" size="sm" aria-label="Tháng trước" onClick={() => changePeriod(-1)}><ChevronLeft size={16} /></Button>
-              <div className="flex items-center gap-2 px-2 text-sm font-semibold text-slate-700 whitespace-nowrap">
-                <Calendar size={14} className="text-slate-400" />
+            <div className="flex items-center gap-0.5 rounded-lg border border-slate-200 bg-white p-0.5">
+              <Button type="button" variant="ghost" size="xs" aria-label="Tháng trước" onClick={() => changePeriod(-1)}><ChevronLeft size={15} /></Button>
+              <div className="flex items-center gap-1.5 px-2 text-xs font-semibold tabular-nums text-slate-700 whitespace-nowrap">
+                <Calendar size={13} className="text-slate-400" />
                 T{period.month}/{period.year}
               </div>
-              <Button type="button" variant="ghost" size="sm" aria-label="Tháng sau" onClick={() => changePeriod(1)}><ChevronRight size={16} /></Button>
+              <Button type="button" variant="ghost" size="xs" aria-label="Tháng sau" onClick={() => changePeriod(1)}><ChevronRight size={15} /></Button>
             </div>
             <Button
               variant="outline"
-              icon={<FileSpreadsheet size={15} />}
+              size="sm"
+              icon={<FileSpreadsheet size={14} />}
               onClick={() => setIsExportModalOpen(true)}
             >
               Xuất Excel
             </Button>
             <Button
               variant="primary"
-              icon={<RefreshCw size={15} />}
+              size="sm"
+              icon={<Plus size={14} />}
               onClick={handleAutoGenerate}
               disabled={pendingRooms.length === 0}
             >
-              {`Lập hóa đơn (${pendingRooms.length} phòng)`}
+              {`Lập hóa đơn (${pendingRooms.length})`}
             </Button>
           </div>
         }
       />
 
       {/* At-a-glance money summary */}
-      <div className="mb-6 grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <MetricCard label="Tổng hóa đơn" value={formatMoney(summary.billed)} tone="primary" />
-        <MetricCard label="Đã thu" value={formatMoney(summary.collected)} tone="success" />
-        <MetricCard label="Còn phải thu" value={formatMoney(summary.outstanding)} tone="danger" />
-        <MetricCard label="Quá hạn" value={`${overdueCarryCount} hóa đơn`} tone="warning" />
-      </div>
+      <MetricStrip
+        items={[
+          { label: "Tổng hóa đơn", value: formatMoney(summary.billed), tone: "primary" },
+          { label: "Đã thu", value: formatMoney(summary.collected), tone: "success" },
+          { label: "Còn phải thu", value: formatMoney(summary.outstanding), tone: "danger" },
+          { label: "Quá hạn", value: `${overdueCarryCount} hóa đơn`, tone: "warning" },
+        ]}
+      />
 
-      <FilterBar
+      <FilterToolbar
+        tabs={statusTabs.map((item): FilterTabItem<string> => ({
+          label: item,
+          value: item,
+          count:
+            item === "Chưa lập HĐ"
+              ? pendingRooms.length
+              : item === "Quá hạn"
+              ? overdueCarryCount
+              : invoices.filter((inv) => matchesStatus(inv, item, period)).length,
+        }))}
+        activeTab={filter}
+        onTabChange={setFilter}
         actions={
-          <Select
-            aria-label="Lọc theo cơ sở"
-            className="w-full sm:w-56"
-            value={selectedHouse}
-            onChange={(e) => setSelectedHouse(e.target.value)}
-          >
-            <option value="all">Tất cả cơ sở</option>
-            {houses.map((house) => (
-              <option key={house.id} value={house.id}>{house.name}</option>
-            ))}
-          </Select>
+          <>
+            {filter !== "Chưa lập HĐ" && (
+              <div className="w-full sm:w-44">
+                <Select
+                  aria-label="Lọc theo trạng thái gửi"
+                  value={sendFilter}
+                  onChange={(e) => setSendFilter(e.target.value as "all" | "draft" | "sent")}
+                >
+                  <option value="all">Mọi trạng thái gửi</option>
+                  <option value="draft">Chưa gửi khách</option>
+                  <option value="sent">Đã gửi khách</option>
+                </Select>
+              </div>
+            )}
+            <div className="w-full sm:w-48">
+              <Select
+                aria-label="Lọc theo cơ sở"
+                value={selectedHouse}
+                onChange={(e) => setSelectedHouse(e.target.value)}
+              >
+                <option value="all">Tất cả cơ sở</option>
+                {houses.map((house) => (
+                  <option key={house.id} value={house.id}>{house.name}</option>
+                ))}
+              </Select>
+            </div>
+          </>
         }
-      >
-        {statusTabs.map((item) => (
-          <button key={item} onClick={() => setFilter(item)} className={`relative rounded-full border px-4 py-1.5 text-sm font-semibold transition-all ${filter === item ? filterPillActive : filterPillInactive}`}>
-            {item}
-            {item === "Chưa lập HĐ" && pendingRooms.length > 0 && (
-              <span className="absolute -right-1 -top-1 flex h-4 w-4 items-center justify-center rounded-full bg-red-500 text-[10px] text-white">{pendingRooms.length}</span>
-            )}
-            {item === "Quá hạn" && overdueCarryCount > 0 && (
-              <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] text-white">{overdueCarryCount}</span>
-            )}
-          </button>
-        ))}
-      </FilterBar>
+      />
 
       {overdueCarryCount > 0 && (
         <Button
           type="button"
           variant="outline"
           onClick={() => setFilter("Quá hạn")}
-          className="mb-4 h-auto w-full justify-start items-start gap-3 whitespace-normal rounded-xl border-red-200 bg-red-50 px-4 py-3 text-left text-sm text-red-800 hover:border-red-300 hover:bg-red-100"
+          className="mb-4 h-auto w-full !justify-start !items-center gap-3 whitespace-normal rounded-xl border-rose-200/90 bg-rose-50/80 px-4 py-3 !text-left text-sm text-rose-900 hover:border-rose-300 hover:bg-rose-50"
         >
-          <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white text-red-600">
-            <AlertTriangle size={17} />
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-rose-200/80 bg-white text-rose-600">
+            <AlertTriangle size={16} />
           </span>
-          <span className="flex-1">
-            <span className="block font-bold">Có {overdueCarryCount} hóa đơn tháng trước chưa đóng</span>
-            <span className="mt-0.5 block font-normal text-red-700">
-              Đã chuyển sang kỳ T{period.month}/{period.year} và đánh dấu quá hạn để thu tiếp.
+          <span className="min-w-0 flex-1 text-left">
+            <span className="block font-semibold text-rose-950">Có {overdueCarryCount} hóa đơn kỳ trước quá hạn</span>
+            <span className="mt-0.5 block text-xs font-normal text-rose-800">
+              Đã chuyển sang kỳ T{period.month}/{period.year} để theo dõi và thu tiếp. Nhấn để lọc danh sách quá hạn.
             </span>
           </span>
         </Button>
@@ -600,7 +649,7 @@ export default function InvoicesPage() {
       {selectedCount > 0 && (
         <div className="sticky top-3 z-20 mb-4 rounded-xl border border-blue-200 bg-blue-50/95 px-4 py-3 text-sm text-blue-800 shadow-sm backdrop-blur">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="font-bold">{selectedCount} hóa đơn đã chọn</span>
+            <span className="font-semibold">{selectedCount} hóa đơn đã chọn</span>
             <Button
               variant="primary"
               size="sm"
@@ -677,34 +726,36 @@ export default function InvoicesPage() {
           const carriedOverOverdue = isInvoiceBeforePeriod(invoice, period) && isInvoiceUnpaid(invoice);
           const periodOverdue = !carriedOverOverdue && isInvoiceBeforeCurrentMonth(invoice) && isInvoiceUnpaid(invoice);
           return (
-            <tr key={invoice.id} className={`transition-colors ${carriedOverOverdue || periodOverdue ? "bg-red-50/50 hover:bg-red-50" : "hover:bg-slate-50"}`}>
+            <tr key={invoice.id} className="transition-colors hover:bg-[#F7F8F7]">
               <td className="px-4 py-3"><input type="checkbox" checked={Boolean(selected[invoice.id])} onChange={(e) => setSelected((prev) => ({ ...prev, [invoice.id]: e.target.checked }))} /></td>
-              <td className="px-4 py-3 font-medium text-slate-900">
-                <div>{invoice.room_name || `Phòng #${invoice.room_id}`}</div>
+              <td className="px-4 py-3 font-medium text-[#0B1220]">
+                <div className="flex items-center gap-2">
+                  <span>{invoice.room_name || `Phòng #${invoice.room_id}`}</span>
+                </div>
                 <MergeNote invoice={invoice} />
                 {carriedOverOverdue ? (
-                  <div className="mt-1 text-xs font-semibold text-red-600">
-                    HĐ T{invoice.month}/{invoice.year} chưa đóng, chuyển sang T{period.month}/{period.year}
+                  <div className="mt-0.5 text-[11px] font-normal text-rose-700">
+                    Nợ kỳ T{invoice.month}/{invoice.year} · Chuyển sang T{period.month}/{period.year}
                   </div>
                 ) : periodOverdue ? (
-                  <div className="mt-1 text-xs font-semibold text-red-600">
-                    Đã qua kỳ thanh toán, đang quá hạn
+                  <div className="mt-0.5 text-[11px] font-normal text-rose-700">
+                    Quá hạn kỳ T{invoice.month}/{invoice.year}
                   </div>
                 ) : null}
               </td>
-              <td className="px-4 py-3 text-slate-600 truncate max-w-[150px]">{invoice.tenant_name || "-"}</td>
-              <td className="px-4 py-3 text-slate-500 whitespace-nowrap font-medium">T{invoice.month}/{invoice.year}</td>
-              <td className="px-4 py-3 font-semibold text-slate-900 whitespace-nowrap">{formatMoney(invoice.total_amount)}</td>
-              <td className="px-4 py-3 text-green-700 font-medium whitespace-nowrap">{invoice.paid_amount ? formatMoney(invoice.paid_amount) : "0 ₫"}</td>
-              <td className="px-4 py-3 text-red-600 font-semibold whitespace-nowrap">{formatMoney(Math.max(0, invoice.total_amount - (invoice.paid_amount || 0)))}</td>
-              <td className="px-4 py-3"><StatusBadge status={status} /></td>
+              <td className="px-4 py-3 text-slate-600 truncate max-w-[160px]">{invoice.tenant_name || "—"}</td>
+              <td className="px-4 py-3 text-slate-600 whitespace-nowrap font-normal tabular-nums">T{invoice.month}/{invoice.year}</td>
+              <td className="px-4 py-3 font-medium text-[#0B1220] whitespace-nowrap tabular-nums">{formatMoney(invoice.total_amount)}</td>
+              <td className="px-4 py-3 text-emerald-700 font-normal whitespace-nowrap tabular-nums">{invoice.paid_amount ? formatMoney(invoice.paid_amount) : "0 ₫"}</td>
+              <td className={`px-4 py-3 whitespace-nowrap tabular-nums ${Math.max(0, invoice.total_amount - (invoice.paid_amount || 0)) > 0 ? "font-semibold text-rose-700" : "font-normal text-slate-500"}`}>{formatMoney(Math.max(0, invoice.total_amount - (invoice.paid_amount || 0)))}</td>
+              <td className="px-4 py-3 whitespace-nowrap"><StatusBadge status={status} /></td>
 
-              <td className="px-4 py-3">
-                <div className="flex gap-3 items-center">
-                  <Link href={`/invoices/${invoice.id}`} className="font-semibold text-blue-700 hover:underline">Xem</Link>
-                  {status === "sent" || status === "overdue" || status === "partial" ? <Link href={`/payments/new?invoice_id=${invoice.id}`} className="font-semibold text-blue-700 hover:underline">Thu tiền</Link> : null}
+              <td className="px-4 py-3 whitespace-nowrap">
+                <div className="flex items-center gap-3">
+                  <Link href={`/invoices/${invoice.id}`} className="whitespace-nowrap text-xs font-medium text-blue-700 hover:underline">Xem</Link>
+                  {status === "sent" || status === "overdue" || status === "partial" ? <Link href={`/payments/new?invoice_id=${invoice.id}`} className="whitespace-nowrap text-xs font-medium text-blue-700 hover:underline">Thu tiền</Link> : null}
                   {status !== "paid" && status !== "merged" && status !== "merged_paid" && (
-                    <Button variant="danger-ghost" size="sm" onClick={() => handleDeleteSingle(invoice.id)}>
+                    <Button variant="danger-ghost" size="xs" onClick={() => handleDeleteSingle(invoice.id)}>
                       Xóa
                     </Button>
                   )}
@@ -764,15 +815,15 @@ export default function InvoicesPage() {
               </div>
 
               {(carriedOverOverdue || periodOverdue) && (
-                <div className="mt-2 text-xs font-semibold text-red-600">
-                  {carriedOverOverdue ? `HĐ T${invoice.month}/${invoice.year} chưa đóng, chuyển sang T${period.month}/${period.year}` : "Đã qua kỳ thanh toán, đang quá hạn"}
+                <div className="mt-2 text-xs font-medium text-rose-700">
+                  {carriedOverOverdue ? `Nợ kỳ T${invoice.month}/${invoice.year} · Chuyển sang T${period.month}/${period.year}` : `Quá hạn kỳ T${invoice.month}/${invoice.year}`}
                 </div>
               )}
 
               <div className="mt-3 grid grid-cols-3 gap-2 border-t border-slate-100 pt-3 text-center">
-                <div><div className="text-[11px] uppercase tracking-wide text-slate-400">Tổng</div><div className="text-sm font-semibold text-slate-900">{formatMoney(invoice.total_amount)}</div></div>
-                <div><div className="text-[11px] uppercase tracking-wide text-slate-400">Đã thu</div><div className="text-sm font-semibold text-green-700">{invoice.paid_amount ? formatMoney(invoice.paid_amount) : "0 ₫"}</div></div>
-                <div><div className="text-[11px] uppercase tracking-wide text-slate-400">Còn lại</div><div className="text-sm font-semibold text-red-600">{formatMoney(remaining)}</div></div>
+                <div><div className="text-[11px] font-medium text-slate-600">Tổng cộng</div><div className="mt-0.5 text-sm font-semibold tabular-nums text-[#0B1220]">{formatMoney(invoice.total_amount)}</div></div>
+                <div><div className="text-[11px] font-medium text-slate-600">Đã thu</div><div className="mt-0.5 text-sm font-semibold tabular-nums text-emerald-700">{invoice.paid_amount ? formatMoney(invoice.paid_amount) : "0 ₫"}</div></div>
+                <div><div className="text-[11px] font-medium text-slate-600">Còn lại</div><div className={`mt-0.5 text-sm font-semibold tabular-nums ${remaining > 0 ? "text-rose-700" : "text-slate-600"}`}>{formatMoney(remaining)}</div></div>
               </div>
 
               <div className="mt-3 flex items-center gap-4 border-t border-slate-100 pt-3 text-sm">
@@ -811,6 +862,20 @@ export default function InvoicesPage() {
           isOpen={isExportModalOpen}
           onClose={() => setIsExportModalOpen(false)}
           selectedHouseId={selectedHouse}
+        />
+      )}
+
+      {confirmDeleteState && (
+        <ConfirmDialog
+          title={
+            confirmDeleteState.mode === "bulk"
+              ? `Xóa ${confirmDeleteState.ids.length} hóa đơn đã chọn?`
+              : "Xóa hóa đơn này?"
+          }
+          description="Hóa đơn đã xóa không thể khôi phục. Bạn có chắc muốn tiếp tục?"
+          isLoading={deletingInvoices}
+          onConfirm={executeConfirmedDelete}
+          onCancel={() => setConfirmDeleteState(null)}
         />
       )}
     </PageContainer>

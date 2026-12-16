@@ -9,11 +9,12 @@ colors:
   success: "#10B981"
   warning: "#F59E0B"
   danger: "#EF4444"
-  page: "#F8FAFC"
+  page: "#F4F5F4"
+  sidebar: "#ECEEEB"
   surface: "#FFFFFF"
-  border: "#E2E8F0"
-  ink: "#0F172A"
-  muted-ink: "#64748B"
+  border: "#E2E4E1"
+  ink: "#0B1220"
+  muted-ink: "#526074"
 typography:
   headline:
     fontFamily: "Be Vietnam Pro, ui-sans-serif, system-ui, sans-serif"
@@ -88,11 +89,11 @@ The system rejects generic AI-generated SaaS dashboards, decorative glassmorphis
 
 **Key Characteristics:**
 
-- Clear Vietnamese labels and action-oriented hierarchy.
-- Restrained blue accent on neutral, high-contrast surfaces.
-- Consistent state language for occupancy, contracts, invoices, and payments.
-- Responsive structure designed for desktop operations and mobile checks.
-- Accessible behavior under keyboard navigation, reduced motion, and interrupted networks.
+- Clear Vietnamese sentence-case labels and action-oriented hierarchy (no ALL-CAPS micro-labels or decorative badges).
+- Mercury/Stripe architectural warmth: stone canvas (`#F4F5F4`), warm sidebar rail (`#ECEEEB`), crisp `#FFFFFF` cards with valid Tailwind 3.4 micro-elevation (`ΔL ≥ 4%`), and obsidian ink (`#0B1220`).
+- Restrained Operational Blue (`#2563EB`) strictly for primary CTAs and active focus; WCAG AA (`≥ 4.5:1`) contrast across all text and controls.
+- Signature daily workflows: Morning Operations Desk (`/owner/dashboard`), Spatial Room Floorplan + Slide-Over Inspector (`/rooms`), Global `⌘K` Command Palette, and Bank-Grade VietQR Deposit/Invoice Vouchers (`data-html2canvas-ignore` clean PNG exports).
+- Responsive structure designed for desktop operations and mobile hallway checks.
 
 ## Colors
 
@@ -135,9 +136,12 @@ The palette uses confident operational blue sparingly, with neutral slate surfac
 
 ### Hierarchy
 
-- **Headline** (800, 24px, 1.25): Page-level titles and major workflow steps.
-- **Title** (700, 18px, 1.4): Sections, dialogs, and grouped data headings.
-- **Body** (400–500, 14px, 1.5): Instructions, values, and table content; prose stays within 65–75 characters when possible.
+Strict 3-weight grammar (`400` Regular · `500` Medium · `600` Semibold; zero `font-extrabold` / `font-black` in authenticated product surfaces so Vietnamese diacritics remain crisp):
+
+- **Page Title (`<h1>`) & Hero KPI** (`600`, `20–22px`, `-0.025em`): Page headers and primary financial figures (`tabular-nums`).
+- **Section / Card Title (`<h2>`/`<h3>`)** (`600`, `14px`, `-0.01em`): Uniform across all cards, drawers, forms, and settings tabs.
+- **Controls, Labels, Badges & Table Primary Cells** (`500`, `12–14px`): Buttons, form `<Label>`, status pills, active nav items, table headers, and primary entity/money cells.
+- **Body & Supporting Copy** (`400`, `12–14px`): Descriptions, dates, phone numbers, secondary cells, and inactive navigation.
 - **Label** (600–700, 12px, 1.4): Form labels, metadata, and compact controls; sentence case is the default.
 
 ### Named Rules

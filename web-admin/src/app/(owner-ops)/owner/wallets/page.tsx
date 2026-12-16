@@ -14,6 +14,7 @@ import { useToast } from "@/components/ui/Toast";
 import Button from "@/components/ui/Button";
 import Card from "@/components/ui/Card";
 import Input, { Label, Select } from "@/components/ui/Input";
+import MetricStrip from "@/components/ui/MetricStrip";
 import PageHeader from "@/components/ui/PageHeader";
 import PageContainer from "@/components/ui/PageContainer";
 
@@ -98,19 +99,32 @@ export default function WalletsPage() {
     }
   };
 
+  const totalBalance = wallets.reduce((sum, w) => sum + Number(w.balance ?? 0), 0);
+  const rentalBalance = wallets
+    .filter((w) => w.type === "rental")
+    .reduce((sum, w) => sum + Number(w.balance ?? 0), 0);
+
   return (
-    <PageContainer width="default" className="animate-in fade-in duration-500">
+    <PageContainer width="default">
       <PageHeader
-        subtitle="Tài chính"
         title="Ví & Tài khoản"
-        description="Quản lý các ví tiền và tài khoản dùng trong hệ thống."
-        icon={<WalletIcon size={14} />}
+        description="Quản lý các quỹ doanh thu nhà trọ và ví cá nhân dùng để nhận tiền phòng, tiền cọc."
         actions={
-          <Button variant="primary" icon={<Plus size={16} />} onClick={() => setFormOpen(true)}>
+          <Button variant="primary" size="md" icon={<Plus size={15} />} onClick={() => setFormOpen(true)}>
             Thêm ví
           </Button>
         }
       />
+
+      {wallets.length > 0 && (
+        <MetricStrip
+          items={[
+            { label: "Tổng số dư các ví", value: formatMoney(totalBalance), tone: "primary" },
+            { label: "Quỹ nhà trọ", value: formatMoney(rentalBalance), tone: "success" },
+            { label: "Số lượng ví", value: `${wallets.length} ví` },
+          ]}
+        />
+      )}
 
       {/* Bootstrap card if few wallets */}
       {!walletsQuery.isLoading && wallets.length < 3 && (
@@ -120,7 +134,7 @@ export default function WalletsPage() {
               <Sparkles size={20} />
             </div>
             <div className="flex-1 min-w-0">
-              <div className="font-bold text-slate-900">Khởi động nhanh 3 ví mặc định</div>
+              <div className="font-semibold text-slate-900">Khởi động nhanh 3 ví mặc định</div>
               <p className="mt-1 text-sm text-slate-600">Tạo ngay: <span className="font-semibold">Ví cá nhân</span>, <span className="font-semibold">Quỹ nhà trọ</span>, <span className="font-semibold">Vốn nhập hàng</span>.</p>
             </div>
             <Button
@@ -140,7 +154,7 @@ export default function WalletsPage() {
       {formOpen && (
         <Card className="mb-6 p-5 border-blue-200 bg-blue-50/40 animate-in slide-in-from-top-2 duration-300">
           <div className="mb-4 flex items-center justify-between">
-            <h3 className="text-base font-bold text-slate-900">Thêm ví mới</h3>
+            <h3 className="text-base font-semibold text-slate-900">Thêm ví mới</h3>
             <Button variant="ghost" size="sm" onClick={() => setFormOpen(false)} aria-label="Đóng" icon={<X size={18} />} />
           </div>
           <form onSubmit={handleSubmit} className="space-y-4">
@@ -186,7 +200,7 @@ export default function WalletsPage() {
           <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-xl bg-slate-100 text-slate-400">
             <WalletIcon size={32} />
           </div>
-          <h3 className="text-base font-bold text-slate-900">Chưa có ví nào</h3>
+          <h3 className="text-base font-semibold text-slate-900">Chưa có ví nào</h3>
           <p className="mt-2 text-sm text-slate-500">Tạo ví để theo dõi dòng tiền thu chi.</p>
         </Card>
       ) : (
@@ -235,16 +249,16 @@ export default function WalletsPage() {
                 </div>
 
                 <div className="mt-3">
-                  <div className="font-bold text-slate-900 truncate">{wallet.name}</div>
+                  <div className="font-semibold text-slate-900 truncate">{wallet.name}</div>
                   <div className="text-xs text-slate-400 mt-0.5">{typeInfo.label}</div>
                 </div>
 
-                <div className="mt-4 border-t border-slate-100 pt-3 flex items-center justify-between">
+                <div className="mt-3.5 border-t border-slate-100 pt-3 flex items-center justify-between">
                   <div>
-                    <div className="text-xs text-slate-400 font-semibold uppercase tracking-wide">Số dư</div>
-                    <div className="text-lg font-black text-slate-900 whitespace-nowrap">{formatMoney(wallet.balance ?? 0)}</div>
+                    <div className="text-xs font-medium text-slate-500">Số dư hiện tại</div>
+                    <div className="text-base font-semibold tabular-nums text-slate-900 whitespace-nowrap">{formatMoney(wallet.balance ?? 0)}</div>
                   </div>
-                  <ArrowRight size={16} className="text-slate-300 group-hover:text-blue-500 transition-colors" />
+                  <ArrowRight size={15} className="text-slate-300 group-hover:text-blue-500 transition-colors" />
                 </div>
               </Card>
             );

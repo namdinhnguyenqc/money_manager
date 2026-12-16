@@ -2,7 +2,8 @@
 
 import { clearClientSession, getLoginPath, getStoredAccessToken, setClientSession } from "@/utils/session";
 import { API_URL } from "@/lib/apiUrl";
-import { isDemoMode } from "@/utils/demoSession";
+import { enableLocalDemoFallback, isDemoMode, isLocalHttpOrigin } from "@/utils/demoSession";
+import { reportHttpSystemError, reportThrownSystemError } from "@/lib/systemError";
 import { resolveDemoPayload } from "@/lib/demo/demoData";
 
 // In demo mode, short-circuit every request with a synthetic Response built
@@ -202,7 +203,7 @@ export async function refreshAccessToken() {
       logAuthEvent("AUTH_REFRESH_NETWORK_ERROR", {
         message: error instanceof Error ? error.message : String(error),
       });
-      if (!isTransientNetworkError(error)) throw error;
+      if (isLocalHttpOrigin() || !isTransientNetworkError(error)) throw error;
 
       // A sleeping Render instance can exceed the first request deadline. A
       // health request gives it a cheap, unauthenticated wake-up path. The
@@ -342,8 +343,24 @@ export async function authFetch(input: string, init: AuthFetchOptions = {}) {
     return fetchWithTimeout(input, { ...fetchInit, headers: retryHeaders, credentials: fetchInit.credentials ?? "include", cache: "no-store", _retried: true } as RequestInit, timeoutMs);
   };
 
+  const runWithLocalFallback = async () => {
+    try {
+      const res = await doFetch();
+      if (res.status >= 500 || res.status === 429) {
+        reportHttpSystemError(res.status, undefined, url);
+      }
+      return res;
+    } catch (err) {
+      if (enableLocalDemoFallback()) {
+        return buildDemoResponse(url, init);
+      }
+      reportThrownSystemError(err, url);
+      throw err;
+    }
+  };
+
   if (dedupeKey) {
-    const fetchPromise = doFetch();
+    const fetchPromise = runWithLocalFallback();
     pendingRequests.set(dedupeKey, fetchPromise);
 
     // Evict immediately on rejection so failures are never replayed to subsequent callers.
@@ -364,7 +381,7 @@ export async function authFetch(input: string, init: AuthFetchOptions = {}) {
     return res.clone();
   }
 
-  return doFetch();
+  return runWithLocalFallback();
 }
 
 export function handleUnauthorizedLogout(details: Record<string, unknown> = {}) {

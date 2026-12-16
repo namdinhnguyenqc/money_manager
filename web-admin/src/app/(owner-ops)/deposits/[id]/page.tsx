@@ -9,16 +9,17 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  Download,
   FileText,
   History,
   Phone,
   QrCode,
-  RefreshCw,
   Send,
   ShieldAlert,
   Wallet as WalletIcon,
   XCircle,
 } from "lucide-react";
+import ConfirmDialog from "@/components/ops/ConfirmDialog";
 import {
   cancelDeposit,
   confirmDepositPayment,
@@ -34,8 +35,10 @@ import {
 import { invalidateOwnerOpsQueries } from "@/utils/queryInvalidation";
 import { useToast } from "@/components/ui/Toast";
 import Button from "@/components/ui/Button";
+import Card from "@/components/ui/Card";
 import Input, { Label, Select } from "@/components/ui/Input";
 import PageContainer from "@/components/ui/PageContainer";
+import SplitWorkspace from "@/components/ui/SplitWorkspace";
 
 const BANK_LABELS: Record<string, string> = {
   "970416": "ACB",
@@ -81,16 +84,18 @@ export default function DepositDetailQrBillPage() {
   const [confirmingPay, setConfirmingPay] = useState(false);
   const [generatingTopup, setGeneratingTopup] = useState(false);
   const [processingClose, setProcessingClose] = useState(false);
+  const [confirmMode, setConfirmMode] = useState<"forfeit" | "cancel" | null>(null);
 
   const depositQuery = useQuery({
     queryKey: ["deposit", depositId],
     queryFn: () => loadDeposit(depositId),
     enabled: Boolean(depositId),
-    // Auto-poll every 8s while waiting for tenant QR transfer via SePay
     refetchInterval: (query) => {
       const d = query.state.data as Deposit | undefined;
       if (!d) return false;
-      const payable = Number(d.qr_payable_amount ?? Math.max(0, Number(d.amount || 0) - Number(d.paid_amount || 0)));
+      const payable = Number(
+        d.qr_payable_amount ?? Math.max(0, Number(d.amount || 0) - Number(d.paid_amount || 0)),
+      );
       const open = d.status === "pending" || d.status === "holding" || d.status === "held";
       return open && payable > 0 ? 8_000 : false;
     },
@@ -131,21 +136,31 @@ export default function DepositDetailQrBillPage() {
 
   if (depositQuery.isLoading) {
     return (
-      <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
-        Đang tải phiếu đặt cọc...
-      </div>
+      <PageContainer width="split">
+        <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
+          Đang tải phiếu đặt cọc...
+        </div>
+      </PageContainer>
     );
   }
 
   if (depositQuery.isError || !deposit) {
     return (
-      <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
-        {(depositQuery.error as any)?.message || "Không tìm thấy phiếu đặt cọc."}
-      </div>
+      <PageContainer width="split">
+        <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+          {(depositQuery.error as any)?.message || "Không tìm thấy phiếu đặt cọc."}
+        </div>
+      </PageContainer>
     );
   }
 
-  const paid = Math.max(0, Number(deposit.paid_amount ?? (deposit.status === "holding" || deposit.status === "held" ? deposit.amount : 0)));
+  const paid = Math.max(
+    0,
+    Number(
+      deposit.paid_amount ??
+        (deposit.status === "holding" || deposit.status === "held" ? deposit.amount : 0),
+    ),
+  );
   const requested = Math.max(0, Number(deposit.amount || 0));
   const target = Math.max(requested, Number(deposit.target_amount || requested));
   const isClosed = ["cancelled", "refunded", "forfeited", "transferred"].includes(deposit.status);
@@ -156,6 +171,7 @@ export default function DepositDetailQrBillPage() {
   const isPartialSetup = target > requested || (deposit.deposit_mode === "partial" && paid < target);
   const isFullyFunded = paid >= target && target > 0;
   const isTopupQrActive = paid > 0 && qrPayable > 0;
+  const fundedPercent = target > 0 ? Math.min(100, Math.round((paid / target) * 100)) : 0;
 
   const { bankId, accountNo, accountName } = pay;
   const paymentCode = pay.content || deposit.payment_code || "";
@@ -233,7 +249,7 @@ export default function DepositDetailQrBillPage() {
         a.download = fileName;
         a.click();
         URL.revokeObjectURL(url);
-        showToast("Đã tải ảnh phiếu đặt cọc — gửi qua Zalo / Messenger cho khách.", "success");
+        showToast("Đã tải ảnh phiếu đặt cọc PNG.", "success");
       }
     } catch (err: any) {
       if (err?.name === "AbortError") return;
@@ -260,7 +276,7 @@ export default function DepositDetailQrBillPage() {
       }
       const res = await sendDepositBillZalo(deposit.id, { phoneNumber: phone, imageBase64 });
       showToast(
-        `Đã gửi phiếu đặt cọc qua Zalo tới ${res?.data?.recipient?.name || phone}!`,
+        `Đã gửi phiếu QR qua Zalo tới ${res?.data?.recipient?.name || phone}!`,
         "success",
       );
     } catch (err: any) {
@@ -276,10 +292,7 @@ export default function DepositDetailQrBillPage() {
       await requestDepositTopupQr(deposit.id, target);
       await depositQuery.refetch();
       await invalidateOwnerOpsQueries(queryClient, { roomId: deposit.room_id });
-      showToast(
-        `Đã tạo mã QR mới thu nốt ${formatMoney(remainingToTargetNow)} tiền cọc còn thiếu!`,
-        "success",
-      );
+      showToast(`Đã tạo mã QR thu nốt ${formatMoney(remainingToTargetNow)} cọc còn thiếu!`, "success");
     } catch (err: any) {
       showToast(err?.message || "Không tạo được mã QR thu cọc bổ sung.", "error");
     } finally {
@@ -316,17 +329,11 @@ export default function DepositDetailQrBillPage() {
     }
   };
 
-  const handleForfeit = async () => {
-    if (
-      !window.confirm(
-        `Xác nhận khách ${deposit.tenant_name} KHÔNG nhận phòng?\n• Giữ lại ${formatMoney(paid)} tiền cọc đã đóng (khách mất cọc).\n• Mở lại phòng ${deposit.room_name} về trạng thái Trống.`,
-      )
-    ) {
-      return;
-    }
+  const executeForfeit = async () => {
     setProcessingClose(true);
     try {
       await forfeitReservationDeposit(deposit.id);
+      setConfirmMode(null);
       await depositQuery.refetch();
       await invalidateOwnerOpsQueries(queryClient, { roomId: deposit.room_id });
       showToast("Đã ghi nhận khách bỏ cọc và mở lại phòng trống.", "success");
@@ -337,13 +344,11 @@ export default function DepositDetailQrBillPage() {
     }
   };
 
-  const handleCancelUnpaid = async () => {
-    if (!window.confirm(`Hủy phiếu đặt cọc QR chưa thanh toán này và mở lại phòng ${deposit.room_name}?`)) {
-      return;
-    }
+  const executeCancelUnpaid = async () => {
     setProcessingClose(true);
     try {
       await cancelDeposit(deposit.id, "Hủy phiếu đặt cọc chưa thanh toán");
+      setConfirmMode(null);
       await invalidateOwnerOpsQueries(queryClient, { roomId: deposit.room_id });
       showToast("Đã hủy phiếu cọc và mở lại phòng trống.", "success");
       router.push("/deposits");
@@ -354,407 +359,595 @@ export default function DepositDetailQrBillPage() {
     }
   };
 
+  // Enforce One Action Color Rule: pick the single primary blue CTA for the current state
+  const showTopupQrPrimary = !isClosed && paid > 0 && remainingToTargetNow > 0 && qrPayable === 0;
+  const showCreateContractPrimary = !isClosed && paid > 0 && remainingToTargetNow === 0 && qrPayable === 0;
+  const showZaloPrimary = !showTopupQrPrimary && !showCreateContractPrimary;
+
+  // 3-step Deposit Lifecycle Stepper state
+  const isApplied = deposit.status === "transferred";
+  const lifecycleSteps = [
+    {
+      label: "Giữ chỗ",
+      state: paid > 0 ? "done" : !isClosed ? "active" : "idle",
+    },
+    {
+      label: "Đủ cọc 100%",
+      state: isFullyFunded || isApplied ? "done" : paid > 0 && !isClosed ? "active" : "idle",
+    },
+    {
+      label: "Ký hợp đồng",
+      state: isApplied ? "done" : isFullyFunded && !isClosed ? "active" : "idle",
+    },
+  ] as const;
+
+  const voucherAccentClass = isFullyFunded || isApplied
+    ? "bg-emerald-600"
+    : isClosed
+    ? "bg-slate-400"
+    : "bg-blue-600";
+
   return (
-    <PageContainer width="narrow">
-      <div className="mb-4 flex items-center justify-between gap-2">
+    <PageContainer width="split">
+      {/* Top breadcrumb + calm live SePay status badge */}
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <Link
           href="/deposits"
-          className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-500 hover:text-blue-700"
+          className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 transition-colors hover:text-blue-700"
         >
-          <ArrowLeft size={15} /> Quay lại danh sách tiền cọc
+          <ArrowLeft size={14} /> Danh sách tiền cọc
         </Link>
         {!isClosed && qrPayable > 0 && (
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-blue-200 bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-700">
-            <RefreshCw size={12} className="animate-spin" />
-            Tự động cập nhật khi khách quét QR SePay
+          <span className="inline-flex items-center gap-2 rounded-full border border-emerald-200/90 bg-emerald-50/90 px-3 py-1 text-[11px] font-semibold text-emerald-800">
+            <span className="relative flex h-2 w-2">
+              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+              <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-600" />
+            </span>
+            SePay tự đối soát trực tiếp
           </span>
         )}
       </div>
 
-      {/* ── PAPER DEPOSIT BILL CARD (Matches Invoice Bill style for PNG export) ── */}
-      <div
-        ref={cardRef}
-        className="overflow-hidden rounded-xl border border-slate-300 bg-[#FFFEFB] shadow-sm"
-      >
-        {/* Header */}
-        <div className="border-b border-slate-200 px-5 py-4 text-center">
-          <p className="text-xs font-bold uppercase tracking-widest text-slate-400">TrọCare</p>
-          <h1 className="mt-1 text-base font-black uppercase tracking-wide text-slate-900">
-            {paid >= requested && qrPayable === 0
-              ? "BIÊN NHẬN ĐẶT CỌC GIỮ PHÒNG TRỌ"
-              : isTopupQrActive
-              ? "THÔNG BÁO ĐÓNG THÊM TIỀN CỌC NHẬN PHÒNG"
-              : "PHIẾU ĐẶT CỌC GIỮ PHÒNG TRỌ"}
-          </h1>
-          {deposit.facility_name && (
-            <p className="mt-0.5 text-xs font-medium text-slate-500">{deposit.facility_name}</p>
-          )}
-        </div>
-
-        <div className="px-5 py-4">
-          {/* Recipient 2x2 grid */}
-          <div className="mb-5 grid grid-cols-2 gap-x-6 gap-y-3">
-            <RecipientCell label="Người đặt cọc:" value={deposit.tenant_name || "Khách thuê"} bold />
-            <RecipientCell label="Số điện thoại:" value={deposit.tenant_phone || "-"} />
-            <RecipientCell label="Giữ phòng số:">
-              <span className="inline-flex items-center gap-1 rounded-sm bg-emerald-100 px-2 py-0.5 text-xs font-bold text-emerald-800">
-                {deposit.room_name || "Phòng"}
-              </span>
-            </RecipientCell>
-            <RecipientCell label="Trạng thái:">
-              <span className={`text-sm font-bold ${statusMeta.color}`}>{statusMeta.label}</span>
-            </RecipientCell>
-          </div>
-
-          {/* Deposit Table */}
-          <div className="mb-4 overflow-hidden border border-slate-900 text-[11px]">
-            <div className="grid grid-cols-[36px_92px_1fr_100px] border-b border-slate-900 bg-slate-50 font-black uppercase">
-              <Cell center border>STT</Cell>
-              <Cell border>Hạng mục</Cell>
-              <Cell border>Chi tiết thỏa thuận</Cell>
-              <Cell center>Số tiền</Cell>
-            </div>
-            {tableRows.map((row, idx) => (
-              <div
-                key={idx}
-                className="grid grid-cols-[36px_92px_1fr_100px] border-b border-slate-900 last:border-b-0"
-              >
-                <Cell center border>{idx + 1}</Cell>
-                <Cell border>{row.name}</Cell>
-                <Cell border muted>{row.detail}</Cell>
-                <Cell center>{formatMoney(row.amount)}</Cell>
-              </div>
-            ))}
-            <div className="grid grid-cols-[36px_92px_1fr_100px] bg-slate-50">
-              <Cell center border />
-              <Cell border />
-              <Cell border>
-                <span className="font-black">Tổng mức cọc khi vào ở:</span>
-              </Cell>
-              <Cell center>
-                <span className="font-black">{formatMoney(target)}</span>
-              </Cell>
-            </div>
-          </div>
-
-          {/* Reservation Terms Box */}
-          <div className="mb-5 rounded-lg border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-[11px] leading-4 text-slate-800">
-            <div className="font-bold text-amber-950">Điều khoản đặt cọc & giữ phòng:</div>
-            <ul className="mt-1 list-disc space-y-0.5 pl-4 text-slate-700">
-              {deposit.hold_until && (
-                <li>
-                  Hạn giữ phòng đến hết ngày: <strong>{formatViDate(deposit.hold_until)}</strong>.
-                </li>
-              )}
-              {target > paid && (
-                <li>
-                  Khi ký hợp đồng nhận phòng, khách đóng đủ tổng mức cọc{" "}
-                  <strong>{formatMoney(target)}</strong>
-                  {paid > 0 ? ` (còn đóng thêm ${formatMoney(target - paid)})` : ""}.
-                </li>
-              )}
-              <li>
-                Nếu khách đổi ý hoặc quá hạn hẹn không nhận phòng, khoản tiền cọc giữ chỗ đã đóng sẽ{" "}
-                <strong>không được hoàn lại</strong>.
-              </li>
-              {deposit.note && <li>Ghi chú: {deposit.note}</li>}
-            </ul>
-          </div>
-
-          {/* Payment & QR Section (Left breakdown + bank info, Right VietQR) */}
-          <div className="flex flex-col items-start gap-4 sm:flex-row">
-            <div className="min-w-0 flex-1 text-[11px] text-slate-900">
-              <p className="mb-2 font-black underline">Phần Thanh toán Đặt cọc:</p>
-              <PaymentLine label="Ngày lập phiếu:" value={formatViDate(deposit.deposit_date)} />
-              <PaymentLine label="Tổng mức cọc chuẩn:" value={formatMoney(target)} />
-              <PaymentLine label="Đã thanh toán:" value={formatMoney(paid)} />
-              {remainingMoveInAfterThisQr > 0 && (
-                <PaymentLine
-                  label="Đóng thêm khi nhận phòng:"
-                  value={formatMoney(remainingMoveInAfterThisQr)}
-                />
-              )}
-              <div className="mt-2 mb-3 flex justify-between gap-2 border-t border-slate-300 pt-2">
-                <span className="font-black">
-                  {qrPayable > 0 ? "Cần chuyển khoản đợt này:" : "Cần chuyển khoản đợt này:"}
-                </span>
-                <span className="font-black text-blue-700">{formatMoney(qrPayable)}</span>
-              </div>
-
-              {/* Bank info with copy */}
-              <div className="space-y-1.5 rounded-lg border border-slate-200 bg-white p-3">
-                <CopyLine
-                  label="Nội dung CK (Mã tự đối soát):"
-                  value={paymentCode || "-"}
-                  mono
-                  copied={copied === "code"}
-                  onCopy={() => copyText("code", paymentCode)}
-                />
-                <div className="text-[11px]">
-                  <span className="font-semibold text-slate-500">Ngân hàng: </span>
-                  <span className="font-bold">{getBankLabel(bankId) || "-"}</span>
+      <SplitWorkspace
+        asideWidth="wide"
+        aside={
+          <>
+            {/* 1. Operational Status, 3-Step Lifecycle & Short-label Actions Card */}
+            <Card className="divide-y divide-[#EBECE9]">
+              <div className="space-y-3.5 p-4">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-medium text-slate-600">Tiến độ tiền cọc</div>
+                    <div className={`mt-0.5 text-sm font-semibold ${statusMeta.color}`}>
+                      {statusMeta.label}
+                    </div>
+                  </div>
+                  <span className="rounded-md bg-[#EEF0ED] px-2 py-0.5 font-mono text-xs font-semibold tabular-nums text-[#0B1220]">
+                    {fundedPercent}%
+                  </span>
                 </div>
-                <CopyLine
-                  label="Số tài khoản:"
-                  value={accountNo || "-"}
-                  mono
-                  copied={copied === "account"}
-                  onCopy={() => copyText("account", accountNo)}
-                />
-                <div className="text-[11px]">
-                  <span className="font-semibold text-slate-500">Người thụ hưởng: </span>
-                  <span className="font-bold uppercase">{accountName || "-"}</span>
-                </div>
-              </div>
-            </div>
 
-            {/* Right: VietQR */}
-            <div className="flex shrink-0 flex-col items-center gap-1.5 self-center sm:self-start">
-              {qrPayable > 0 && qrUrl ? (
-                <div className="rounded-lg border border-slate-200 bg-white p-2 shadow-sm">
-                  {/* eslint-disable-next-line @next/next/no-img-element -- Direct external QR image needed for html2canvas export */}
-                  <img src={qrUrl} alt="QR đặt cọc" className="h-60 w-60 object-contain" />
-                </div>
-              ) : (
-                <div className="flex h-60 w-60 flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed border-slate-300 bg-slate-50 p-4 text-center text-xs font-semibold text-slate-500">
-                  {qrPayable <= 0 && paid > 0 ? (
-                    <>
-                      <CheckCircle2 size={32} className="text-emerald-600" />
-                      <span className="font-bold text-emerald-700">
-                        Đã nhận {formatMoney(paid)}
+                {/* 3-Step Lifecycle Stepper */}
+                <ol className="grid grid-cols-3 gap-1.5" aria-label="Quy trình đặt cọc">
+                  {lifecycleSteps.map((step, index) => (
+                    <li
+                      key={step.label}
+                      className={`flex flex-col items-center rounded-lg border px-1.5 py-2 text-center transition-colors ${
+                        step.state === "done"
+                          ? "border-emerald-200/80 bg-emerald-50/60"
+                          : step.state === "active"
+                          ? "border-blue-200 bg-blue-50/70"
+                          : "border-[#E6E7E4] bg-[#F7F8F7]"
+                      }`}
+                    >
+                      <span
+                        className={`flex h-5 w-5 items-center justify-center rounded-full text-[10px] font-semibold ${
+                          step.state === "done"
+                            ? "bg-emerald-600 text-white"
+                            : step.state === "active"
+                            ? "bg-blue-600 text-white"
+                            : "bg-slate-200 text-slate-600"
+                        }`}
+                      >
+                        {step.state === "done" ? <Check size={11} strokeWidth={3} /> : index + 1}
                       </span>
-                      {remainingToTargetNow > 0 && !isClosed && (
-                        <span className="text-[11px] font-medium text-amber-700">
-                          Còn {formatMoney(remainingToTargetNow)} đóng thêm khi nhận phòng
-                        </span>
+                      <span
+                        className={`mt-1 text-[11px] font-semibold leading-tight ${
+                          step.state === "done"
+                            ? "text-emerald-900"
+                            : step.state === "active"
+                            ? "text-blue-900"
+                            : "text-slate-600"
+                        }`}
+                      >
+                        {step.label}
+                      </span>
+                    </li>
+                  ))}
+                </ol>
+
+                {/* Progress bar */}
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#E9EBE8]">
+                  <div
+                    className={`h-full rounded-full transition-all ${
+                      isFullyFunded ? "bg-emerald-500" : "bg-blue-600"
+                    }`}
+                    style={{ width: `${fundedPercent}%` }}
+                  />
+                </div>
+
+                {/* Explicit numbers OUTSIDE buttons so buttons stay ≤ 4 words */}
+                <div className="space-y-1.5 rounded-lg border border-[#ECECE9] bg-[#F8F9F8] p-3 text-xs">
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-600">Đã thu vào ví</span>
+                    <span className="font-semibold tabular-nums text-[#0B1220]">{formatMoney(paid)}</span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-600">Mức cọc đủ (100%)</span>
+                    <span className="font-semibold tabular-nums text-slate-800">{formatMoney(target)}</span>
+                  </div>
+                  {!isClosed && remainingToTargetNow > 0 && (
+                    <div className="flex items-center justify-between border-t border-[#E4E6E3] pt-1.5">
+                      <span className="font-medium text-amber-900">Cọc còn thiếu khi vào ở</span>
+                      <span className="font-semibold tabular-nums text-amber-800">
+                        {formatMoney(remainingToTargetNow)}
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                {/* Action hierarchy (≤ 4-word labels, zero mobile overflow) */}
+                {!isClosed && (
+                  <div className="space-y-2 pt-0.5">
+                    {showTopupQrPrimary && (
+                      <Button
+                        type="button"
+                        variant="primary"
+                        size="md"
+                        className="w-full"
+                        icon={<QrCode size={15} />}
+                        onClick={handleRequestTopupQr}
+                        loading={generatingTopup}
+                      >
+                        Tạo QR thu nốt cọc
+                      </Button>
+                    )}
+
+                    <div
+                      className={`grid gap-2 ${
+                        paid > 0 && (qrPayable > 0 || remainingToTargetNow > 0)
+                          ? "grid-cols-2"
+                          : "grid-cols-1"
+                      }`}
+                    >
+                      {paid > 0 && (
+                        <Button
+                          href={`/contracts/new?room_id=${deposit.room_id}`}
+                          variant={showCreateContractPrimary ? "primary" : "outline"}
+                          size="md"
+                          className="w-full"
+                          icon={<FileText size={15} />}
+                        >
+                          Tạo hợp đồng
+                        </Button>
                       )}
-                    </>
-                  ) : isClosed ? (
-                    <span>Phiếu đặt cọc đã kết thúc</span>
+
+                      {(qrPayable > 0 || remainingToTargetNow > 0) && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="md"
+                          className="w-full"
+                          icon={<WalletIcon size={15} />}
+                          onClick={() => {
+                            setManualAmount(String(qrPayable > 0 ? qrPayable : remainingToTargetNow));
+                            setManualPayOpen((v) => !v);
+                          }}
+                        >
+                          Thu tiền tay
+                        </Button>
+                      )}
+                    </div>
+
+                    {manualPayOpen && (
+                      <form
+                        onSubmit={handleConfirmManualPayment}
+                        className="space-y-2.5 rounded-lg border border-blue-200 bg-blue-50/40 p-3"
+                      >
+                        <div className="grid grid-cols-2 gap-2">
+                          <div>
+                            <Label htmlFor="manual-deposit-amt">Thực thu (₫)</Label>
+                            <Input
+                              id="manual-deposit-amt"
+                              type="number"
+                              min={1}
+                              value={manualAmount}
+                              onChange={(e) => setManualAmount(e.target.value)}
+                              required
+                            />
+                          </div>
+                          <div>
+                            <Label htmlFor="manual-deposit-method">Hình thức</Label>
+                            <Select
+                              id="manual-deposit-method"
+                              value={manualMethod}
+                              onChange={(e) =>
+                                setManualMethod(e.target.value as "bank_transfer" | "cash")
+                              }
+                            >
+                              <option value="bank_transfer">Chuyển khoản</option>
+                              <option value="cash">Tiền mặt</option>
+                            </Select>
+                          </div>
+                        </div>
+                        <div>
+                          <Label htmlFor="manual-deposit-wallet">Ví nhận tiền</Label>
+                          <Select
+                            id="manual-deposit-wallet"
+                            value={manualWalletId}
+                            onChange={(e) => setManualWalletId(e.target.value)}
+                          >
+                            {wallets.map((w) => (
+                              <option key={w.id} value={w.id}>
+                                {w.name}
+                              </option>
+                            ))}
+                          </Select>
+                        </div>
+                        <div className="flex justify-end gap-2 pt-0.5">
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setManualPayOpen(false)}
+                          >
+                            Đóng
+                          </Button>
+                          <Button type="submit" variant="primary" size="sm" loading={confirmingPay}>
+                            Ghi nhận vào ví
+                          </Button>
+                        </div>
+                      </form>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Compact destructive footer row */}
+              {!isClosed && (
+                <div className="flex items-center justify-between gap-2 bg-[#F8F9F8] px-4 py-2.5">
+                  <span className="text-xs text-slate-600">
+                    {paid > 0 ? "Khách đổi ý không vào ở?" : "Khách không chuyển khoản?"}
+                  </span>
+                  {paid > 0 ? (
+                    <Button
+                      type="button"
+                      variant="danger-outline"
+                      size="xs"
+                      icon={<ShieldAlert size={13} />}
+                      onClick={() => setConfirmMode("forfeit")}
+                      loading={processingClose}
+                    >
+                      Bỏ cọc
+                    </Button>
                   ) : (
-                    <span>
-                      Chưa cấu hình tài khoản ngân hàng nhận tiền (Cài đặt → Kết nối SePay)
-                    </span>
+                    <Button
+                      type="button"
+                      variant="danger-outline"
+                      size="xs"
+                      icon={<XCircle size={13} />}
+                      onClick={() => setConfirmMode("cancel")}
+                      loading={processingClose}
+                    >
+                      Hủy phiếu
+                    </Button>
                   )}
                 </div>
               )}
-              <p className="max-w-60 text-center text-[10px] text-slate-500">
-                {qrPayable > 0 && pay.qrUrl
-                  ? `Quét mã để chuyển ${formatMoney(qrPayable)} (giữ nguyên mã ${paymentCode})`
-                  : qrPayable > 0 && pay.staticQrUrl
-                  ? `QR tĩnh: nhập ${formatMoney(qrPayable)}, nội dung ${paymentCode}`
-                  : ""}
-              </p>
-            </div>
-          </div>
-        </div>
-      </div>
+            </Card>
 
-      {/* ── SHARE PNG & DIRECT ZALO SEND SECTION ── */}
-      <section className="mt-4 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-        <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h2 className="text-sm font-bold text-slate-900">Gửi phiếu đặt cọc & mã QR cho khách thuê</h2>
-            <p className="text-xs text-slate-500">
-              Tải / chia sẻ ảnh PNG tờ phiếu trên hoặc gửi thẳng qua Zalo đã kết nối.
-            </p>
-          </div>
-          <Button
-            type="button"
-            variant="outline"
-            onClick={handleSharePng}
-            loading={sharing}
-            icon={<Copy size={15} />}
-          >
-            {sharing ? "Đang xuất ảnh..." : "Tải / Chia sẻ ảnh PNG"}
-          </Button>
-        </div>
+            {/* 2. Share PNG & Direct Zalo Delivery Card */}
+            <Card className="space-y-3 p-4">
+              <div>
+                <h2 className="text-xs font-semibold text-slate-900">Gửi phiếu QR cho khách thuê</h2>
+                <p className="mt-0.5 text-[11px] text-slate-500">
+                  Gửi trực tiếp qua Zalo đã kết nối hoặc tải ảnh PNG sắc nét.
+                </p>
+              </div>
 
-        <div className="mt-3 grid gap-2.5 border-t border-slate-100 pt-3 sm:grid-cols-[1fr_auto]">
-          <div>
-            <Label>
-              <span className="inline-flex items-center gap-1.5">
-                <Phone size={13} /> Số Zalo người đặt cọc
-              </span>
-            </Label>
-            <Input
-              inputMode="numeric"
-              placeholder="0901234567"
-              value={phoneInput}
-              onChange={(e) => setPhoneInput(normalizePhone(e.target.value))}
-            />
-          </div>
-          <div className="flex items-end">
-            <Button
-              type="button"
-              variant="primary"
-              icon={<Send size={14} />}
-              onClick={handleSendZalo}
-              loading={sendingZalo}
-              disabled={sendingZalo}
-              className="w-full sm:w-auto"
-            >
-              {sendingZalo ? "Đang gửi Zalo..." : "Gửi phiếu QR qua Zalo"}
-            </Button>
-          </div>
-        </div>
-      </section>
+              <div className="flex items-end gap-2">
+                <div className="min-w-0 flex-1">
+                  <Label htmlFor="deposit-zalo-phone">
+                    <span className="inline-flex items-center gap-1">
+                      <Phone size={12} /> Số Zalo nhận phiếu
+                    </span>
+                  </Label>
+                  <Input
+                    id="deposit-zalo-phone"
+                    inputMode="numeric"
+                    placeholder="0901234567"
+                    value={phoneInput}
+                    onChange={(e) => setPhoneInput(normalizePhone(e.target.value))}
+                  />
+                </div>
+                <Button
+                  type="button"
+                  variant={showZaloPrimary ? "primary" : "outline"}
+                  size="md"
+                  icon={<Send size={14} />}
+                  onClick={handleSendZalo}
+                  loading={sendingZalo}
+                  disabled={sendingZalo}
+                >
+                  Gửi Zalo
+                </Button>
+              </div>
 
-      {/* ── LIFECYCLE OPERATIONS (TOP-UP QR, MOVE-IN CONTRACT, MANUAL CONFIRM, FORFEIT) ── */}
-      {!isClosed && (
-        <section className="mt-4 space-y-2.5 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-          <h2 className="text-sm font-bold text-slate-900">Xử lý nghiệp vụ đặt cọc & nhận phòng</h2>
-
-          {/* 1. Generate Top-up QR when partial holding deposit is paid and tenant wants to pay remaining deposit via QR */}
-          {paid > 0 && remainingToTargetNow > 0 && qrPayable === 0 && (
-            <Button
-              type="button"
-              variant="primary"
-              size="lg"
-              className="w-full"
-              icon={<QrCode size={17} />}
-              onClick={handleRequestTopupQr}
-              loading={generatingTopup}
-            >
-              Tạo mã QR thu nốt cọc đủ ({formatMoney(remainingToTargetNow)}) — Tự đối soát SePay
-            </Button>
-          )}
-
-          {/* 2. Move-in -> Create Contract */}
-          {paid > 0 && (
-            <Button
-              href={`/contracts/new?room_id=${deposit.room_id}`}
-              variant={remainingToTargetNow === 0 ? "primary" : "outline"}
-              size="lg"
-              className="w-full"
-              icon={<FileText size={17} />}
-            >
-              {remainingToTargetNow > 0
-                ? `Khách vào ở → Tạo hợp đồng (thu bù ${formatMoney(remainingToTargetNow)} cọc còn thiếu)`
-                : "Khách vào ở → Tạo hợp đồng nhận phòng (Đã đóng đủ cọc)"}
-            </Button>
-          )}
-
-          {/* 3. Manual Payment Confirmation (when tenant pays cash or transfers outside SePay) */}
-          {(qrPayable > 0 || remainingToTargetNow > 0) && (
-            <>
               <Button
                 type="button"
                 variant="outline"
-                size="lg"
+                size="md"
                 className="w-full"
-                icon={<WalletIcon size={17} />}
-                onClick={() => {
-                  setManualAmount(String(qrPayable > 0 ? qrPayable : remainingToTargetNow));
-                  setManualPayOpen((v) => !v);
-                }}
+                onClick={handleSharePng}
+                loading={sharing}
+                icon={<Download size={14} />}
               >
-                Xác nhận đã thu tiền thủ công ({formatMoney(qrPayable > 0 ? qrPayable : remainingToTargetNow)})
+                {sharing ? "Đang xuất ảnh..." : "Tải ảnh PNG"}
               </Button>
+            </Card>
+          </>
+        }
+      >
+        {/* ── LEFT COLUMN: BANK-GRADE DEPOSIT VOUCHER (Exported cleanly via html2canvas) ── */}
+        <div className="space-y-4">
+          <div
+            ref={cardRef}
+            className="overflow-hidden rounded-2xl border border-[#DFDFDB] bg-[#FFFEFB] shadow-[0_1px_2px_rgba(15,23,42,0.04),0_8px_24px_rgba(15,23,42,0.05)]"
+          >
+            {/* Subtle top architectural voucher strip */}
+            <div className={`h-1 w-full ${voucherAccentClass}`} />
 
-              {manualPayOpen && (
-                <form
-                  onSubmit={handleConfirmManualPayment}
-                  className="space-y-3 rounded-xl border border-blue-200 bg-blue-50/50 p-3.5"
-                >
-                  <div className="grid gap-3 sm:grid-cols-3">
-                    <div>
-                      <Label>Số tiền thực thu (₫)</Label>
-                      <Input
-                        type="number"
-                        min={1}
-                        value={manualAmount}
-                        onChange={(e) => setManualAmount(e.target.value)}
-                        required
+            {/* Structured Bank-Grade Header */}
+            <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#E8E8E3] px-5 py-4 sm:px-6 sm:py-5">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-semibold tracking-tight text-blue-700">TrọCare</span>
+                  {deposit.facility_name && (
+                    <>
+                      <span className="text-slate-300">·</span>
+                      <span className="truncate text-xs font-medium text-slate-600">{deposit.facility_name}</span>
+                    </>
+                  )}
+                </div>
+                <h1 className="mt-1 text-base font-semibold tracking-tight text-[#0B1220] sm:text-lg">
+                  {paid >= requested && qrPayable === 0
+                    ? "Biên nhận đặt cọc giữ phòng"
+                    : isTopupQrActive
+                    ? "Thông báo đóng thêm tiền cọc nhận phòng"
+                    : "Phiếu đặt cọc giữ phòng"}
+                </h1>
+              </div>
+              <div className="text-left sm:text-right">
+                {paymentCode && (
+                  <div className="inline-flex items-center rounded-md border border-[#E4E5E2] bg-[#F5F5F2] px-2 py-0.5 font-mono text-[11px] font-semibold text-[#0B1220]">
+                    {paymentCode}
+                  </div>
+                )}
+                <div className="mt-1 text-[11px] font-medium tabular-nums text-slate-600">
+                  Ngày lập: {formatViDate(deposit.deposit_date)}
+                </div>
+              </div>
+            </div>
+
+            <div className="px-5 py-5 sm:px-6">
+              {/* Recipient architectural metadata band */}
+              <div className="mb-5 grid grid-cols-2 gap-3 rounded-xl border border-[#EAEAE5] bg-[#F8F8F5] p-3.5 sm:grid-cols-4">
+                <RecipientCell label="Người đặt cọc" value={deposit.tenant_name || "Khách thuê"} bold />
+                <RecipientCell label="Số điện thoại" value={deposit.tenant_phone || "—"} />
+                <RecipientCell label="Phòng giữ chỗ">
+                  <span className="mt-0.5 inline-flex items-center rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-800">
+                    {deposit.room_name || "Phòng"}
+                  </span>
+                </RecipientCell>
+                <RecipientCell label="Trạng thái">
+                  <span className={`mt-0.5 block text-xs font-semibold ${statusMeta.color}`}>
+                    {statusMeta.label}
+                  </span>
+                </RecipientCell>
+              </div>
+
+              {/* Hairline Bank-Grade Deposit Table */}
+              <div className="mb-5 overflow-hidden rounded-xl border border-[#E4E5E2]">
+                <div className="grid grid-cols-[24px_72px_1fr_86px] border-b border-[#E4E5E2] bg-[#F5F5F2] text-[11px] font-semibold text-slate-600 sm:grid-cols-[36px_100px_1fr_108px]">
+                  <Cell center>#</Cell>
+                  <Cell>Hạng mục</Cell>
+                  <Cell>Nội dung thỏa thuận</Cell>
+                  <Cell right>Số tiền</Cell>
+                </div>
+                <div className="divide-y divide-[#ECECE8] bg-white text-[11px] sm:text-xs">
+                  {tableRows.map((row, idx) => (
+                    <div
+                      key={idx}
+                      className="grid grid-cols-[24px_72px_1fr_86px] items-center sm:grid-cols-[36px_100px_1fr_108px]"
+                    >
+                      <Cell center muted>{idx + 1}</Cell>
+                      <Cell bold>{row.name}</Cell>
+                      <Cell muted>{row.detail}</Cell>
+                      <Cell right bold>{formatMoney(row.amount)}</Cell>
+                    </div>
+                  ))}
+                </div>
+                <div className="grid grid-cols-[24px_72px_1fr_86px] items-center border-t border-[#E4E5E2] bg-[#F8F8F5] text-[11px] sm:grid-cols-[36px_100px_1fr_108px] sm:text-xs">
+                  <Cell />
+                  <Cell />
+                  <Cell bold>Tổng mức cọc khi nhận phòng</Cell>
+                  <Cell right bold>{formatMoney(target)}</Cell>
+                </div>
+              </div>
+
+              {/* Reservation Terms Box (AA contrast, semantic amber ink on amber surface) */}
+              <div className="mb-5 rounded-xl border border-amber-200/90 bg-amber-50/75 px-3.5 py-3 text-xs leading-relaxed text-amber-950">
+                <div className="font-semibold text-amber-950">Điều khoản đặt cọc & giữ phòng</div>
+                <ul className="mt-1.5 list-disc space-y-1 pl-4 text-amber-900">
+                  {deposit.hold_until && (
+                    <li>
+                      Hạn giữ phòng đến hết ngày: <strong className="text-amber-950">{formatViDate(deposit.hold_until)}</strong>.
+                    </li>
+                  )}
+                  {target > paid && (
+                    <li>
+                      Khi ký hợp đồng nhận phòng, khách đóng đủ tổng mức cọc{" "}
+                      <strong className="text-amber-950">{formatMoney(target)}</strong>
+                      {paid > 0 ? ` (còn đóng thêm ${formatMoney(target - paid)})` : ""}.
+                    </li>
+                  )}
+                  <li>
+                    Nếu khách đổi ý hoặc quá hạn hẹn không nhận phòng, khoản tiền cọc giữ chỗ đã đóng sẽ{" "}
+                    <strong className="text-amber-950">không được hoàn lại</strong>.
+                  </li>
+                  {deposit.note && <li>Ghi chú: {deposit.note}</li>}
+                </ul>
+              </div>
+
+              {/* Payment & QR Section */}
+              <div className="flex flex-col items-start gap-5 sm:flex-row">
+                <div className="min-w-0 w-full flex-1 text-xs text-[#0B1220]">
+                  <p className="mb-2 text-xs font-semibold text-[#0B1220]">Thông tin thanh toán đặt cọc</p>
+                  <div className="space-y-1">
+                    <PaymentLine label="Tổng mức cọc chuẩn" value={formatMoney(target)} />
+                    <PaymentLine label="Đã thanh toán" value={formatMoney(paid)} />
+                    {remainingMoveInAfterThisQr > 0 && (
+                      <PaymentLine
+                        label="Đóng thêm khi nhận phòng"
+                        value={formatMoney(remainingMoveInAfterThisQr)}
                       />
-                    </div>
-                    <div>
-                      <Label>Ví nhận tiền</Label>
-                      <Select
-                        value={manualWalletId}
-                        onChange={(e) => setManualWalletId(e.target.value)}
-                      >
-                        {wallets.map((w) => (
-                          <option key={w.id} value={w.id}>
-                            {w.name}
-                          </option>
-                        ))}
-                      </Select>
-                    </div>
-                    <div>
-                      <Label>Hình thức</Label>
-                      <Select
-                        value={manualMethod}
-                        onChange={(e) => setManualMethod(e.target.value as "bank_transfer" | "cash")}
-                      >
-                        <option value="bank_transfer">Chuyển khoản</option>
-                        <option value="cash">Tiền mặt</option>
-                      </Select>
-                    </div>
+                    )}
                   </div>
-                  <div className="flex justify-end gap-2">
-                    <Button type="button" variant="outline" size="sm" onClick={() => setManualPayOpen(false)}>
-                      Đóng
-                    </Button>
-                    <Button type="submit" variant="primary" size="sm" loading={confirmingPay}>
-                      Ghi nhận vào ví
-                    </Button>
+
+                  {/* Payable Hero Box */}
+                  <div className="my-3 flex items-baseline justify-between gap-2 rounded-xl border border-blue-200/80 bg-blue-50/60 px-3.5 py-2.5">
+                    <span className="text-xs font-semibold text-blue-950">Cần chuyển khoản đợt này</span>
+                    <span className="text-lg font-semibold tracking-tight tabular-nums text-blue-700">
+                      {formatMoney(qrPayable)}
+                    </span>
                   </div>
-                </form>
-              )}
-            </>
-          )}
 
-          {/* 4. Tenant does not move in -> Forfeit deposit (if paid > 0) or Cancel QR slip (if paid === 0) */}
-          {paid > 0 ? (
-            <Button
-              type="button"
-              variant="danger-ghost"
-              size="lg"
-              className="w-full border border-red-200 bg-red-50"
-              icon={<ShieldAlert size={17} />}
-              onClick={handleForfeit}
-              loading={processingClose}
-            >
-              Khách không nhận phòng → Bỏ cọc (Giữ {formatMoney(paid)} & Mở lại phòng)
-            </Button>
-          ) : (
-            <Button
-              type="button"
-              variant="danger-ghost"
-              size="lg"
-              className="w-full border border-red-200 bg-red-50"
-              icon={<XCircle size={17} />}
-              onClick={handleCancelUnpaid}
-              loading={processingClose}
-            >
-              Hủy phiếu QR chưa thanh toán & Mở lại phòng trống
-            </Button>
-          )}
-        </section>
-      )}
-
-      {/* ── DEPOSIT PAYMENT HISTORY ── */}
-      {(deposit.transactions || []).length > 0 && (
-        <div className="mt-4 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-          <div className="flex items-center gap-2 border-b border-slate-100 bg-slate-50 px-4 py-2.5 text-sm font-semibold text-slate-700">
-            <History size={15} /> Lịch sử thu tiền cọc
-          </div>
-          <div className="divide-y divide-slate-100">
-            {(deposit.transactions || []).map((tx) => (
-              <div key={tx.id} className="flex items-center justify-between gap-4 px-4 py-3 text-sm">
-                <div>
-                  <div className="font-medium text-slate-900">{tx.description || "Thu tiền cọc"}</div>
-                  <div className="text-xs text-slate-500">
-                    {formatViDate(tx.date)} · {tx.wallet_name || "Ví chủ trọ"}
-                    {tx.source === "sepay" ? " · Tự động đối soát SePay" : ""}
+                  {/* Bank info with export-safe copy buttons */}
+                  <div className="space-y-2 rounded-xl border border-[#E4E5E2] bg-white p-3.5">
+                    <CopyLine
+                      label="Nội dung CK"
+                      value={paymentCode || "—"}
+                      mono
+                      copied={copied === "code"}
+                      onCopy={() => copyText("code", paymentCode)}
+                    />
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="text-slate-600">Ngân hàng</span>
+                      <span className="font-semibold text-[#0B1220]">{getBankLabel(bankId) || "—"}</span>
+                    </div>
+                    <CopyLine
+                      label="Số tài khoản"
+                      value={accountNo || "—"}
+                      mono
+                      copied={copied === "account"}
+                      onCopy={() => copyText("account", accountNo)}
+                    />
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="text-slate-600">Chủ tài khoản</span>
+                      <span className="font-semibold uppercase text-[#0B1220]">{accountName || "—"}</span>
+                    </div>
                   </div>
                 </div>
-                <div className="font-bold text-emerald-700">+{formatMoney(tx.amount)}</div>
+
+                {/* Right: VietQR */}
+                <div className="flex shrink-0 flex-col items-center gap-2 self-center sm:self-start">
+                  {qrPayable > 0 && qrUrl ? (
+                    <div className="rounded-xl border border-[#E4E5E2] bg-white p-2.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+                      {/* eslint-disable-next-line @next/next/no-img-element -- Direct external QR image needed for html2canvas export */}
+                      <img src={qrUrl} alt="QR đặt cọc" className="h-52 w-52 object-contain" />
+                    </div>
+                  ) : (
+                    <div className="flex h-52 w-52 flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-slate-300 bg-[#F8F8F5] p-4 text-center text-xs font-semibold text-slate-600">
+                      {qrPayable <= 0 && paid > 0 ? (
+                        <>
+                          <CheckCircle2 size={28} className="text-emerald-600" />
+                          <span className="font-semibold text-emerald-700">
+                            Đã nhận {formatMoney(paid)}
+                          </span>
+                          {remainingToTargetNow > 0 && !isClosed && (
+                            <span className="text-[11px] font-medium text-amber-800">
+                              Còn {formatMoney(remainingToTargetNow)} khi nhận phòng
+                            </span>
+                          )}
+                        </>
+                      ) : isClosed ? (
+                        <span>Phiếu đặt cọc đã kết thúc</span>
+                      ) : (
+                        <span>
+                          Chưa cấu hình ngân hàng nhận tiền (Cài đặt → Kết nối SePay)
+                        </span>
+                      )}
+                    </div>
+                  )}
+                  <p className="max-w-52 text-center text-[11px] leading-snug text-slate-600">
+                    {qrPayable > 0 && pay.qrUrl
+                      ? `Quét VietQR chuyển ${formatMoney(qrPayable)} (${paymentCode})`
+                      : qrPayable > 0 && pay.staticQrUrl
+                      ? `QR tĩnh: nhập ${formatMoney(qrPayable)}, nội dung ${paymentCode}`
+                      : ""}
+                  </p>
+                </div>
               </div>
-            ))}
+            </div>
           </div>
+
+          {/* ── DEPOSIT PAYMENT HISTORY ── */}
+          {(deposit.transactions || []).length > 0 && (
+            <Card className="overflow-hidden">
+              <div className="flex items-center gap-2 border-b border-slate-100 bg-slate-50/80 px-4 py-2.5 text-xs font-semibold text-slate-700">
+                <History size={14} /> Lịch sử thu tiền cọc
+              </div>
+              <div className="divide-y divide-slate-100">
+                {(deposit.transactions || []).map((tx) => (
+                  <div key={tx.id} className="flex items-center justify-between gap-4 px-4 py-2.5 text-sm">
+                    <div className="min-w-0">
+                      <div className="truncate text-xs font-semibold text-slate-900">
+                        {tx.description || "Thu tiền cọc"}
+                      </div>
+                      <div className="text-[11px] text-slate-500">
+                        {formatViDate(tx.date)} · {tx.wallet_name || "Ví chủ trọ"}
+                        {tx.source === "sepay" ? " · Tự đối soát SePay" : ""}
+                      </div>
+                    </div>
+                    <div className="shrink-0 text-xs font-semibold tabular-nums text-emerald-700">
+                      +{formatMoney(tx.amount)}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </Card>
+          )}
         </div>
+      </SplitWorkspace>
+
+      {confirmMode === "forfeit" && (
+        <ConfirmDialog
+          title="Xác nhận khách bỏ cọc?"
+          description={`Giữ lại ${formatMoney(paid)} tiền cọc khách ${deposit.tenant_name || ""} đã đóng và mở lại phòng ${deposit.room_name || ""} về trạng thái Trống.`}
+          onConfirm={executeForfeit}
+          onCancel={() => setConfirmMode(null)}
+          isLoading={processingClose}
+        />
+      )}
+
+      {confirmMode === "cancel" && (
+        <ConfirmDialog
+          title="Hủy phiếu đặt cọc chưa thanh toán?"
+          description={`Phiếu QR này sẽ bị hủy và phòng ${deposit.room_name || ""} sẽ được mở lại về trạng thái Trống.`}
+          onConfirm={executeCancelUnpaid}
+          onCancel={() => setConfirmMode(null)}
+          isLoading={processingClose}
+        />
       )}
     </PageContainer>
   );
@@ -772,10 +965,10 @@ function RecipientCell({
   children?: React.ReactNode;
 }) {
   return (
-    <div>
-      <div className="text-[11px] font-semibold text-slate-500">{label}</div>
+    <div className="min-w-0">
+      <div className="text-[11px] font-medium text-slate-600">{label}</div>
       {children ?? (
-        <div className={`mt-0.5 text-sm text-slate-900 ${bold ? "font-bold" : "font-medium"}`}>
+        <div className={`mt-0.5 truncate text-xs text-[#0B1220] sm:text-sm ${bold ? "font-semibold" : "font-medium"}`}>
           {value}
         </div>
       )}
@@ -786,19 +979,21 @@ function RecipientCell({
 function Cell({
   children,
   center,
-  border,
+  right,
+  bold,
   muted,
 }: {
   children?: React.ReactNode;
   center?: boolean;
-  border?: boolean;
+  right?: boolean;
+  bold?: boolean;
   muted?: boolean;
 }) {
   return (
     <div
-      className={`px-2 py-1.5 ${center ? "text-center" : ""} ${
-        border ? "border-r border-slate-900" : ""
-      } ${muted ? "text-slate-600" : "font-semibold text-slate-900"}`}
+      className={`px-2 py-2 sm:px-3 ${center ? "text-center tabular-nums" : ""} ${
+        right ? "whitespace-nowrap text-right tabular-nums" : ""
+      } ${bold ? "font-semibold text-[#0B1220]" : muted ? "text-slate-600" : "text-[#0B1220]"}`}
     >
       {children}
     </div>
@@ -807,9 +1002,9 @@ function Cell({
 
 function PaymentLine({ label, value }: { label: string; value: string }) {
   return (
-    <div className="flex justify-between gap-2 py-0.5">
+    <div className="flex justify-between gap-2 py-0.5 text-xs">
       <span className="text-slate-600">{label}</span>
-      <span className="font-semibold text-slate-900">{value}</span>
+      <span className="font-semibold tabular-nums text-[#0B1220]">{value}</span>
     </div>
   );
 }
@@ -828,23 +1023,25 @@ function CopyLine({
   onCopy: () => void;
 }) {
   return (
-    <div className="flex items-center justify-between gap-2 text-[11px]">
-      <div className="min-w-0 truncate">
-        <span className="font-semibold text-slate-500">{label} </span>
-        <span className={`font-bold text-slate-900 ${mono ? "font-mono" : ""}`}>{value}</span>
+    <div className="flex items-center justify-between gap-2 text-xs">
+      <span className="shrink-0 text-slate-600">{label}</span>
+      <div className="flex min-w-0 items-center gap-1.5">
+        <span className={`truncate font-semibold text-[#0B1220] ${mono ? "font-mono" : ""}`}>{value}</span>
+        {value && value !== "-" && value !== "—" && (
+          <span data-html2canvas-ignore="true" className="shrink-0">
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              onClick={onCopy}
+              className="min-h-6 h-6 px-1.5 py-0 text-[10px]"
+            >
+              {copied ? <Check size={10} className="text-emerald-600" /> : <Copy size={10} />}
+              {copied ? "Đã chép" : "Chép"}
+            </Button>
+          </span>
+        )}
       </div>
-      {value && value !== "-" && (
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          onClick={onCopy}
-          aria-label={`Sao chép ${label}`}
-          className="!h-6 !px-1.5"
-        >
-          {copied ? <Check size={13} className="text-emerald-600" /> : <Copy size={13} />}
-        </Button>
-      )}
     </div>
   );
 }

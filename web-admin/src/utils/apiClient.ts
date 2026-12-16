@@ -4,6 +4,7 @@ type HttpMethod = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE'
 
 import { API_URL } from '@/lib/api'
 import { authFetch, handleUnauthorizedLogout } from '@/utils/authFetch'
+import { reportHttpSystemError } from '@/lib/systemError'
 
 export class ApiClientError extends Error {
   status: number
@@ -79,7 +80,11 @@ async function request<T>(path: string, method: HttpMethod, body?: any): Promise
     const firstFieldError = fieldErrors
       ? Object.values(fieldErrors).flat().find(Boolean)
       : null
-    throw new ApiClientError(String(firstFieldError || data?.message || data?.error || 'Request failed'), res.status, { ...data?.details, code: data?.code })
+    const errMsg = String(firstFieldError || data?.message || data?.error || 'Request failed')
+    if (res.status >= 500 || res.status === 429 || res.status === 403) {
+      reportHttpSystemError(res.status, errMsg, path, data?.code)
+    }
+    throw new ApiClientError(errMsg, res.status, { ...data?.details, code: data?.code })
   }
   // Try to parse JSON, otherwise return raw
   return data as T

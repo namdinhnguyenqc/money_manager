@@ -28,10 +28,11 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
 
   const showToast = useCallback((message: string, type: ToastType = "info") => {
     const id = ++nextId;
-    setToasts((prev) => [...prev, { id, message, type }]);
+    setToasts((prev) => [...prev.slice(-2), { id, message, type }]);
+    const duration = type === "error" ? 6000 : 3600;
     setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 3000);
+    }, duration);
   }, []);
 
   const dismiss = (id: number) => setToasts((prev) => prev.filter((t) => t.id !== id));
@@ -39,7 +40,12 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   return (
     <ToastContext.Provider value={{ showToast }}>
       {children}
-      <div className="fixed bottom-6 left-1/2 z-[9999] flex -translate-x-1/2 flex-col items-center gap-2 pointer-events-none">
+      {/* Anchored top-right on desktop / top-bar on mobile (z-50 semantic layer) so it NEVER covers QR bills or bottom nav */}
+      <div
+        role="region"
+        aria-label="Thông báo"
+        className="pointer-events-none fixed inset-x-3 top-14 z-50 flex flex-col items-end gap-2 sm:inset-x-auto sm:right-5 sm:top-[64px] sm:w-full sm:max-w-sm"
+      >
         {toasts.map((toast) => (
           <ToastBubble key={toast.id} toast={toast} onDismiss={() => dismiss(toast.id)} />
         ))}
@@ -57,28 +63,32 @@ function ToastBubble({ toast, onDismiss }: { toast: ToastItem; onDismiss: () => 
   }, []);
 
   const colorMap: Record<ToastType, string> = {
-    success: "bg-emerald-600 text-white",
-    error: "bg-red-600 text-white",
-    info: "bg-blue-600 text-white",
+    success: "bg-[#0B1220] text-white border-emerald-500/35",
+    error: "bg-red-600 text-white border-red-500",
+    info: "bg-[#0B1220] text-white border-slate-700",
   };
 
   const IconMap: Record<ToastType, React.ReactNode> = {
-    success: <CheckCircle size={16} className="shrink-0" />,
-    error: <XCircle size={16} className="shrink-0" />,
-    info: <Info size={16} className="shrink-0" />,
+    success: <CheckCircle size={15} className="mt-0.5 shrink-0 text-emerald-400" />,
+    error: <XCircle size={15} className="mt-0.5 shrink-0 text-white" />,
+    info: <Info size={15} className="mt-0.5 shrink-0 text-blue-400" />,
   };
 
   return (
     <div
-      className={`pointer-events-auto flex items-center gap-2.5 rounded-full px-4 py-2.5 shadow-lg transition-all duration-300 ${colorMap[toast.type]} ${
-        visible ? "translate-y-0 opacity-100" : "translate-y-4 opacity-0"
+      role={toast.type === "error" ? "alert" : "status"}
+      className={`pointer-events-auto flex w-full items-start gap-2.5 rounded-xl border px-3.5 py-2.5 shadow-[0_8px_24px_-4px_rgba(11,18,32,0.22)] transition-all duration-200 motion-reduce:transition-none ${colorMap[toast.type]} ${
+        visible ? "translate-y-0 opacity-100" : "-translate-y-2 opacity-0"
       }`}
     >
       {IconMap[toast.type]}
-      <span className="text-sm font-semibold">{toast.message}</span>
+      <span className="min-w-0 flex-1 break-words text-[13px] font-medium leading-5">
+        {toast.message}
+      </span>
       <button
+        type="button"
         onClick={onDismiss}
-        className="ml-1 rounded-full p-0.5 opacity-70 hover:opacity-100 transition-opacity"
+        className="shrink-0 rounded-md p-1 opacity-75 transition-opacity hover:opacity-100"
         aria-label="Đóng"
       >
         <X size={14} />

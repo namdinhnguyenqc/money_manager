@@ -3,12 +3,14 @@
 import React from "react";
 import { Plus, Trash2 } from "lucide-react";
 import Button from "@/components/ui/Button";
+import Input from "@/components/ui/Input";
 
 type FacilityBlocksFieldProps = {
   value: string[];
   onChange: (next: string[]) => void;
   /** Compact spacing for use inside a dialog rather than a full page. */
   dense?: boolean;
+  headingPrefix?: string;
 };
 
 /**
@@ -23,29 +25,29 @@ type FacilityBlocksFieldProps = {
  * or moving rooms between them happens on the rooms screen, where the rooms are
  * actually visible.
  */
-export default function FacilityBlocksField({ value, onChange, dense = false }: FacilityBlocksFieldProps) {
+export default function FacilityBlocksField({ value, onChange, dense: _dense = false, headingPrefix }: FacilityBlocksFieldProps) {
   const add = () => onChange([...value, ""]);
   const update = (index: number, name: string) => onChange(value.map((item, i) => (i === index ? name : item)));
   const remove = (index: number) => onChange(value.filter((_, i) => i !== index));
 
   return (
-    <div className={`border-t border-slate-200 ${dense ? "pt-4" : "pt-5"}`}>
-      <div className="mb-3 flex items-start justify-between gap-3">
+    <div>
+      <div className="mb-2.5 flex items-start justify-between gap-3">
         <div>
-          <h3 className={`font-bold text-slate-900 ${dense ? "text-sm font-semibold text-slate-800" : "text-base"}`}>
-            Dãy trọ <span className="font-medium text-slate-400">— tùy chọn</span>
+          <h3 className="text-sm font-semibold text-[#0B1220]">
+            {headingPrefix ? `${headingPrefix} ` : ""}Phân dãy / Tầng <span className="font-normal text-slate-500">(tùy chọn)</span>
           </h3>
-          <p className="mt-1 text-sm leading-5 text-slate-500">
-            Bỏ qua nếu cơ sở không cần phân dãy. Bạn luôn có thể thêm hoặc chuyển phòng vào dãy sau này.
+          <p className="mt-0.5 text-xs leading-5 text-slate-500">
+            Bỏ qua nếu cơ sở không cần phân dãy. Có thể thêm hoặc chuyển phòng vào dãy sau này.
           </p>
         </div>
         <Button
           type="button"
           variant="outline"
-          size="sm"
-          icon={<Plus size={15} />}
+          size="xs"
+          icon={<Plus size={13} />}
           onClick={add}
-          className="shrink-0 border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100"
+          className="shrink-0"
         >
           Thêm dãy
         </Button>
@@ -54,22 +56,23 @@ export default function FacilityBlocksField({ value, onChange, dense = false }: 
       {value.length > 0 ? (
         <div className="space-y-2">
           {value.map((name, index) => (
-            <div key={index} className="flex gap-2">
-              <input
-                className="input flex-1"
+            <div key={index} className="flex items-center gap-2">
+              <Input
+                className="flex-1"
                 value={name}
                 onChange={(event) => update(index, event.target.value)}
-                // A, B, C… matches how owners normally label wings.
                 placeholder={`Ví dụ: Dãy ${String.fromCharCode(65 + index)}`}
               />
-              <button
+              <Button
                 type="button"
+                variant="danger-ghost"
+                size="xs"
                 aria-label="Xóa dãy"
                 onClick={() => remove(index)}
-                className="rounded-lg p-2 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                className="h-9 w-9 shrink-0 px-0"
               >
-                <Trash2 size={17} />
-              </button>
+                <Trash2 size={15} />
+              </Button>
             </div>
           ))}
         </div>

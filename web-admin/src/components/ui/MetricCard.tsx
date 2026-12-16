@@ -19,10 +19,10 @@ const toneClasses: Record<MetricTone, { icon: string; value: string }> = {
   primary: { icon: "bg-blue-50 text-blue-700", value: "text-blue-700" },
   success: { icon: "bg-emerald-50 text-emerald-700", value: "text-emerald-700" },
   danger: { icon: "bg-rose-50 text-rose-700", value: "text-rose-700" },
-  warning: { icon: "bg-amber-50 text-amber-700", value: "text-amber-700" },
+  warning: { icon: "bg-amber-50 text-amber-800", value: "text-amber-700" },
 };
 
-/** Shared financial and operational metric surface used across owner pages. */
+/** Compact operational metric card (inline icon + label, flat-by-default). */
 export default function MetricCard({
   label,
   value,
@@ -34,22 +34,22 @@ export default function MetricCard({
   const styles = toneClasses[tone];
 
   return (
-    <Card className={`min-w-0 p-5 ${className}`}>
-      {icon && (
-        <div className={`mb-4 flex h-10 w-10 items-center justify-center rounded-xl ${styles.icon}`}>
-          {icon}
-        </div>
-      )}
-      <div className="text-xs font-semibold text-slate-600">{label}</div>
-      {/* These cards sit two-per-row on a phone, which leaves roughly 120px of
-          text width — not enough for a full "16.350.000 ₫" at text-xl, so the
-          amount used to be clipped to "16.350.0…". In a money app the figure is
-          the whole point, so it scales down on small screens and is allowed to
-          wrap rather than ever being hidden behind an ellipsis. */}
-      <div className={`mt-1 text-base font-bold leading-6 tabular-nums break-words sm:text-xl sm:leading-7 ${styles.value}`} title={typeof value === "string" ? value : undefined}>
+    <Card className={`min-w-0 px-4 py-3.5 ${className}`}>
+      <div className="flex items-center justify-between gap-2">
+        <div className="truncate text-xs font-semibold text-slate-600">{label}</div>
+        {icon && (
+          <div className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${styles.icon}`}>
+            {icon}
+          </div>
+        )}
+      </div>
+      <div
+        className={`mt-1.5 text-base font-bold leading-6 tabular-nums break-words sm:text-lg ${styles.value}`}
+        title={typeof value === "string" ? value : undefined}
+      >
         {value}
       </div>
-      {description && <div className="mt-2 min-h-5 text-xs font-medium text-slate-500">{description}</div>}
+      {description && <div className="mt-1 text-xs font-medium text-slate-500">{description}</div>}
     </Card>
   );
 }

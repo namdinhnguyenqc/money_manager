@@ -3,9 +3,9 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Loader2 } from "lucide-react";
-import Button from "@/components/ui/Button";
 import { API_URL } from "@/lib/api";
 import { setClientSession } from "@/utils/session";
+import { isLocalHttpOrigin } from "@/utils/demoSession";
 
 declare global {
   interface Window {
@@ -51,7 +51,6 @@ export default function OwnerGoogleLoginButton({ disabled = false, onBlockedClic
   disabledRef.current = disabled;
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [isLocalDev, setIsLocalDev] = useState(false);
   const [showFakeAccountChooser, setShowFakeAccountChooser] = useState(false);
 
   const handleSelectFakeAccount = async (name: string, email: string) => {
@@ -135,13 +134,13 @@ export default function OwnerGoogleLoginButton({ disabled = false, onBlockedClic
   completeLoginRef.current = completeLogin;
 
   useEffect(() => {
-    setIsLocalDev(["localhost", "127.0.0.1"].includes(window.location.hostname));
-
     if (!GOOGLE_CLIENT_ID) {
       console.error("❌ GOOGLE_CLIENT_ID is missing!");
       return;
     }
-    fetchWithTimeout(`${API_URL}/health`, { cache: "no-store" }, HEALTH_TIMEOUT_MS).catch(() => null);
+    if (!isLocalHttpOrigin()) {
+      fetchWithTimeout(`${API_URL}/health`, { cache: "no-store" }, HEALTH_TIMEOUT_MS).catch(() => null);
+    }
 
     const renderGoogleButton = () => {
       const container = document.getElementById("google-btn-container");
@@ -296,19 +295,6 @@ export default function OwnerGoogleLoginButton({ disabled = false, onBlockedClic
           <Loader2 size={16} className="animate-spin" />
           Đang xử lý đăng nhập...
         </div>
-      )}
-
-      {isLocalDev && (
-        <Button
-          type="button"
-          variant="outline"
-          size="lg"
-          onClick={() => completeLogin("mock-owner-google-token")}
-          disabled={loading || disabled}
-          className="w-full"
-        >
-          Đăng nhập dev local
-        </Button>
       )}
     </div>
   );

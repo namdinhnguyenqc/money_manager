@@ -15,9 +15,9 @@ import { useToast } from "@/components/ui/Toast";
 import Button from "@/components/ui/Button";
 import Card from "@/components/ui/Card";
 import Input, { Label, Select } from "@/components/ui/Input";
+import SegmentedControl from "@/components/ui/SegmentedControl";
 import PageHeader from "@/components/ui/PageHeader";
 import PageContainer from "@/components/ui/PageContainer";
-import { surfacePadding } from "@/components/ui/design-tokens";
 
 type Category = { id: string; name: string; type: "income" | "expense" };
 
@@ -87,61 +87,43 @@ export default function NewTransactionPage() {
   };
 
   return (
-    <PageContainer width="narrow" className="animate-in fade-in duration-500">
+    <PageContainer width="default">
       <PageHeader
-        subtitle="Sổ thu chi"
         title="Thêm giao dịch"
-        description="Ghi nhận một khoản thu hoặc chi vào ví."
+        description="Ghi nhận một khoản thu hoặc chi phát sinh vào ví."
         breadcrumb={
-          <div className="flex items-center gap-2 text-sm text-slate-500">
-            <Link href="/owner/transactions" className="hover:text-blue-700 font-medium">Giao dịch</Link>
+          <div className="flex items-center gap-1.5 text-xs text-slate-500">
+            <Link href="/owner/transactions" className="hover:text-blue-700 font-medium">Sổ thu chi</Link>
             <span className="text-slate-300">/</span>
-            <span className="font-semibold text-slate-900">Thêm mới</span>
+            <span className="font-semibold text-slate-800">Thêm mới</span>
           </div>
         }
         actions={
-          <Link href="/owner/transactions">
-            <Button variant="outline" icon={<ArrowLeft size={15} />}>Quay lại</Button>
-          </Link>
+          <Button href="/owner/transactions" variant="outline" size="sm" icon={<ArrowLeft size={14} />}>Quay lại</Button>
         }
       />
 
-      <Card className={surfacePadding}>
+      <Card className="p-4 sm:p-5">
         {error && (
-          <div className="mb-5 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm font-semibold text-red-700">
+          <div className="mb-4 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-semibold text-red-700">
             {error}
           </div>
         )}
-        <form onSubmit={handleSubmit} className="space-y-5">
+        <form onSubmit={handleSubmit} className="space-y-4">
           {/* Type toggle */}
           <div>
             <Label>Loại giao dịch</Label>
-            <div className="mt-1 grid grid-cols-2 gap-3">
-              <button aria-pressed={form.type === "income"}
-                type="button"
-                onClick={() => handleTypeChange("income")}
-                className={`flex items-center justify-center gap-2 rounded-xl border-2 px-4 py-3 text-sm font-bold transition-all ${
-                  form.type === "income"
-                    ? "border-emerald-400 bg-emerald-50 text-emerald-700"
-                    : "border-slate-200 text-slate-500 hover:border-slate-300"
-                }`}
-              >
-                <ArrowDownLeft size={16} />
-                Thu nhập
-              </button>
-              <button aria-pressed={form.type === "expense"}
-                type="button"
-                onClick={() => handleTypeChange("expense")}
-                className={`flex items-center justify-center gap-2 rounded-xl border-2 px-4 py-3 text-sm font-bold transition-all ${
-                  form.type === "expense"
-                    ? "border-rose-400 bg-rose-50 text-rose-700"
-                    : "border-slate-200 text-slate-500 hover:border-slate-300"
-                }`}
-              >
-                <ArrowUpRight size={16} />
-                Chi phí
-              </button>
-            </div>
+            <SegmentedControl
+              fullWidth
+              size="md"
+              ariaLabel="Loại giao dịch"
+              value={form.type}
+              onChange={handleTypeChange}
+              options={[
+                { value: "income", label: "Thu nhập", icon: <ArrowDownLeft size={14} /> },
+                { value: "expense", label: "Chi phí", icon: <ArrowUpRight size={14} /> },
+              ]}
+            />
           </div>
 
           <div className="grid gap-4 sm:grid-cols-2">

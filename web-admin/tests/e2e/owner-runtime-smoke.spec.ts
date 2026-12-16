@@ -1,7 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
 
-async function enableDemoOwnerSession(page: Page) {
-  await page.addInitScript(() => {
+async function enableDemoOwnerSession(page: Page, options?: { keepMonthlyLockActive?: boolean }) {
+  const keepLock = Boolean(options?.keepMonthlyLockActive);
+  await page.addInitScript((shouldKeepLock: boolean) => {
     window.localStorage.setItem("trocare.demoMode", "1");
     window.localStorage.setItem("accessToken", "demo-token");
     window.localStorage.setItem("userRole", "OWNER");
@@ -11,11 +12,24 @@ async function enableDemoOwnerSession(page: Page) {
     window.localStorage.setItem("approvalStatus", "APPROVED");
     window.localStorage.setItem("isProfileCompleted", "true");
     window.localStorage.setItem("onboardingStep", "DONE");
+    if (!shouldKeepLock) {
+      const now = new Date();
+      const periodKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+      window.localStorage.setItem(
+        "trocare.demoSettings",
+        JSON.stringify([
+          { key: "monthly_cost_reminder_enabled", value: true, type: "boolean", category: "monthly_costs" },
+          { key: "monthly_cost_reminder_day", value: 5, type: "number", category: "monthly_costs" },
+          { key: "monthly_cost_lock_enabled", value: true, type: "boolean", category: "monthly_costs" },
+          { key: "monthly_cost_completed_periods", value: JSON.stringify(["2026-11", periodKey]), type: "string", category: "monthly_costs" },
+        ]),
+      );
+    }
     document.cookie = "userRole=OWNER; path=/; max-age=604800; samesite=lax";
     document.cookie = "userStatus=ACTIVE; path=/; max-age=604800; samesite=lax";
     document.cookie = "approvalStatus=APPROVED; path=/; max-age=604800; samesite=lax";
     document.cookie = "isProfileCompleted=true; path=/; max-age=604800; samesite=lax";
-  });
+  }, keepLock);
 }
 
 function attachRuntimeMonitors(page: Page) {
@@ -229,7 +243,7 @@ test.describe("TroCare web-admin full QA suite (production build)", () => {
     await page.goto("/deposits/d1", { waitUntil: "networkidle" });
     await expect(page.getByText(/BIÊN NHẬN ĐẶT CỌC|PHIẾU ĐẶT CỌC/i).first()).toBeVisible({ timeout: 10000 });
     await expect(page.getByText("Đỗ Thị Em").first()).toBeVisible();
-    const topupBtn = page.getByRole("button", { name: /Tạo mã QR thu nốt cọc đủ/i });
+    const topupBtn = page.getByRole("button", { name: /Tạo QR thu nốt cọc|Tạo mã QR thu nốt cọc đủ/i });
     if (await topupBtn.isVisible()) {
       await topupBtn.click();
       await expect(page.getByAltText("QR đặt cọc")).toBeVisible({ timeout: 10000 });
@@ -312,13 +326,13 @@ test.describe("TroCare web-admin full QA suite (production build)", () => {
     await page.getByRole("button", { name: /Thêm danh mục/i }).click();
     await expect(page.getByText(/Tạo danh mục chi mới/i)).toBeVisible();
     await page.getByRole("button", { name: /Chọn biểu tượng ⚡/i }).click();
-    await page.getByRole("button", { name: /Hủy bỏ/i }).click();
+    await page.getByRole("button", { name: /^Hủy( bỏ)?$/i }).click();
 
     // Tab 6: Overdue (select due day + Save -> status banner)
     await page.goto("/owner/settings?tab=overdue", { waitUntil: "networkidle" });
-    await expect(page.getByRole("heading", { name: "Hạn thanh toán & quá hạn" })).toBeVisible({ timeout: 10000 });
-    await page.locator("select").first().selectOption("10");
-    await page.getByRole("button", { name: /Lưu cấu hình hạn thanh toán/i }).click();
+    await expect(page.getByRole("heading", { name: /Hạn thanh toán & quá hạn/i })).toBeVisible({ timeout: 10000 });
+    await page.locator("select:visible").first().selectOption("10");
+    await page.getByRole("button", { name: /Lưu cấu hình/i }).click();
     await expect(page.getByRole("status")).toContainText("Đã lưu cấu hình thành công");
 
     // Tab 7: Notifications
@@ -342,7 +356,11 @@ test.describe("TroCare web-admin full QA suite (production build)", () => {
       "/",
       "/owner/dashboard",
       "/rooms",
+      "/deposits",
+      "/deposits/new",
+      "/deposits/d1",
       "/invoices",
+      "/invoices/inv2",
       "/contracts",
       "/owner/settings?tab=sepay-logs",
       "/owner/settings?tab=pricing",
@@ -387,7 +405,7 @@ test.describe("TroCare web-admin full QA suite (production build)", () => {
     // 2. Lands on Deposit QR Bill (/deposits/d_...) with VietQR amount=500000 & TCDEP code
     await expect(page).toHaveURL(/\/deposits\/d_/);
     const depositBillUrl = page.url();
-    await expect(page.getByRole("heading", { name: /PHIẾU ĐẶT CỌC GIỮ PHÒNG TRỌ/i })).toBeVisible({ timeout: 10000 });
+    await expect(page.getByRole("heading", { name: /Phiếu đặt cọc giữ phòng/i })).toBeVisible({ timeout: 10000 });
     await expect(page.getByText("Hoàng Minh Tuấn").first()).toBeVisible();
     const qrImg = page.getByAltText("QR đặt cọc");
     await expect(qrImg).toBeVisible();
@@ -397,13 +415,13 @@ test.describe("TroCare web-admin full QA suite (production build)", () => {
     expect(qrSrc1).toContain("TCDEP");
 
     // 3. Confirm receiving the 500k holding deposit
-    await page.getByRole("button", { name: /Xác nhận đã thu tiền thủ công/i }).click();
+    await page.getByRole("button", { name: /Thu tiền tay|Xác nhận đã thu tiền thủ công/i }).click();
     await page.getByRole("button", { name: /Ghi nhận vào ví/i }).click();
-    await expect(page.getByRole("heading", { name: /BIÊN NHẬN ĐẶT CỌC GIỮ PHÒNG TRỌ/i })).toBeVisible({ timeout: 10000 });
-    await expect(page.getByText(/Đã nhận cọc giữ chỗ \(1 phần\)/i)).toBeVisible();
+    await expect(page.getByRole("heading", { name: /Biên nhận đặt cọc giữ phòng/i })).toBeVisible({ timeout: 10000 });
+    await expect(page.getByText(/Đã nhận cọc giữ chỗ \(1 phần\)/i).first()).toBeVisible();
 
-    // 4. Click "Khách vào ở → Tạo hợp đồng" button -> verify it auto-fills tenant & remaining 3,000,000đ supplementary deposit!
-    await page.getByRole("link", { name: /Khách vào ở → Tạo hợp đồng/i }).click();
+    // 4. Click "Tạo hợp đồng" button -> verify it auto-fills tenant & remaining 3,000,000đ supplementary deposit!
+    await page.getByRole("link", { name: /Tạo hợp đồng/i }).click();
     await expect(page).toHaveURL(/\/contracts\/new\?room_id=r7/);
     await expect(page.getByText(/Đã thu cọc giữ phòng/i)).toBeVisible({ timeout: 10000 });
     await expect(page.locator('input[placeholder="Nguyễn Văn An"]')).toHaveValue("Hoàng Minh Tuấn");
@@ -413,15 +431,136 @@ test.describe("TroCare web-admin full QA suite (production build)", () => {
     // 5. Click "Mở phiếu cọc QR →" back to Deposit Bill -> generate 3,000,000đ Top-up QR -> then test Forfeit when tenant backs out
     await page.getByRole("link", { name: /Mở phiếu cọc QR/i }).click();
     await expect(page).toHaveURL(depositBillUrl);
-    await page.getByRole("button", { name: /Tạo mã QR thu nốt cọc đủ/i }).click();
+    await page.getByRole("button", { name: /Tạo QR thu nốt cọc|Tạo mã QR thu nốt cọc đủ/i }).click();
     await expect(page.getByRole("heading", { name: /THÔNG BÁO ĐÓNG THÊM TIỀN CỌC NHẬN PHÒNG/i })).toBeVisible({ timeout: 10000 });
     const qrSrc2 = await page.getByAltText("QR đặt cọc").getAttribute("src");
     expect(qrSrc2).toContain("amount=3000000");
 
-    // 6. Tenant backs out -> Forfeit deposit (keeps 500k, reopens room P202)
-    page.once("dialog", (dialog) => dialog.accept());
-    await page.getByRole("button", { name: /Khách không nhận phòng → Bỏ cọc/i }).click();
-    await expect(page.getByText(/Khách bỏ cọc \(Mất cọc\)/i)).toBeVisible({ timeout: 10000 });
+    // 6. Tenant backs out -> Forfeit deposit via ConfirmDialog (keeps 500k, reopens room P202)
+    await page.getByRole("button", { name: /Bỏ cọc/i }).click();
+    const confirmDialog = page.getByRole("dialog");
+    await expect(confirmDialog).toBeVisible();
+    await confirmDialog.getByRole("button", { name: /^Xác nhận$/i }).click();
+    await expect(page.getByText(/Khách bỏ cọc \(Mất cọc\)/i).first()).toBeVisible({ timeout: 10000 });
+
+    expect(pageErrors, `Page errors: ${pageErrors.join(" | ")}`).toEqual([]);
+    expect(localFailures, `Local HTTP failures: ${localFailures.join(" | ")}`).toEqual([]);
+    expect(consoleErrors, `Console errors: ${consoleErrors.join(" | ")}`).toEqual([]);
+  });
+
+  test("11. monthly operating cost config (fixed Internet/Trash/Police 400k) auto-prefills lock gate, unlocks & persists", async ({ page }) => {
+    await enableDemoOwnerSession(page, { keepMonthlyLockActive: true });
+    const { pageErrors, consoleErrors, localFailures } = attachRuntimeMonitors(page);
+
+    // 1. Configure fixed recurring monthly costs in Settings (/owner/settings?tab=monthly-costs)
+    await page.goto("/owner/settings?tab=monthly-costs", { waitUntil: "networkidle" });
+    await expect(page.getByText("Khoản chi vận hành cố định hằng tháng")).toBeVisible({ timeout: 10000 });
+    // Default fixed total = Internet 350k + Rác 120k + Công an 400k = 870.000 ₫
+    await expect(page.getByText(/Tổng cố định: 870\.000 ₫\/tháng/i)).toBeVisible();
+
+    // Add 1 quick-preset fixed item ("Vệ sinh hành lang chung (200k)") and save -> total becomes 1.070.000 ₫/tháng
+    await page.getByRole("button", { name: /\+ Vệ sinh hành lang chung/i }).click();
+    await expect(page.getByText(/Tổng cố định: 1\.070\.000 ₫\/tháng/i)).toBeVisible();
+    await page.getByRole("button", { name: /Lưu cấu hình/i }).click();
+    await expect(page.getByRole("status")).toContainText("Đã lưu cấu hình thành công");
+
+    // 2. Opening /owner/dashboard triggers blocking lock gate with all 4 fixed items AUTO-PREFILLED!
+    await page.goto("/owner/dashboard", { waitUntil: "networkidle" });
+    const gateDialog = page.getByRole("dialog");
+    await expect(gateDialog).toBeVisible({ timeout: 10000 });
+    await expect(gateDialog.getByText(/Đang khóa thao tác · Ping nhắc liên tục/i)).toBeVisible();
+    await expect(gateDialog.getByLabel("Số tiền Phí Internet / Wifi")).toHaveValue("350000");
+    await expect(gateDialog.getByLabel("Số tiền Phí Rác / Vệ sinh môi trường")).toHaveValue("120000");
+    await expect(gateDialog.getByLabel("Số tiền Phí công an / tạm trú")).toHaveValue("400000");
+    await expect(gateDialog.getByLabel("Số tiền Vệ sinh hành lang chung")).toHaveValue("200000");
+
+    // 3. Landlord only needs to enter variable Điện EVN & Nước (including odd/non-1000 VND amounts & decimals)!
+    await page.locator("#mc-elec-amount").fill("1254321");
+    await page.locator("#mc-elec-usage").fill("360.5");
+    await page.locator("#mc-water-amount").fill("325750");
+    await page.locator("#mc-water-usage").fill("22.4");
+
+    // Live total = 1,070,000 fixed + 1,254,321 elec + 325,750 water = 2,650,071 ₫ across 6 items
+    await expect(gateDialog.getByText("2.650.071 ₫")).toBeVisible();
+    await expect(gateDialog.getByText(/6 khoản/i)).toBeVisible();
+
+    // 4. Submit -> unlocks workspace immediately
+    await gateDialog.getByRole("button", { name: /Lưu chi phí & Mở khóa hệ thống/i }).click();
+    await expect(gateDialog).toHaveCount(0, { timeout: 10000 });
+
+    // 5. Verify all recorded operating costs appear in Sổ thu chi (/owner/transactions)
+    await page.goto("/owner/transactions", { waitUntil: "networkidle" });
+    await expect(page.getByText(/Phí công an \/ tạm trú/i).first()).toBeVisible({ timeout: 10000 });
+    await expect(page.getByText(/Phí Internet \/ Wifi/i).first()).toBeVisible();
+    await expect(page.getByText(/Vệ sinh hành lang chung/i).first()).toBeVisible();
+
+    // 6. Verify Settings tab shows period completed
+    await page.goto("/owner/settings?tab=monthly-costs", { waitUntil: "networkidle" });
+    await expect(page.getByText("Đã chốt chi phí")).toBeVisible({ timeout: 10000 });
+
+    expect(pageErrors, `Page errors: ${pageErrors.join(" | ")}`).toEqual([]);
+    expect(localFailures, `Local HTTP failures: ${localFailures.join(" | ")}`).toEqual([]);
+    expect(consoleErrors, `Console errors: ${consoleErrors.join(" | ")}`).toEqual([]);
+  });
+
+  test("12. hybrid filter bars, optional co-tenants on contract detail, and standardized system error popup", async ({ page }) => {
+    await enableDemoOwnerSession(page);
+    const { pageErrors, consoleErrors, localFailures } = attachRuntimeMonitors(page);
+
+    // 1. Verify streamlined 5-tab hybrid filter bar on /invoices + secondary send-status dropdown
+    await page.goto("/invoices", { waitUntil: "networkidle" });
+    await expect(page.getByRole("combobox", { name: "Lọc theo trạng thái gửi" })).toBeVisible({ timeout: 10000 });
+    await expect(page.getByRole("button", { name: /^Chưa gửi/i })).toHaveCount(0);
+
+    // 2. Verify streamlined 5-tab hybrid filter bar on /rooms + extra-status dropdown
+    await page.goto("/rooms", { waitUntil: "networkidle" });
+    await expect(page.getByRole("combobox", { name: "Lọc tình trạng thêm" })).toBeVisible({ timeout: 10000 });
+
+    // 3. Verify optional co-tenants on /contracts/c1 (already has 1 roommate Lê Minh Khoa -> add 2nd with name only!)
+    await page.goto("/contracts/c1", { waitUntil: "networkidle" });
+    await expect(page.getByText("Người ở cùng (1)")).toBeVisible({ timeout: 10000 });
+    await expect(page.getByText("Lê Minh Khoa")).toBeVisible();
+
+    await page.getByRole("button", { name: /^Quản lý$/i }).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole("button", { name: /Thêm người ở cùng/i }).click();
+    await dialog.getByLabel("Họ tên người ở cùng 2").fill("Nguyễn Hoàng Nam");
+    await dialog.getByLabel("Quan hệ người ở cùng 2").fill("Bạn đại học");
+    // Notice phone & CCCD left completely empty (not required!) and occupantCount auto-synced to 3
+    await expect(dialog.getByLabel("Tổng số người ở")).toHaveValue("3");
+    await dialog.getByRole("button", { name: /Lưu người ở cùng/i }).click();
+    await expect(dialog).toHaveCount(0, { timeout: 10000 });
+
+    await expect(page.getByText("Người ở cùng (2)")).toBeVisible({ timeout: 10000 });
+    await expect(page.getByText("Nguyễn Hoàng Nam")).toBeVisible();
+    await expect(page.getByText("3 người")).toBeVisible();
+
+    // 4. Verify standardized System Error Popup (HTTP 503 server error + collapsible technical details + close)
+    await page.evaluate(() => {
+      window.dispatchEvent(
+        new CustomEvent("trocare:system-error", {
+          detail: {
+            kind: "server",
+            title: "Máy chủ tạm thời gián đoạn",
+            message: "Máy chủ đang khởi động lại hoặc quá tải tạm thời.",
+            code: "HTTP_503",
+            status: 503,
+            endpoint: "/owner/dashboard-init",
+            detail: "503 Service Unavailable",
+            timestamp: new Date().toISOString(),
+          },
+        }),
+      );
+    });
+    const errorPopup = page.getByTestId("system-error-popup");
+    await expect(errorPopup).toBeVisible({ timeout: 5000 });
+    await expect(errorPopup.getByText("Máy chủ tạm thời gián đoạn")).toBeVisible();
+    await expect(errorPopup.getByText("HTTP_503")).toBeVisible();
+    await errorPopup.getByRole("button", { name: /Chi tiết kỹ thuật/i }).click();
+    await expect(errorPopup.getByText("/owner/dashboard-init")).toBeVisible();
+    await errorPopup.getByRole("button", { name: /^Đóng$/i }).click();
+    await expect(errorPopup).toHaveCount(0);
 
     expect(pageErrors, `Page errors: ${pageErrors.join(" | ")}`).toEqual([]);
     expect(localFailures, `Local HTTP failures: ${localFailures.join(" | ")}`).toEqual([]);

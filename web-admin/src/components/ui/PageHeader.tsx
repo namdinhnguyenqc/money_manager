@@ -3,7 +3,7 @@
 import React from "react";
 
 type PageHeaderProps = {
-  /** Deprecated: kept for compatibility, no longer rendered as an eyebrow above the title. */
+  /** Deprecated: kept for compatibility. */
   subtitle?: string;
   /** Primary page title rendered inside the page content. */
   title: string;
@@ -11,14 +11,14 @@ type PageHeaderProps = {
   description?: string;
   /** Actions slot (buttons, etc.) — rendered on the right */
   actions?: React.ReactNode;
-  /** Optional breadcrumb or extra content above subtitle */
+  /** Optional breadcrumb above title */
   breadcrumb?: React.ReactNode;
-  /** Optional icon next to subtitle */
+  /** Optional icon (kept for compatibility) */
   icon?: React.ReactNode;
 };
 
 /**
- * Consistent page header across all pages.
+ * Compact operational page header across all Owner screens.
  */
 export default function PageHeader({
   subtitle: _subtitle,
@@ -29,11 +29,15 @@ export default function PageHeader({
   icon: _icon,
 }: PageHeaderProps) {
   return (
-    <header className="mb-5 flex flex-col gap-3 sm:mb-6 sm:flex-row sm:items-center sm:justify-between">
+    <header className="mb-4 flex flex-col gap-2.5 sm:mb-5 sm:flex-row sm:items-center sm:justify-between">
       <div className="min-w-0 flex-1">
-        {breadcrumb && <div className="mb-2 text-sm text-slate-500">{breadcrumb}</div>}
-        <h1 className="text-xl font-bold leading-7 tracking-[-0.02em] text-slate-950 sm:text-[22px]">{title}</h1>
-        {description && <p className="mt-1 max-w-2xl text-sm leading-5 text-slate-600">{description}</p>}
+        {breadcrumb && <div className="mb-1.5 text-xs font-medium text-slate-500">{breadcrumb}</div>}
+        <h1 className="text-xl font-semibold leading-7 tracking-[-0.025em] text-[#0B1220] sm:text-[22px]">
+          {title}
+        </h1>
+        {description && (
+          <p className="mt-0.5 max-w-2xl text-[13px] font-normal leading-5 text-slate-600">{description}</p>
+        )}
       </div>
       {actions && (
         <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>

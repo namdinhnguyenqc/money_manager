@@ -1,4 +1,5 @@
 import { resolveCarryingInvoice } from "../utils/billing.js";
+import { buildUtilityBalance } from "../utils/utilityBalance.js";
 import { Hono } from "hono";
 import { z } from "zod";
 
@@ -275,6 +276,53 @@ ownerRoutes.get("/cashflow-summary", cacheMiddleware(60), async (c) => {
 // One source of truth for the owner dashboard. Monetary labels deliberately
 // remain distinct: billed revenue is invoice value, collected cash is posted
 // income, and profit is billed revenue minus recorded expense.
+/**
+ * Cân đối điện nước for one year: electricity and water billed to tenants each
+ * month against what the owner paid the utility, and the profit or loss.
+ */
+ownerRoutes.get("/utilities", async (c) => {
+  const user = c.get("user");
+  const db = c.get("supabase");
+  const requestedYear = Number(c.req.query("year"));
+  const year = Number.isInteger(requestedYear) && requestedYear >= 2000 && requestedYear <= 2100 ? requestedYear : new Date().getFullYear();
+  const facilityId = c.req.query("facilityId") || null;
+
+  const [invoicesRes, roomsRes, expensesRes] = await Promise.all([
+    db.from("invoices").select("*").eq("user_id", user.id).eq("year", year),
+    db.from("rooms").select("id,boarding_house_id").eq("user_id", user.id),
+    // A bill's month can differ from the day it was paid, so read a little either side.
+    db.from("transactions")
+      .select("id,amount,date,description,metadata,categories(name),wallets(name)")
+      .eq("user_id", user.id)
+      .eq("type", "expense")
+      .gte("date", `${year - 1}-11-01`)
+      .lte("date", `${year + 1}-02-28`),
+  ]);
+  if (invoicesRes.error) return c.json({ error: invoicesRes.error.message }, 500);
+  if (roomsRes.error) return c.json({ error: roomsRes.error.message }, 500);
+  if (expensesRes.error) return c.json({ error: expensesRes.error.message }, 500);
+
+  const invoices = invoicesRes.data ?? [];
+  const ids = invoices.map((inv: any) => inv.id);
+  const items: any[] = [];
+  for (let i = 0; i < ids.length; i += 200) {
+    const itemsRes = await db
+      .from("invoice_items")
+      .select("invoice_id,service_id,name,unit,amount,calculation_type,usage_value,start_reading,end_reading,service_snapshot")
+      .eq("user_id", user.id)
+      .in("invoice_id", ids.slice(i, i + 200));
+    if (itemsRes.error) return c.json({ error: itemsRes.error.message }, 500);
+    items.push(...(itemsRes.data ?? []));
+  }
+
+  const roomFacility = new Map<string, string | null>(
+    (roomsRes.data ?? []).map((room: any) => [String(room.id), room.boarding_house_id ? String(room.boarding_house_id) : null]),
+  );
+  return c.json({
+    data: buildUtilityBalance({ year, facilityId, invoices, items, roomFacility, expenses: (expensesRes.data ?? []) as any[] }),
+  });
+});
+
 ownerRoutes.get("/dashboard-summary", cacheMiddleware(30), async (c) => {
   const user = c.get("user");
   const db = c.get("supabase");

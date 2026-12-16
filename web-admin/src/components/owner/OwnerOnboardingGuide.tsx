@@ -220,18 +220,18 @@ export default function OwnerOnboardingGuide({
     <>
       {/* ── Banner Checklist Card (Hidden when loading or 5/5 steps completed) ── */}
       {showBannerCard && (
-        <section className="mb-6 overflow-hidden rounded-2xl border border-blue-200/80 bg-gradient-to-r from-blue-50/90 via-indigo-50/40 to-slate-50 p-5 font-sans shadow-xs">
+        <section className="mb-6 overflow-hidden rounded-2xl border border-blue-200/80 bg-gradient-to-r from-blue-50/90 via-indigo-50/40 to-white p-5 font-sans shadow-[0_1px_2px_rgba(11,18,32,0.04)]">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex items-center gap-3">
-              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white shadow-xs">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white shadow-sm">
                 <Sparkles size={22} />
               </div>
               <div>
                 <div className="flex items-center gap-2">
-                  <h2 className="text-base font-extrabold tracking-tight text-slate-900">
-                    Hướng Dẫn Khởi Tạo Hệ Thống TrọCare (5 Bước)
+                  <h2 className="text-base font-semibold tracking-tight text-[#0B1220]">
+                    Hướng dẫn khởi tạo hệ thống TrọCare (5 bước)
                   </h2>
-                  <span className="rounded-full bg-blue-100 px-2.5 py-0.5 text-[11px] font-black uppercase text-blue-700 border border-blue-200">
+                  <span className="rounded-full border border-blue-200 bg-blue-100 px-2.5 py-0.5 text-[11px] font-semibold text-blue-800">
                     {completedCount}/{steps.length} Hoàn thành
                   </span>
                 </div>
@@ -286,28 +286,28 @@ export default function OwnerOnboardingGuide({
                     key={step.id}
                     className={`flex flex-col justify-between rounded-xl border p-3.5 transition-all ${
                       step.isCompleted
-                        ? "border-emerald-200 bg-emerald-50/70 text-emerald-950 shadow-2xs"
+                        ? "border-emerald-200 bg-emerald-50/70 text-emerald-950 shadow-[0_1px_2px_rgba(11,18,32,0.03)]"
                         : "border-slate-200 bg-white text-slate-800 hover:border-blue-300 hover:shadow-sm"
                     }`}
                   >
                     <div>
                       <div className="flex items-center justify-between gap-2 mb-2">
-                        <span className={`flex h-7 w-7 items-center justify-center rounded-lg text-xs font-bold ${
+                        <span className={`flex h-7 w-7 items-center justify-center rounded-lg text-xs font-semibold ${
                           step.isCompleted ? "bg-emerald-200/70 text-emerald-800" : "bg-blue-50 text-blue-600"
                         }`}>
                           <StepIcon size={15} />
                         </span>
                         {step.isCompleted ? (
-                          <span className="flex items-center gap-1 text-[11px] font-bold text-emerald-700">
+                          <span className="flex items-center gap-1 text-[11px] font-semibold text-emerald-700">
                             <CheckCircle2 size={15} /> 🎉 Đã xong!
                           </span>
                         ) : (
-                          <span className="flex items-center gap-1 text-[10px] font-bold text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200">
+                          <span className="flex items-center gap-1 text-[10px] font-semibold text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200">
                             ⚠️ Cần làm
                           </span>
                         )}
                       </div>
-                    <h3 className="text-xs font-bold text-slate-900 line-clamp-1">{step.title}</h3>
+                    <h3 className="text-xs font-semibold text-slate-900 line-clamp-1">{step.title}</h3>
                     <p className="mt-1 text-[11px] text-slate-500 line-clamp-2 leading-relaxed">
                       {step.description}
                     </p>
@@ -316,7 +316,7 @@ export default function OwnerOnboardingGuide({
                   <div className="mt-3 pt-2 border-t border-slate-100">
                     <Link
                       href={step.actionHref}
-                      className="inline-flex items-center gap-1 text-[11px] font-bold text-blue-600 hover:text-blue-800 transition group"
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-600 hover:text-blue-800 transition group"
                     >
                       {step.actionLabel}
                       <ArrowRight size={12} className="transition-transform group-hover:translate-x-0.5" />
@@ -332,16 +332,16 @@ export default function OwnerOnboardingGuide({
 
       {/* ── Interactive HDSD Modal (Light System Palette) ── */}
       {modalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-xs animate-in fade-in duration-200">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-sm animate-in fade-in duration-200">
           <div className="relative w-full max-w-3xl overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
             {/* Header */}
-            <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50 p-5 text-slate-900">
+            <div className="flex items-center justify-between border-b border-slate-200 bg-[#F8F9F8] p-5 text-[#0B1220]">
               <div className="flex items-center gap-3">
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-600 text-white shadow-xs">
+                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-600 text-white shadow-sm">
                   <BookOpen size={20} />
                 </div>
                 <div>
-                  <h3 className="text-base font-extrabold text-slate-900">
+                  <h3 className="text-base font-semibold text-slate-900">
                     Sổ Tay Hướng Dẫn Sử Dụng TrọCare Cho Owner
                   </h3>
                   <p className="text-xs text-slate-500 font-medium">
@@ -390,13 +390,13 @@ export default function OwnerOnboardingGuide({
                         <IconComp size={24} />
                       </div>
                       <div>
-                        <h4 className="text-base font-extrabold text-slate-900">{current.title}</h4>
+                        <h4 className="text-base font-semibold text-slate-900">{current.title}</h4>
                         <p className="mt-1 text-xs text-slate-500 font-medium">{current.description}</p>
                       </div>
                     </div>
 
                     <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-2">
-                      <span className="text-xs font-black uppercase text-blue-900 tracking-wider">
+                      <span className="text-xs font-semibold uppercase text-blue-900 tracking-wider">
                         📖 Hướng dẫn chi tiết:
                       </span>
                       <p className="text-xs text-slate-700 leading-relaxed font-medium">
@@ -408,7 +408,7 @@ export default function OwnerOnboardingGuide({
                       <div className="flex items-start gap-2.5 rounded-xl bg-blue-50 border border-blue-100 p-3.5 text-xs text-blue-950">
                         <Sparkles size={16} className="text-blue-600 shrink-0 mt-0.5" />
                         <div>
-                          <strong className="font-bold text-blue-900">Mẹo hay:</strong> {current.tip}
+                          <strong className="font-semibold text-blue-900">Mẹo hay:</strong> {current.tip}
                         </div>
                       </div>
                     )}

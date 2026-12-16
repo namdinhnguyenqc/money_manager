@@ -4,6 +4,7 @@ import React from "react";
 import dynamic from "next/dynamic";
 import { Save, Sparkles } from "lucide-react";
 import Button from "@/components/ui/Button";
+import { Label, Textarea } from "@/components/ui/Input";
 import Switch from "@/components/ui/Switch";
 
 const ZcaQrLoginPanel = dynamic(() => import("@/components/ZcaQrLoginPanel"), {
@@ -52,133 +53,191 @@ export default function ZaloSettingsTab({
   handleSave,
 }: ZaloSettingsTabProps) {
   return (
-    <div className="space-y-6 animate-in fade-in duration-300 font-sans">
-      <div className="flex items-center border-b border-slate-100 pb-4">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-blue-50 flex items-center justify-center border border-blue-100">
-            <Sparkles size={20} className="text-blue-600" />
+    <div className="space-y-5 font-sans">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+        <div className="flex items-center gap-2.5">
+          <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-blue-100 bg-blue-50">
+            <Sparkles size={18} className="text-blue-600" />
           </div>
           <div>
-            <h3 className="text-lg font-black text-slate-900 tracking-tight">Kết nối Zalo gửi hóa đơn</h3>
-            <p className="text-xs text-slate-500 font-medium">Quét QR một lần, sau đó gửi ảnh hóa đơn PNG cho khách theo số điện thoại.</p>
+            <h3 className="text-base font-semibold text-slate-900">Kết nối Zalo gửi hóa đơn</h3>
+            <p className="text-xs text-slate-500">
+              Quét QR một lần, sau đó gửi ảnh hóa đơn và phiếu đặt cọc PNG cho khách theo số điện thoại.
+            </p>
           </div>
         </div>
+        <Button
+          variant="primary"
+          size="sm"
+          icon={<Save size={14} />}
+          onClick={handleSave}
+          disabled={saving}
+          loading={saving}
+        >
+          Lưu cấu hình Zalo
+        </Button>
       </div>
 
       <ZcaQrLoginPanel />
 
-      <div className="space-y-5">
-        <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm space-y-4">
+      <div className="space-y-4">
+        <div className="space-y-3 rounded-xl border border-slate-200/90 bg-slate-50/40 p-4">
           <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
             <div>
-              <span className="text-sm font-bold text-slate-900">Nội dung mẫu tin nhắn hóa đơn Zalo</span>
-              <p className="mt-1 text-xs font-medium leading-5 text-slate-500">
-                Tin nhắn đi kèm ảnh hóa đơn PNG. Nội dung nên ngắn để khách đọc nhanh, QR nằm trong ảnh hóa đơn.
+              <span className="text-sm font-semibold text-[#0B1220]">1. Mẫu tin nhắn gửi hóa đơn Zalo</span>
+              <p className="mt-0.5 text-xs leading-5 text-slate-500">
+                Tin nhắn đi kèm ảnh hóa đơn PNG. Nội dung nên ngắn gọn, mã QR nằm sẵn trong ảnh.
               </p>
             </div>
-            <Button type="button" variant="ghost" size="sm" className="shrink-0" onClick={() => handleChange("zalo_invoice_template", DEFAULT_ZALO_INVOICE_TEMPLATE, "string", "zalo")}>Khôi phục mẫu mặc định</Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              className="shrink-0"
+              onClick={() =>
+                handleChange("zalo_invoice_template", DEFAULT_ZALO_INVOICE_TEMPLATE, "string", "zalo")
+              }
+            >
+              Khôi phục mặc định
+            </Button>
           </div>
 
-          <textarea
-            rows={6}
-            className="input min-h-24 leading-6"
+          <Textarea
+            rows={5}
             value={getValue("zalo_invoice_template", DEFAULT_ZALO_INVOICE_TEMPLATE)}
             onChange={(e) => handleChange("zalo_invoice_template", e.target.value, "string", "zalo")}
           />
 
-          <div className="rounded-xl border border-slate-100 bg-slate-50 p-3 text-xs font-medium text-slate-600">
-            <span className="font-bold text-slate-800">Biến tự động:</span>
-            <div className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-              {["{tenant_name}", "{room_name}", "{month}/{year}", "{total_amount}", "{payment_code}", "{due_date}"].map((token) => (
-                <code key={token} className="rounded-lg bg-white px-2 py-1 font-mono text-[11px] text-slate-700 ring-1 ring-slate-200">
-                  {token}
-                </code>
-              ))}
-            </div>
+          <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-600">
+            <span className="font-semibold text-slate-700">Biến tự động:</span>
+            {[
+              "{tenant_name}",
+              "{room_name}",
+              "{month}/{year}",
+              "{total_amount}",
+              "{payment_code}",
+              "{due_date}",
+            ].map((token) => (
+              <code
+                key={token}
+                className="rounded-md border border-slate-200 bg-white px-2 py-0.5 font-mono text-[11px] text-slate-700"
+              >
+                {token}
+              </code>
+            ))}
           </div>
         </div>
 
-        <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-5">
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+        <div className="space-y-3 rounded-xl border border-slate-200/90 bg-slate-50/40 p-4">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div>
-              <span className="text-sm font-bold text-slate-900">Xác nhận đã nhận tiền qua Zalo</span>
-              <p className="mt-1 max-w-2xl text-xs font-medium leading-5 text-slate-600">
-                Tự gửi tin nhắn sau khi SePay gạch nợ và ghi nhận tiền vào ví thành công. Webhook gửi lại sẽ không làm khách nhận trùng tin.
+              <span className="text-sm font-semibold text-[#0B1220]">2. Tự động báo khách khi đã nhận tiền</span>
+              <p className="mt-0.5 max-w-2xl text-xs leading-5 text-slate-500">
+                Tự gửi xác nhận sau khi SePay gạch nợ thành công. Webhook lặp lại không làm khách bị nhận trùng tin.
               </p>
             </div>
             <Switch
               checked={getBooleanValue("zalo_payment_received_enabled", true)}
-              onChange={() => handleChange(
-                "zalo_payment_received_enabled",
-                !getBooleanValue("zalo_payment_received_enabled", true),
-                "boolean",
-                "zalo"
-              )}
+              onChange={() =>
+                handleChange(
+                  "zalo_payment_received_enabled",
+                  !getBooleanValue("zalo_payment_received_enabled", true),
+                  "boolean",
+                  "zalo",
+                )
+              }
               ariaLabel="Tự gửi Zalo khi nhận tiền"
             />
           </div>
 
-          <label className="block space-y-2">
-            <span className="text-xs font-bold text-slate-700">Nội dung tin xác nhận thanh toán</span>
-            <textarea
-              rows={6}
-              className="input min-h-24 leading-6"
-              value={getValue("zalo_payment_received_template", DEFAULT_ZALO_PAYMENT_RECEIVED_TEMPLATE)}
-              onChange={(e) => handleChange("zalo_payment_received_template", e.target.value, "string", "zalo")}
-            />
-          </label>
-
-          <div className="flex flex-col gap-3 rounded-xl bg-slate-50 p-3 text-xs font-medium text-slate-600 sm:flex-row sm:items-start sm:justify-between">
-            <div>
-              <span className="font-bold text-slate-800">Biến tự động:</span>
-              <div className="mt-2 flex flex-wrap gap-2">
-                {["{tenant_name}", "{room_name}", "{month}/{year}", "{received_amount}", "{remaining_amount}", "{payment_status}", "{payment_code}", "{payment_date}"].map((token) => (
-                  <code key={token} className="rounded-lg bg-white px-2 py-1 font-mono text-[11px] text-slate-700 ring-1 ring-slate-200">
-                    {token}
-                  </code>
-                ))}
-              </div>
+          <div>
+            <div className="mb-1 flex items-center justify-between">
+              <Label className="mb-0">Nội dung tin xác nhận thanh toán</Label>
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                onClick={() =>
+                  handleChange(
+                    "zalo_payment_received_template",
+                    DEFAULT_ZALO_PAYMENT_RECEIVED_TEMPLATE,
+                    "string",
+                    "zalo",
+                  )
+                }
+              >
+                Khôi phục mặc định
+              </Button>
             </div>
-            <Button type="button" variant="ghost" size="sm" className="shrink-0" onClick={() => handleChange("zalo_payment_received_template", DEFAULT_ZALO_PAYMENT_RECEIVED_TEMPLATE, "string", "zalo")}>Khôi phục mẫu mặc định</Button>
+            <Textarea
+              rows={5}
+              value={getValue("zalo_payment_received_template", DEFAULT_ZALO_PAYMENT_RECEIVED_TEMPLATE)}
+              onChange={(e) =>
+                handleChange("zalo_payment_received_template", e.target.value, "string", "zalo")
+              }
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-600">
+            <span className="font-semibold text-slate-700">Biến tự động:</span>
+            {[
+              "{tenant_name}",
+              "{room_name}",
+              "{month}/{year}",
+              "{received_amount}",
+              "{remaining_amount}",
+              "{payment_status}",
+              "{payment_code}",
+              "{payment_date}",
+            ].map((token) => (
+              <code
+                key={token}
+                className="rounded-md border border-slate-200 bg-white px-2 py-0.5 font-mono text-[11px] text-slate-700"
+              >
+                {token}
+              </code>
+            ))}
           </div>
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm space-y-4">
+        <div className="space-y-3 rounded-xl border border-slate-200/90 bg-slate-50/40 p-4">
           <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
             <div>
-              <span className="text-sm font-bold text-slate-900">Nhắc nợ thủ công qua Zalo</span>
-              <p className="mt-1 text-xs font-medium leading-5 text-slate-500">
-                Khi cần, mở hóa đơn chưa thanh toán và bấm <strong>Nhắc nợ</strong>. Hệ thống dùng SĐT hiện tại của khách để tìm Zalo và gửi tin nhắn, không kèm ảnh hóa đơn.
+              <span className="text-sm font-semibold text-[#0B1220]">3. Mẫu tin nhắc nợ thủ công qua Zalo</span>
+              <p className="mt-0.5 text-xs leading-5 text-slate-500">
+                Dùng khi bấm nút <strong>Nhắc nợ</strong> trong trang chi tiết hóa đơn quá hạn.
               </p>
             </div>
-            <Button type="button" variant="ghost" size="sm" className="shrink-0" onClick={() => handleChange("zalo_reminder_template", DEFAULT_ZALO_REMINDER_TEMPLATE, "string", "zalo")}>Khôi phục mẫu mặc định</Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              className="shrink-0"
+              onClick={() =>
+                handleChange("zalo_reminder_template", DEFAULT_ZALO_REMINDER_TEMPLATE, "string", "zalo")
+              }
+            >
+              Khôi phục mặc định
+            </Button>
           </div>
 
-          <label className="block space-y-2">
-            <span className="text-xs font-bold text-slate-700">Nội dung mẫu tin nhắn nhắc nợ</span>
-            <textarea
-              rows={6}
-              className="input min-h-24 leading-6"
-              value={getValue("zalo_reminder_template", DEFAULT_ZALO_REMINDER_TEMPLATE)}
-              onChange={(e) => handleChange("zalo_reminder_template", e.target.value, "string", "zalo")}
-            />
-          </label>
-
-          <div className="rounded-xl border border-slate-100 bg-slate-50 p-3 text-xs font-medium text-slate-600">
-            <span className="font-bold text-slate-800">Tin nhắc nợ gồm:</span> tên khách, phòng, trạng thái hạn, số tiền còn lại, hạn thanh toán và mã chuyển khoản. Nếu khách đã thanh toán thì họ có hướng dẫn bỏ qua tin.
-          </div>
+          <Textarea
+            rows={5}
+            value={getValue("zalo_reminder_template", DEFAULT_ZALO_REMINDER_TEMPLATE)}
+            onChange={(e) => handleChange("zalo_reminder_template", e.target.value, "string", "zalo")}
+          />
         </div>
 
-        <div className="flex justify-end gap-3 pt-2">
+        <div className="flex justify-end pt-1">
           <Button
             variant="primary"
+            size="md"
             icon={<Save size={14} />}
             onClick={handleSave}
             disabled={saving}
             loading={saving}
-            className="bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl px-6"
           >
-            Lưu cấu hình Zalo (zca-js)
+            Lưu cấu hình Zalo
           </Button>
         </div>
       </div>

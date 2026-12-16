@@ -142,6 +142,14 @@ const addRoomAdjustmentSchema = z.object({
   note: z.string().optional(),
 });
 
+const coTenantSchema = z.object({
+  id: z.string().optional(),
+  name: z.string().optional(),
+  phone: z.string().optional(),
+  idCard: z.string().optional(),
+  relationship: z.string().optional(),
+});
+
 const addContractSchema = z.object({
   roomId: z.string().min(1),
   tenantId: z.string().min(1),
@@ -154,6 +162,7 @@ const addContractSchema = z.object({
   waterStart: z.coerce.number().nonnegative().optional(),
   occupantCount: z.coerce.number().int().positive().optional(),
   note: z.string().optional(),
+  coTenants: z.array(coTenantSchema).max(10).optional(),
   serviceIds: z.array(z.string()).optional(),
   walletId: z.string().nullable().optional(),
 });
@@ -164,6 +173,7 @@ const updateContractSchema = z.object({
   deposit: z.number().nonnegative(),
   occupantCount: z.number().int().positive().optional(),
   note: z.string().optional(),
+  coTenants: z.array(coTenantSchema).max(10).optional(),
   serviceIds: z.array(z.string()).optional(),
   tenantName: z.string().trim().min(1).optional(),
   tenantPhone: z.string().trim().optional(),
