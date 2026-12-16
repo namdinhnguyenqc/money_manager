@@ -70,8 +70,7 @@ const parseUsage = (text: string) => {
   return Number.isFinite(n) && n > 0 ? n : 0;
 };
 
-/** `recorded`: paid amount the report already holds for this month (locks the field when no single payment backs it). */
-type Line = { amount: string; usage: string; existing: UtilityBill[]; recorded: number };
+type Line = { amount: string; usage: string; existing: UtilityBill[] };
 type Entry = {
   month: number;
   year: number;
@@ -82,7 +81,6 @@ type Entry = {
   note: string;
 };
 type ChartView = "total" | UtilityKind;
-const isLocked = (line: Line) => line.existing.length > 1 || (line.existing.length === 0 && line.recorded > 0);
 
 export default function UtilitiesPage() {
   const { showToast } = useToast();
@@ -198,15 +196,11 @@ export default function UtilitiesPage() {
   const buildEntry = (month: number, y: number, source: UtilityBill[], keep?: Partial<Entry>): Entry => {
     const line = (k: UtilityKind): Line => {
       const existing = billsOf(source, k, month, y);
-      const single = existing.length === 1 ? existing[0] : null;
-      const recorded = y === year ? months.find((m) => m.month === month)?.[k].expense ?? 0 : 0;
+      const usageSum = existing.reduce((s, b) => s + (b.usage ?? 0), 0);
       return {
         existing,
-        recorded,
-        amount: existing.length
-          ? formatMoneyInput(String(Math.round(existing.reduce((s, b) => s + b.amount, 0))))
-          : recorded > 0 ? formatMoneyInput(String(Math.round(recorded))) : "",
-        usage: single?.usage ? String(single.usage).replace(".", ",") : "",
+        amount: existing.length ? formatMoneyInput(String(Math.round(existing.reduce((s, b) => s + b.amount, 0)))) : "",
+        usage: usageSum > 0 ? String(usageSum).replace(".", ",") : "",
       };
     };
     return {
@@ -264,7 +258,7 @@ export default function UtilitiesPage() {
       (document.getElementById(`amount-${missingKinds[0]}`) as HTMLInputElement | null)?.focus();
       return;
     }
-    const needsWallet = KINDS.some((k) => !isLocked(entry.lines[k]) && entry.lines[k].existing.length === 0);
+    const needsWallet = KINDS.some((k) => entry.lines[k].existing.length === 0);
     if (needsWallet && !entry.walletId) return setFormError("Chọn ví đã dùng để trả.");
 
     setSaving(true);
@@ -272,7 +266,6 @@ export default function UtilitiesPage() {
     try {
       for (const k of KINDS) {
         const line = entry.lines[k];
-        if (isLocked(line)) continue;
         const amount = parseMoney(line.amount);
         const usage = parseUsage(line.usage) || null;
         if (line.existing.length === 0) {
@@ -293,8 +286,21 @@ export default function UtilitiesPage() {
           if (Math.round(bill.amount) !== amount || (bill.usage ?? null) !== usage) {
             await updateUtilityBill(bill, { amount, usage, month: entry.month, year: entry.year });
           }
+        } else {
+          // Several payments this month: the field shows their total; the
+          // difference goes onto the latest payment so the total matches.
+          const total = Math.round(line.existing.reduce((s, b) => s + b.amount, 0));
+          const usageTotal = line.existing.reduce((s, b) => s + (b.usage ?? 0), 0);
+          const target = [...line.existing].sort((a, b) => (b.date || "").localeCompare(a.date || ""))[0];
+          const nextAmount = Math.round(target.amount) + (amount - total);
+          const nextUsage = usage === null ? target.usage ?? null : Math.max(0, (target.usage ?? 0) + (usage - usageTotal)) || null;
+          if (nextAmount <= 0) {
+            throw new Error(`Tiền ${NAME[k].toLowerCase()} tháng ${entry.month} gồm ${line.existing.length} khoản. Muốn giảm nhiều hơn vậy, hãy xóa bớt khoản ở danh sách “Khoản đã trả”.`);
+          }
+          if (nextAmount !== Math.round(target.amount) || nextUsage !== (target.usage ?? null)) {
+            await updateUtilityBill(target, { amount: nextAmount, usage: nextUsage, month: entry.month, year: entry.year });
+          }
         }
-        // Several payments in one month are edited one by one in the list below.
       }
       showToast(`Đã lưu điện nước tháng ${entry.month}/${entry.year}.`, "success");
       if (entry.year !== year) {
@@ -755,7 +761,6 @@ export default function UtilitiesPage() {
                   const f = entryMonthFigures?.[k];
                   const amount = parseMoney(line.amount);
                   const usage = parseUsage(line.usage);
-                  const locked = isLocked(line);
                   const profit = (f?.revenue ?? 0) - amount;
                   return (
                     <div key={k} className="rounded-xl border border-slate-200 p-4">
@@ -764,8 +769,8 @@ export default function UtilitiesPage() {
                           {k === "electricity" ? <Zap size={14} /> : <Droplets size={14} />}
                         </span>
                         <span className="text-sm font-semibold text-slate-900">Tiền {NAME[k].toLowerCase()}</span>
-                        <span className={`ml-auto rounded-full px-2 py-0.5 text-[11px] font-semibold ${line.existing.length || line.recorded > 0 ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"}`}>
-                          {locked ? "Đã nhập" : line.existing.length ? "Đã nhập · sửa được" : "Chưa nhập"}
+                        <span className={`ml-auto rounded-full px-2 py-0.5 text-[11px] font-semibold ${line.existing.length ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"}`}>
+                          {line.existing.length ? "Đã nhập · sửa được" : "Chưa nhập"}
                         </span>
                       </div>
                       <Label htmlFor={`amount-${k}`}>Đã trả {PAYEE[k]} <span className="text-rose-600">*</span></Label>
@@ -774,7 +779,6 @@ export default function UtilitiesPage() {
                           id={`amount-${k}`}
                           inputMode="numeric"
                           autoComplete="off"
-                          disabled={locked}
                           value={line.amount}
                           onChange={(e) => setEntry({ ...entry, lines: { ...entry.lines, [k]: { ...line, amount: formatMoneyInput(e.target.value) } } })}
                           placeholder={k === "electricity" ? "VD: 1.638.347" : "VD: 368.232"}
@@ -782,11 +786,9 @@ export default function UtilitiesPage() {
                         />
                         <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-sm text-slate-400">đ</span>
                       </div>
-                      {locked && (
+                      {line.existing.length > 1 && (
                         <p className="mt-1 text-[11px] text-slate-500">
-                          {line.existing.length > 1
-                            ? `Tháng này có ${line.existing.length} khoản — sửa từng khoản ở danh sách bên dưới.`
-                            : "Đã ghi nhận trong Sổ thu chi — sửa ở Sổ thu chi."}
+                          Tổng của {line.existing.length} khoản trong tháng. Phần thay đổi được cập nhật vào khoản trả gần nhất.
                         </p>
                       )}
                       <div className="mt-3">
@@ -795,7 +797,6 @@ export default function UtilitiesPage() {
                           id={`usage-${k}`}
                           inputMode="decimal"
                           autoComplete="off"
-                          disabled={locked}
                           value={line.usage}
                           onChange={(e) => setEntry({ ...entry, lines: { ...entry.lines, [k]: { ...line, usage: e.target.value.replace(/[^\d.,]/g, "") } } })}
                           placeholder={k === "electricity" ? "VD: 420" : "VD: 35"}
@@ -840,7 +841,7 @@ export default function UtilitiesPage() {
                 );
               })()}
 
-              {KINDS.some((k) => !isLocked(entry.lines[k]) && entry.lines[k].existing.length === 0) && (
+              {KINDS.some((k) => entry.lines[k].existing.length === 0) && (
                 <div className="mt-4 grid gap-3 sm:grid-cols-2">
                   <div>
                     <Label>Trả từ ví</Label>

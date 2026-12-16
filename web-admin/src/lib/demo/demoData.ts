@@ -942,6 +942,9 @@ export function resolveDemoPayload(pathname: string, method: string, search: URL
           { id: "ub1", utility: "electricity", month: 7, year, amount: 995000, usage: 342, date: iso(year, 7, 10), description: `Tiền điện tháng 7/${year} – EVN`, walletId: "w2", walletName: "Quỹ nhà trọ", facilityId: "f1", source: "recorded" },
           { id: "ub2", utility: "water", month: 7, year, amount: 290000, usage: 24, date: iso(year, 7, 11), description: `Tiền nước tháng 7/${year} – SAWACO`, walletId: "w2", walletName: "Quỹ nhà trọ", facilityId: "f1", source: "recorded" },
           { id: "ub3", utility: "electricity", month: 6, year, amount: 860000, usage: 288, date: iso(year, 6, 10), description: `Tiền điện tháng 6/${year} – EVN`, walletId: "w2", walletName: "Quỹ nhà trọ", facilityId: "f1", source: "matched" },
+          { id: "ub4", utility: "water", month: 6, year, amount: 255000, usage: 20, date: iso(year, 6, 11), description: `Tiền nước tháng 6/${year} – SAWACO`, walletId: "w2", walletName: "Quỹ nhà trọ", facilityId: "f1", source: "recorded" },
+          { id: "ub5", utility: "electricity", month: 5, year, amount: 810000, usage: 268, date: iso(year, 5, 10), description: `Tiền điện tháng 5/${year} – EVN`, walletId: "w2", walletName: "Quỹ nhà trọ", facilityId: "f1", source: "recorded" },
+          { id: "ub6", utility: "water", month: 5, year, amount: 240000, usage: 19, date: iso(year, 5, 11), description: `Tiền nước tháng 5/${year} – SAWACO`, walletId: "w2", walletName: "Quỹ nhà trọ", facilityId: "f1", source: "recorded" },
         ],
       },
     };
