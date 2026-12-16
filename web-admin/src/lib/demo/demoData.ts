@@ -793,6 +793,12 @@ export function resolveDemoPayload(pathname: string, method: string, search: URL
   }
   if (p === "/rental/tenants") return { data: TENANTS };
   if (p === "/bank-config") return { data: BANK_CONFIG };
+  if (p === "/bank-config/static-qr" && method === "POST") {
+    // Demo keeps the image locally as a data URL instead of uploading it.
+    const url = String(body?.fileUrl || "");
+    saveDemoSettingsList([{ key: "static_qr_image_url", value: url, type: "string", category: "payment" }]);
+    return { data: { url } };
+  }
 
   // Payment channels route handlers
   if (p === "/payment-channels") {

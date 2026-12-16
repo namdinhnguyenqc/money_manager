@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
+import { apiPost } from "@/utils/apiClient";
 import {
   Check,
   Copy,
@@ -17,6 +18,9 @@ import {
   ToggleLeft,
   ToggleRight,
   Trash2,
+  Upload,
+  ImagePlus,
+  Link2,
   Wallet,
   Webhook,
 } from "lucide-react";
@@ -110,8 +114,14 @@ export default function SepayLogsTab({
             <Webhook size={18} className="text-emerald-600" />
           </div>
           <div className="min-w-0">
-            <h2 className="text-base font-semibold tracking-tight text-slate-900">SePay, mã thanh toán và API đối soát</h2>
-            <p className="mt-0.5 max-w-2xl text-xs leading-5 text-slate-500">Quản lý tài khoản nhận tiền, webhook SePay, token xác thực và nhật ký tự động gạch nợ hóa đơn & phiếu cọc.</p>
+            <h2 className="text-base font-semibold tracking-tight text-slate-900">
+              {sepaySubTab === "sepay" ? "SePay, mã thanh toán và API đối soát" : "Thanh toán tĩnh"}
+            </h2>
+            <p className="mt-0.5 max-w-2xl text-xs leading-5 text-slate-500">
+              {sepaySubTab === "sepay"
+                ? "Quản lý tài khoản nhận tiền, webhook SePay, token xác thực và nhật ký tự động gạch nợ hóa đơn & phiếu cọc."
+                : "Khách chuyển khoản vào tài khoản hoặc quét mã QR của bạn; bạn tự xác nhận đã nhận tiền."}
+            </p>
           </div>
         </div>
         <SegmentedControl
@@ -126,21 +136,21 @@ export default function SepayLogsTab({
         />
       </div>
 
-      {sepayChannels.length === 0 && sepayEvents.length === 0 ? (
-        <div className="rounded-xl border border-[#E2E4E1] bg-[#F8F9F8] p-4">
-          <div className="text-xs font-semibold text-[#0B1220]">3 bước bật tự động gạch nợ qua SePay</div>
+      {sepaySubTab === "sepay" && (sepayChannels.length === 0 && sepayEvents.length === 0 ? (
+        <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+          <div className="text-xs font-semibold text-slate-900">3 bước bật tự động gạch nợ qua SePay</div>
           <ol className="mt-3 grid gap-2.5 sm:grid-cols-3">
             {[
               { step: "1", title: "Thêm tài khoản ngân hàng", desc: "Chọn ngân hàng, số tài khoản và ví ghi nhận doanh thu bên dưới." },
               { step: "2", title: "Dán Webhook vào SePay.vn", desc: "Sao chép đường dẫn Webhook và Token xác thực sang trang quản trị SePay." },
               { step: "3", title: "Tự động gạch nợ VietQR", desc: "Khách quét QR hóa đơn hoặc phiếu cọc, hệ thống tự đối soát và cộng vào ví." },
             ].map((item) => (
-              <li key={item.step} className="rounded-lg border border-[#E6E8E5] bg-white p-3">
+              <li key={item.step} className="rounded-lg border border-slate-200 bg-white p-3">
                 <div className="flex items-center gap-2">
                   <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-blue-50 text-[11px] font-semibold text-blue-700">
                     {item.step}
                   </span>
-                  <span className="text-xs font-semibold text-[#0B1220]">{item.title}</span>
+                  <span className="text-xs font-semibold text-slate-900">{item.title}</span>
                 </div>
                 <p className="mt-1.5 text-[11px] leading-relaxed text-slate-600">{item.desc}</p>
               </li>
@@ -161,14 +171,14 @@ export default function SepayLogsTab({
             },
           ]}
         />
-      )}
+      ))}
 
       {sepaySubTab === "sepay" && (
         <>
-          <section className="space-y-4 rounded-xl border border-[#E4E6E3] bg-[#F8F9F8] p-5">
+          <section className="space-y-4">
             <div className="flex items-center gap-2">
               <Wallet size={16} className="text-blue-600" />
-              <span className="text-sm font-semibold text-[#0B1220]">Kênh ngân hàng SePay hoạt động</span>
+              <span className="text-sm font-semibold text-slate-900">Kênh ngân hàng SePay hoạt động</span>
             </div>
 
             <div className="grid gap-3">
@@ -183,7 +193,7 @@ export default function SepayLogsTab({
                     <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
                       <div>
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-semibold text-[#0B1220] text-sm">{channel.displayName || channel.display_name}</span>
+                          <span className="font-semibold text-slate-900 text-sm">{channel.displayName || channel.display_name}</span>
                           {(channel.isDefault || channel.is_default) && <Badge variant="primary">Mặc định</Badge>}
                           {channel.provider === "sepay" && <Badge variant="success">SePay</Badge>}
                           {!channel.enabled && <Badge variant="neutral">Đã tắt</Badge>}
@@ -238,7 +248,7 @@ export default function SepayLogsTab({
               })}
             </div>
 
-            <div className="grid gap-4 p-5 bg-white border border-slate-200 rounded-xl">
+            <div className="grid gap-4 rounded-xl border border-slate-200 bg-white p-5">
               <span className="text-xs font-semibold text-slate-600">Thêm tài khoản ngân hàng đối soát SePay</span>
               <div className="grid gap-4 sm:grid-cols-2">
                 <div>
@@ -292,10 +302,10 @@ export default function SepayLogsTab({
           <section className="space-y-4 pt-6 border-t border-slate-100">
             <div className="flex items-center gap-2">
               <KeyRound size={16} className="text-slate-600" />
-              <span className="text-sm font-semibold text-[#0B1220]">Thông số kỹ thuật SePay.vn</span>
+              <span className="text-sm font-semibold text-slate-900">Thông số kỹ thuật SePay.vn</span>
             </div>
 
-            <Card className="grid gap-5 p-5 bg-slate-50/50 border border-slate-200/50 rounded-lg">
+            <Card className="grid gap-5 rounded-xl border border-slate-200 bg-white p-5">
               <div className="rounded-xl bg-blue-50/60 p-4 space-y-2">
                 <p className="text-xs font-semibold text-blue-800">Hướng dẫn cấu hình SePay của bạn</p>
                 <ol className="space-y-1.5 text-xs text-blue-700 font-medium list-decimal list-inside leading-relaxed">
@@ -406,7 +416,7 @@ export default function SepayLogsTab({
           <section className="space-y-4 pt-6 border-t border-slate-100 font-medium">
             <div className="flex items-center gap-2">
               <Info size={16} className="text-slate-600" />
-              <span className="text-sm font-semibold text-[#0B1220]">Nhật ký Webhook liên kết</span>
+              <span className="text-sm font-semibold text-slate-900">Nhật ký Webhook liên kết</span>
             </div>
 
             {sepayEventsError && (
@@ -431,7 +441,7 @@ export default function SepayLogsTab({
             ) : (
               <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
                 <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
-                  <thead className="bg-[#F8F9F8] text-xs font-semibold text-slate-600 select-none">
+                  <thead className="bg-slate-50 text-xs font-semibold text-slate-600 select-none">
                     <tr>
                       <th className="px-4 py-3">Thời gian</th>
                       <th className="px-4 py-3">Mã giao dịch / Cú pháp</th>
@@ -598,73 +608,249 @@ export default function SepayLogsTab({
       )}
 
       {sepaySubTab === "static" && (
-        <div className="space-y-6 animate-in fade-in duration-300">
-          <div className="rounded-xl border border-amber-200/80 bg-amber-50/70 p-4 space-y-1.5">
-            <p className="text-xs font-semibold text-amber-950">Thanh toán tĩnh là gì?</p>
-            <p className="text-xs font-medium leading-relaxed text-amber-900">
-              Thanh toán tĩnh cho phép khách thuê chuyển khoản qua số tài khoản ngân hàng hoặc quét mã QR cố định của bạn. Không cần tích hợp API — bạn tự kiểm tra và xác nhận thanh toán thủ công.
-            </p>
-          </div>
+        <StaticPaymentPanel getValue={getValue} handleChange={handleChange} handleSave={handleSave} saving={saving} />
+      )}
+    </div>
+  );
+}
 
-          <Card className="grid gap-5 rounded-xl border border-[#E4E6E3] bg-[#F8F9F8] p-5">
-            <div className="flex items-center gap-2">
-              <CreditCard size={16} className="text-slate-600" />
-              <span className="text-sm font-semibold text-[#0B1220]">Thông tin tài khoản ngân hàng</span>
-            </div>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div>
-                <Label className="text-slate-700 text-xs">Ngân hàng</Label>
-                <Input type="text" placeholder="Vd: Vietcombank, MB Bank, Techcombank..." value={getValue("static_bank_name", "")} onChange={(e) => handleChange("static_bank_name", e.target.value, "string", "payment")} className="mt-1.5" />
-              </div>
-              <div>
-                <Label className="text-slate-700 text-xs">Số tài khoản</Label>
-                <Input type="text" placeholder="Vd: 0123456789" value={getValue("static_bank_account_number", "")} onChange={(e) => handleChange("static_bank_account_number", e.target.value, "string", "payment")} className="mt-1.5" />
-              </div>
-              <div className="sm:col-span-2">
-                <Label className="text-slate-700 text-xs">Tên chủ tài khoản</Label>
-                <Input type="text" placeholder="Vd: NGUYEN VAN A" value={getValue("static_bank_account_name", "")} onChange={(e) => handleChange("static_bank_account_name", e.target.value, "string", "payment")} className="mt-1.5" />
-              </div>
-              <div className="sm:col-span-2">
-                <Label className="text-slate-700 text-xs">Nội dung chuyển khoản mẫu</Label>
-                <Input type="text" placeholder="Vd: [Phòng] [Họ tên] Tháng [MM/YYYY]" value={getValue("static_payment_note_template", "")} onChange={(e) => handleChange("static_payment_note_template", e.target.value, "string", "payment")} className="mt-1.5" />
-                <p className="text-xs text-slate-500 mt-1 font-medium">Hướng dẫn nội dung CK hiển thị cho khách thuê trên hóa đơn.</p>
-              </div>
-            </div>
-          </Card>
+const QR_ACCEPT = ["image/png", "image/jpeg", "image/webp"];
+const QR_MAX_SIDE = 1000;
+const QR_MAX_BYTES = 1.8 * 1024 * 1024;
 
-          <Card className="grid gap-5 p-5 bg-slate-50/50 border border-slate-200/50 rounded-lg">
-            <div className="flex items-center gap-2">
-              <QrCode size={16} className="text-slate-600" />
-              <span className="text-xs font-semibold uppercase text-slate-700 tracking-wider">Mã QR thanh toán (tùy chọn)</span>
-            </div>
-            <div className="grid gap-4 sm:grid-cols-2 items-start">
-              <div>
-                <Label className="text-slate-700 text-xs">URL ảnh QR tĩnh</Label>
-                <Input type="text" placeholder="https://... (link ảnh QR từ ngân hàng)" value={getValue("static_qr_image_url", "")} onChange={(e) => handleChange("static_qr_image_url", e.target.value, "string", "payment")} className="mt-1.5" />
-                <p className="text-xs text-slate-500 mt-1 font-medium">Dán URL ảnh QR do ngân hàng cấp (hoặc tạo từ VietQR.io). Hiển thị trên hóa đơn PDF.</p>
-              </div>
-              {getValue("static_qr_image_url", "") && (
-                <div className="flex flex-col items-center gap-2">
-                  <span className="text-[10px] text-slate-500 font-semibold uppercase tracking-wider">Xem trước QR</span>
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={getValue("static_qr_image_url", "")}
-                    alt="QR preview"
-                    className="w-36 h-36 object-contain rounded-xl border border-slate-200 bg-white p-2 shadow-sm"
-                    onError={(e) => { (e.target as HTMLImageElement).style.display = "none"; }}
-                  />
-                </div>
-              )}
-            </div>
-          </Card>
+const readAsDataUrl = (blob: Blob) =>
+  new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(new Error("Không đọc được ảnh."));
+    reader.readAsDataURL(blob);
+  });
 
-          <div className="flex justify-end">
-            <Button variant="primary" onClick={() => handleSave()} loading={saving} icon={<Check size={13} />}>
-              Lưu cấu hình thanh toán tĩnh
-            </Button>
+/** Shrinks large photos/screenshots so the QR stays sharp but uploads fast. */
+async function prepareQrImage(file: File): Promise<string> {
+  const original = await readAsDataUrl(file);
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error("File không phải ảnh hợp lệ."));
+    el.src = original;
+  });
+  const longest = Math.max(img.naturalWidth, img.naturalHeight);
+  if (longest <= QR_MAX_SIDE && file.size <= QR_MAX_BYTES) return original;
+  const scale = Math.min(1, QR_MAX_SIDE / longest);
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(img.naturalWidth * scale);
+  canvas.height = Math.round(img.naturalHeight * scale);
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return original;
+  ctx.fillStyle = "#fff";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.imageSmoothingEnabled = false; // keep QR modules crisp
+  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+  const png = canvas.toDataURL("image/png");
+  return png.length * 0.75 <= QR_MAX_BYTES ? png : canvas.toDataURL("image/jpeg", 0.92);
+}
+
+function StaticPaymentPanel({
+  getValue,
+  handleChange,
+  handleSave,
+  saving,
+}: Pick<SepayLogsTabProps, "getValue" | "handleChange" | "handleSave" | "saving">) {
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [uploading, setUploading] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const [qrError, setQrError] = useState("");
+  const [qrNotice, setQrNotice] = useState("");
+  const [showLinkInput, setShowLinkInput] = useState(false);
+  const [brokenPreview, setBrokenPreview] = useState(false);
+  const qrUrl = String(getValue("static_qr_image_url", "") || "");
+  const hasAccount = Boolean(String(getValue("static_bank_name", "")).trim() && String(getValue("static_bank_account_number", "")).trim());
+
+  const upload = async (file?: File | null) => {
+    setQrError("");
+    setQrNotice("");
+    if (!file) return;
+    if (!QR_ACCEPT.includes(file.type)) {
+      setQrError("Chỉ nhận ảnh PNG, JPG hoặc WebP.");
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      setQrError("Ảnh quá lớn (tối đa 10MB).");
+      return;
+    }
+    setUploading(true);
+    try {
+      const fileUrl = await prepareQrImage(file);
+      const res = await apiPost<any>("/bank-config/static-qr", { fileUrl });
+      const url = res?.data?.url ?? res?.url;
+      if (!url) throw new Error("Không nhận được đường dẫn ảnh.");
+      handleChange("static_qr_image_url", url, "string", "payment");
+      setBrokenPreview(false);
+      setQrNotice("Đã tải lên và lưu mã QR.");
+    } catch (err: any) {
+      setQrError(err?.message || "Không tải được ảnh QR lên.");
+    } finally {
+      setUploading(false);
+      if (fileRef.current) fileRef.current.value = "";
+    }
+  };
+
+  const removeQr = async () => {
+    setQrError("");
+    setQrNotice("");
+    handleChange("static_qr_image_url", "", "string", "payment");
+    try {
+      await apiPost<any>("/owner/settings", {
+        settings: [{ key: "static_qr_image_url", value: "", type: "string", category: "payment" }],
+      });
+      setQrNotice("Đã gỡ mã QR.");
+    } catch (err: any) {
+      setQrError(err?.message || "Không gỡ được mã QR.");
+    }
+  };
+
+  const field = (key: string, label: string, placeholder: string, extra?: string) => (
+    <div className={extra}>
+      <Label htmlFor={key} className="text-xs text-slate-700">{label}</Label>
+      <Input
+        id={key}
+        type="text"
+        placeholder={placeholder}
+        value={getValue(key, "")}
+        onChange={(e) => handleChange(key, e.target.value, "string", "payment")}
+        className={`mt-1.5 ${key === "static_bank_account_name" ? "uppercase" : ""}`}
+      />
+    </div>
+  );
+
+  return (
+    <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_360px]">
+      <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-5">
+        <div className="flex items-center gap-2">
+          <CreditCard size={16} className="text-blue-600" />
+          <span className="text-sm font-semibold text-slate-900">Tài khoản nhận tiền</span>
+        </div>
+        <div className="grid gap-4 sm:grid-cols-2">
+          {field("static_bank_name", "Ngân hàng", "Vd: Vietcombank, MB Bank, Techcombank...")}
+          {field("static_bank_account_number", "Số tài khoản", "Vd: 0123456789")}
+          {field("static_bank_account_name", "Tên chủ tài khoản", "Vd: NGUYEN VAN A", "sm:col-span-2")}
+          <div className="sm:col-span-2">
+            {field("static_payment_note_template", "Nội dung chuyển khoản mẫu", "Vd: [Phòng] [Họ tên] Tháng [MM/YYYY]")}
+            <p className="mt-1 text-xs text-slate-500">Hướng dẫn nội dung chuyển khoản hiển thị cho khách trên hóa đơn.</p>
           </div>
         </div>
-      )}
+        <div className="flex flex-col gap-3 border-t border-slate-100 pt-4 sm:flex-row sm:items-center sm:justify-between">
+          <p className="text-xs text-slate-500">Thông tin tài khoản chỉ được áp dụng sau khi bạn lưu.</p>
+          <Button variant="primary" onClick={() => handleSave()} loading={saving} icon={<Save size={14} />}>
+            Lưu tài khoản nhận tiền
+          </Button>
+        </div>
+      </section>
+
+      <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-5">
+        <div className="flex items-center gap-2">
+          <QrCode size={16} className="text-blue-600" />
+          <span className="text-sm font-semibold text-slate-900">Mã QR của bạn</span>
+          {qrUrl && !brokenPreview && <Badge variant="success" className="ml-auto">Đang dùng</Badge>}
+        </div>
+
+        <input
+          ref={fileRef}
+          type="file"
+          accept={QR_ACCEPT.join(",")}
+          className="hidden"
+          onChange={(e) => upload(e.target.files?.[0])}
+        />
+
+        {qrUrl ? (
+          <div className="space-y-3">
+            <div className="flex justify-center rounded-xl border border-slate-200 bg-slate-50 p-4">
+              {brokenPreview ? (
+                <div className="flex h-44 w-44 items-center justify-center text-center text-xs text-rose-600">
+                  Không mở được ảnh này. Hãy tải ảnh khác.
+                </div>
+              ) : (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={qrUrl}
+                  alt="Mã QR nhận tiền"
+                  className="h-44 w-44 rounded-lg bg-white object-contain p-2 shadow-sm"
+                  onError={() => setBrokenPreview(true)}
+                />
+              )}
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <Button variant="outline" size="sm" icon={<Upload size={14} />} loading={uploading} onClick={() => fileRef.current?.click()}>
+                Đổi ảnh
+              </Button>
+              <Button variant="danger-outline" size="sm" icon={<Trash2 size={14} />} disabled={uploading} onClick={removeQr}>
+                Gỡ mã QR
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <div
+            role="button"
+            tabIndex={0}
+            aria-label="Tải ảnh mã QR lên"
+            onClick={() => !uploading && fileRef.current?.click()}
+            onKeyDown={(e) => {
+              if ((e.key === "Enter" || e.key === " ") && !uploading) {
+                e.preventDefault();
+                fileRef.current?.click();
+              }
+            }}
+            onPaste={(e) => upload(Array.from(e.clipboardData.files)[0])}
+            onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
+            onDragLeave={() => setDragging(false)}
+            onDrop={(e) => { e.preventDefault(); setDragging(false); upload(e.dataTransfer.files?.[0]); }}
+            className={`flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed px-4 py-8 text-center transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+              dragging ? "border-blue-400 bg-blue-50" : "border-slate-300 bg-slate-50 hover:border-blue-300 hover:bg-blue-50/40"
+            }`}
+          >
+            {uploading ? (
+              <RefreshCw size={26} className="animate-spin text-blue-600" />
+            ) : (
+              <ImagePlus size={28} className="text-slate-400" />
+            )}
+            <div className="text-sm font-semibold text-slate-800">{uploading ? "Đang tải lên..." : "Tải ảnh QR lên"}</div>
+            <div className="text-xs text-slate-500">Bấm để chọn, kéo thả hoặc dán ảnh (Ctrl/⌘+V)</div>
+            <div className="text-[11px] text-slate-400">PNG, JPG, WebP</div>
+          </div>
+        )}
+
+        {qrError && <p role="alert" className="text-xs font-medium text-rose-600">{qrError}</p>}
+        {qrNotice && <p role="status" className="text-xs font-medium text-emerald-600">{qrNotice}</p>}
+
+        <div className="border-t border-slate-100 pt-3">
+          {showLinkInput ? (
+            <div>
+              <Label htmlFor="static_qr_image_url" className="text-xs text-slate-700">Link ảnh QR</Label>
+              <Input
+                id="static_qr_image_url"
+                type="url"
+                placeholder="https://..."
+                value={qrUrl.startsWith("data:") ? "" : qrUrl}
+                onChange={(e) => { setBrokenPreview(false); handleChange("static_qr_image_url", e.target.value.trim(), "string", "payment"); }}
+                className="mt-1.5"
+              />
+              <p className="mt-1 text-xs text-slate-500">Dán link rồi bấm “Lưu tài khoản nhận tiền”.</p>
+            </div>
+          ) : (
+            <Button variant="ghost" size="xs" icon={<Link2 size={13} />} onClick={() => setShowLinkInput(true)}>
+              Dùng link ảnh thay vì tải lên
+            </Button>
+          )}
+        </div>
+
+        <p className="rounded-lg bg-slate-50 p-3 text-[11px] leading-5 text-slate-600">
+          <Info size={12} className="mr-1 inline -mt-0.5 text-slate-400" />
+          {hasAccount
+            ? "Hóa đơn ưu tiên mã VietQR tự điền số tiền theo tài khoản bên trái; mã QR này dùng khi không tạo được VietQR."
+            : "Mã QR này hiển thị trên hóa đơn và phiếu cọc để khách quét chuyển khoản."}
+        </p>
+      </section>
     </div>
   );
 }

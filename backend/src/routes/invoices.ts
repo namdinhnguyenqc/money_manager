@@ -8,7 +8,6 @@ import type { AppEnv } from "../types.js";
 import { parseJson, toId } from "../utils/validation.js";
 import { env } from "../config/env.js";
 import { applyInvoicePayment } from "../services/invoicePayments.js";
-import { notifyOwnerPaymentReceived } from "../services/ownerPaymentNotifications.js";
 import { getTenantUserIdByInvoiceId, notifyPaymentSuccess } from "../services/notificationService.js";
 import { getTenantUserIdByContractId, notifyInvoiceCreated } from "../services/notificationService.js";
 import { readMeterNumber } from "../services/meterOcr.js";
@@ -1671,14 +1670,9 @@ invoicesRoutes.post("/:id/collect-payment", async (c) => {
   });
 
   if (paymentRes.error || !paymentRes.data) return c.json({ error: paymentRes.error || "Failed to collect payment" }, 400);
+  // The owner recorded this payment themselves (cash / manual transfer), so no
+  // "Nhận tiền" alert for them — those only come from third-party webhooks (SePay).
   if (!paymentRes.data.idempotent) {
-    await notifyOwnerPaymentReceived(
-      String(user.id),
-      invoice,
-      roomRes.data?.name || null,
-      collectAmount,
-      paymentRes.data.status,
-    );
     const tenantUserId = await getTenantUserIdByInvoiceId(invoice.id);
     if (tenantUserId) {
       await notifyPaymentSuccess(tenantUserId, invoice, collectAmount);
@@ -1750,13 +1744,7 @@ invoicesRoutes.post("/bulk-collect-payment", async (c) => {
 
     totalCollected += dueAmount;
     if (!paymentRes.data.idempotent) {
-      await notifyOwnerPaymentReceived(
-        String(user.id),
-        invoice,
-        roomMap.get(invoice.room_id) ?? null,
-        dueAmount,
-        paymentRes.data.status,
-      );
+      // Manual bulk collection: no owner alert (only third-party webhooks notify the owner).
       const tenantUserId = await getTenantUserIdByInvoiceId(invoice.id);
       if (tenantUserId) {
         await notifyPaymentSuccess(tenantUserId, invoice, dueAmount);

@@ -1526,3 +1526,33 @@ export async function recordUtilityBill(input: {
     },
   });
 }
+
+/**
+ * Changes a recorded utility payment. The Sổ thu chi transaction is updated
+ * (the wallet balance follows the new amount) and pinned to its month.
+ */
+export async function updateUtilityBill(
+  bill: UtilityBill,
+  input: { amount: number; usage?: number | null; month: number; year: number },
+) {
+  const period = `tháng ${input.month}/${input.year}`;
+  const label = bill.utility === "electricity" ? "Tiền điện" : "Tiền nước";
+  let description = bill.description || `${label} ${period}`;
+  if (bill.source === "bill") {
+    description = /tháng \d{1,2}\/\d{4}/.test(description)
+      ? description.replace(/tháng \d{1,2}\/\d{4}/, period)
+      : `${label} ${period}`;
+  }
+  const res = await apiPatch<any>(`/transactions/${bill.id}`, {
+    amount: input.amount,
+    description,
+    metadata: {
+      utility: bill.utility,
+      month: input.month,
+      year: input.year,
+      usage: input.usage ?? null,
+      facilityId: bill.facilityId || null,
+    },
+  });
+  return res?.data ?? res;
+}

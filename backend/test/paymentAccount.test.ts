@@ -48,6 +48,19 @@ describe("resolvePaymentAccount", () => {
     expect(settings).toMatchObject({ source: "settings", bankId: "970422", accountNo: "444" });
   });
 
+  it("uses the QR image uploaded in Settings → Thanh toán tĩnh", async () => {
+    const qr = "https://cdn.example/payment-qr/u1/1.png";
+    const onlyQr = await resolvePaymentAccount(fakeDb({ system_settings: [
+      { user_id: "u1", key: "static_qr_image_url", value: qr },
+    ] }), "u1", null);
+    expect(onlyQr).toMatchObject({ source: "settings", staticQrUrl: qr, accountNo: "" });
+    const overOld = await resolvePaymentAccount(fakeDb({
+      bank_config: [{ user_id: "u1", bank_name: "970418", account_number: "333", account_name: "C", qr_template: "https://old/qr.png" }],
+      system_settings: [{ user_id: "u1", key: "static_qr_image_url", value: qr }],
+    }), "u1", null);
+    expect(overOld).toMatchObject({ source: "bank_config", staticQrUrl: qr });
+  });
+
   it("returns nothing (no made-up account) when nothing is configured", async () => {
     expect(await resolvePaymentAccount(fakeDb({}), "u1", null)).toBeNull();
   });

@@ -80,12 +80,13 @@ export async function resolvePaymentAccount(db: Db, userId: string, channelId?: 
       .from("system_settings")
       .select("key,value")
       .eq("user_id", userId)
-      .in("key", ["static_bank_name", "static_bank_account_number", "static_bank_account_name", "bank_qr_static_url"]),
+      .in("key", ["static_bank_name", "static_bank_account_number", "static_bank_account_name", "static_qr_image_url", "bank_qr_static_url"]),
   ]);
 
   const settings: Record<string, string> = {};
   for (const row of settingsRes?.data ?? []) settings[row.key] = String(row.value ?? "");
-  const staticQrUrl = bankRes?.data?.qr_template || settings.bank_qr_static_url || null;
+  // The QR image the owner uploads in Settings → Thanh toán tĩnh wins over older sources.
+  const staticQrUrl = clean(settings.static_qr_image_url) || clean(bankRes?.data?.qr_template) || clean(settings.bank_qr_static_url) || null;
 
   const channelAccount = fromChannel(ownRes?.data) ?? fromChannel(defaultRes?.data);
   if (channelAccount) return channelAccount;

@@ -558,7 +558,7 @@ export default function OwnerSettingsPage() {
   ).length;
 
   return (
-    <PageContainer width="default" className="pb-12">
+    <PageContainer width="wide" className="pb-12">
       <PageHeader
         title="Cài đặt hệ thống"
         description="Quản lý đối soát tự động SePay, kết nối Zalo, bảng giá dịch vụ và cấu hình vận hành."
