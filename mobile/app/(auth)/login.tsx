@@ -289,176 +289,186 @@ export default function LoginScreen() {
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
-          {/* Unified TrọCare Royal Blue Stage */}
-          <MercuryTopStage
-            bottomRadius={22}
-            paddingBottom={34}
-            left={
-              <View style={styles.brandRow}>
-                <View style={styles.logoCard}>
-                  <Image
-                    source={require('@/assets/brand/transparent/trocare-symbol-tc-transparent-256.png')}
-                    style={styles.logoImage}
-                    resizeMode="contain"
-                  />
-                </View>
-                <View style={{ flex: 1, minWidth: 0 }}>
-                  <Text style={styles.stageAppName} numberOfLines={1}>
-                    TrọCare
-                  </Text>
-                  <Text style={styles.stageTagline} numberOfLines={1}>
-                    Quản lý nhà trọ · Hóa đơn · Sổ quỹ
-                  </Text>
-                </View>
+          {/* Balanced TrọCare Royal Blue Brand Stage */}
+          <MercuryTopStage bottomRadius={28} paddingBottom={56}>
+            <View style={styles.brandHero}>
+              <View style={styles.logoCard}>
+                <Image
+                  source={require('@/assets/brand/transparent/trocare-symbol-tc-transparent-256.png')}
+                  style={styles.logoImage}
+                  resizeMode="contain"
+                />
               </View>
-            }
-          />
-
-          {/* Clean Login Card */}
-          <SafeAreaView edges={['bottom']} style={styles.bodyWrap}>
-            <View style={styles.authCard}>
-              <Text style={styles.formTitle}>Đăng nhập</Text>
-              <Text style={styles.formSubtitle}>
-                Nhập email và mật khẩu hoặc tiếp tục bằng tài khoản Google.
+              <Text style={styles.stageAppName}>TrọCare</Text>
+              <Text style={styles.stageTagline}>
+                Quản lý nhà trọ · Hóa đơn · Sổ quỹ
               </Text>
+            </View>
+          </MercuryTopStage>
 
-              {registeredNotice ? (
-                <View style={styles.successBanner}>
-                  <AppIcon name="checkmark-circle" size={18} color={colors.successDark} />
-                  <Text style={styles.successText}>
-                    Đăng ký thành công! Vui lòng đăng nhập bằng email và mật khẩu vừa tạo.
-                  </Text>
-                </View>
-              ) : null}
+          {/* Clean Login Card + Pinned Bottom Footer */}
+          <SafeAreaView edges={['bottom']} style={styles.bodyWrap}>
+            <View style={styles.topBodyGroup}>
+              <View style={styles.authCard}>
+                <Text style={styles.formTitle}>Đăng nhập</Text>
+                <Text style={styles.formSubtitle}>
+                  Nhập email và mật khẩu hoặc tiếp tục bằng Google.
+                </Text>
 
-              {formError ? (
-                <View style={styles.errorBanner} accessibilityRole="alert">
-                  <AppIcon name="alert-circle-outline" size={17} color={colors.danger} />
-                  <Text style={styles.errorText}>{formError}</Text>
-                </View>
-              ) : null}
-
-              <View style={styles.fieldsWrap}>
-                <View style={styles.fieldGroup}>
-                  <Text style={styles.fieldLabel}>Email</Text>
-                  <View
-                    style={[
-                      styles.inputShell,
-                      focusedField === 'email' && styles.inputShellFocused,
-                    ]}
-                  >
-                    <AppIcon name="mail-outline" size={18} color={colors.textMuted} />
-                    <TextInput
-                      value={email}
-                      onChangeText={(v) => {
-                        setEmail(v);
-                        if (formError) setFormError(null);
-                      }}
-                      onFocus={() => setFocusedField('email')}
-                      onBlur={() => setFocusedField(null)}
-                      placeholder="name@example.com"
-                      placeholderTextColor={colors.textMuted}
-                      keyboardType="email-address"
-                      autoCapitalize="none"
-                      autoCorrect={false}
-                      autoComplete="email"
-                      returnKeyType="next"
-                      editable={!busy}
-                      style={styles.textInput}
-                    />
+                {registeredNotice ? (
+                  <View style={styles.successBanner}>
+                    <AppIcon name="checkmark-circle" size={18} color={colors.successDark} />
+                    <Text style={styles.successText}>
+                      Đăng ký thành công! Vui lòng đăng nhập bằng email và mật khẩu vừa tạo.
+                    </Text>
                   </View>
-                </View>
+                ) : null}
 
-                <View style={styles.fieldGroup}>
-                  <View style={styles.labelRow}>
-                    <Text style={styles.fieldLabel}>Mật khẩu</Text>
-                    <Text style={styles.passwordHint}>Tối thiểu 8 ký tự</Text>
+                {formError ? (
+                  <View style={styles.errorBanner} accessibilityRole="alert">
+                    <AppIcon name="alert-circle-outline" size={17} color={colors.danger} />
+                    <Text style={styles.errorText}>{formError}</Text>
                   </View>
-                  <View
-                    style={[
-                      styles.inputShell,
-                      focusedField === 'password' && styles.inputShellFocused,
-                    ]}
-                  >
-                    <AppIcon name="lock-closed-outline" size={18} color={colors.textMuted} />
-                    <TextInput
-                      value={password}
-                      onChangeText={(v) => {
-                        setPassword(v);
-                        if (formError) setFormError(null);
-                      }}
-                      onFocus={() => setFocusedField('password')}
-                      onBlur={() => setFocusedField(null)}
-                      placeholder="Nhập mật khẩu"
-                      placeholderTextColor={colors.textMuted}
-                      secureTextEntry={!showPassword}
-                      autoCapitalize="none"
-                      autoCorrect={false}
-                      autoComplete="current-password"
-                      returnKeyType="done"
-                      onSubmitEditing={handleSubmit}
-                      editable={!busy}
-                      style={styles.textInput}
-                    />
-                    <TouchableOpacity
-                      onPress={() => setShowPassword((v) => !v)}
-                      hitSlop={10}
-                      accessibilityRole="button"
-                      accessibilityLabel={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                ) : null}
+
+                <View style={styles.fieldsWrap}>
+                  <View style={styles.fieldGroup}>
+                    <Text style={styles.fieldLabel}>Email</Text>
+                    <View
+                      style={[
+                        styles.inputShell,
+                        focusedField === 'email' && styles.inputShellFocused,
+                      ]}
                     >
-                      <AppIcon
-                        name={showPassword ? 'eye-off-outline' : 'eye-outline'}
-                        size={18}
-                        color={colors.textMuted}
+                      <AppIcon name="mail-outline" size={18} color={colors.textMuted} />
+                      <TextInput
+                        value={email}
+                        onChangeText={(v) => {
+                          setEmail(v);
+                          if (formError) setFormError(null);
+                        }}
+                        onFocus={() => setFocusedField('email')}
+                        onBlur={() => setFocusedField(null)}
+                        placeholder="name@example.com"
+                        placeholderTextColor={colors.textMuted}
+                        keyboardType="email-address"
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        autoComplete="email"
+                        returnKeyType="next"
+                        editable={!busy}
+                        style={styles.textInput}
                       />
-                    </TouchableOpacity>
+                    </View>
+                  </View>
+
+                  <View style={styles.fieldGroup}>
+                    <View style={styles.labelRow}>
+                      <Text style={styles.fieldLabel}>Mật khẩu</Text>
+                      <Text style={styles.passwordHint}>Tối thiểu 8 ký tự</Text>
+                    </View>
+                    <View
+                      style={[
+                        styles.inputShell,
+                        focusedField === 'password' && styles.inputShellFocused,
+                      ]}
+                    >
+                      <AppIcon name="lock-closed-outline" size={18} color={colors.textMuted} />
+                      <TextInput
+                        value={password}
+                        onChangeText={(v) => {
+                          setPassword(v);
+                          if (formError) setFormError(null);
+                        }}
+                        onFocus={() => setFocusedField('password')}
+                        onBlur={() => setFocusedField(null)}
+                        placeholder="Nhập mật khẩu"
+                        placeholderTextColor={colors.textMuted}
+                        secureTextEntry={!showPassword}
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        autoComplete="current-password"
+                        returnKeyType="done"
+                        onSubmitEditing={handleSubmit}
+                        editable={!busy}
+                        style={styles.textInput}
+                      />
+                      <TouchableOpacity
+                        onPress={() => setShowPassword((v) => !v)}
+                        hitSlop={10}
+                        accessibilityRole="button"
+                        accessibilityLabel={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                      >
+                        <AppIcon
+                          name={showPassword ? 'eye-off-outline' : 'eye-outline'}
+                          size={18}
+                          color={colors.textMuted}
+                        />
+                      </TouchableOpacity>
+                    </View>
                   </View>
                 </View>
+
+                {/* Royal Blue Primary CTA */}
+                <TouchableOpacity
+                  style={[styles.primaryBtn, busy && styles.btnDisabled]}
+                  onPress={handleSubmit}
+                  activeOpacity={0.84}
+                  disabled={busy}
+                  accessibilityRole="button"
+                  accessibilityLabel="Đăng nhập"
+                >
+                  {loading ? (
+                    <ActivityIndicator size="small" color="#FFFFFF" />
+                  ) : (
+                    <Text style={styles.primaryBtnText}>Đăng nhập</Text>
+                  )}
+                </TouchableOpacity>
+
+                {/* Divider */}
+                <View style={styles.dividerRow}>
+                  <View style={styles.dividerLine} />
+                  <Text style={styles.dividerText}>hoặc</Text>
+                  <View style={styles.dividerLine} />
+                </View>
+
+                {/* Google Sign-In */}
+                <TouchableOpacity
+                  style={[styles.googleBtn, busy && styles.btnDisabled]}
+                  onPress={handleGoogleLogin}
+                  activeOpacity={0.8}
+                  disabled={busy}
+                  accessibilityRole="button"
+                  accessibilityLabel="Tiếp tục với Google"
+                >
+                  {googleLoading ? (
+                    <ActivityIndicator size="small" color={colors.textPrimary} />
+                  ) : (
+                    <>
+                      <GoogleMark size={18} />
+                      <Text style={styles.googleBtnText}>Tiếp tục với Google</Text>
+                    </>
+                  )}
+                </TouchableOpacity>
               </View>
 
-              {/* Royal Blue Primary CTA */}
-              <TouchableOpacity
-                style={[styles.primaryBtn, busy && styles.btnDisabled]}
-                onPress={handleSubmit}
-                activeOpacity={0.84}
-                disabled={busy}
-                accessibilityRole="button"
-                accessibilityLabel="Đăng nhập"
-              >
-                {loading ? (
-                  <ActivityIndicator size="small" color="#FFFFFF" />
-                ) : (
-                  <Text style={styles.primaryBtnText}>Đăng nhập</Text>
-                )}
-              </TouchableOpacity>
+              {__DEV__ ? (
+                <TouchableOpacity
+                  style={[styles.demoBtn, busy && styles.btnDisabled]}
+                  onPress={handleLocalDemoLogin}
+                  activeOpacity={0.78}
+                  disabled={busy}
+                  accessibilityRole="button"
+                  accessibilityLabel="Dùng thử với nhà trọ mẫu"
+                >
+                  <AppIcon name="sparkles-outline" size={16} color={colors.primary} />
+                  <Text style={styles.demoBtnText}>Dùng thử với nhà trọ mẫu</Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
 
-              {/* Divider */}
-              <View style={styles.dividerRow}>
-                <View style={styles.dividerLine} />
-                <Text style={styles.dividerText}>hoặc</Text>
-                <View style={styles.dividerLine} />
-              </View>
-
-              {/* Google Sign-In */}
-              <TouchableOpacity
-                style={[styles.googleBtn, busy && styles.btnDisabled]}
-                onPress={handleGoogleLogin}
-                activeOpacity={0.8}
-                disabled={busy}
-                accessibilityRole="button"
-                accessibilityLabel="Tiếp tục với Google"
-              >
-                {googleLoading ? (
-                  <ActivityIndicator size="small" color={colors.textPrimary} />
-                ) : (
-                  <>
-                    <GoogleMark size={18} />
-                    <Text style={styles.googleBtnText}>Tiếp tục với Google</Text>
-                  </>
-                )}
-              </TouchableOpacity>
-
-              {/* Link to Dedicated Register Screen */}
+            {/* Bottom-anchored Register Prompt & Legal */}
+            <View style={styles.bottomFooter}>
               <TouchableOpacity
                 style={styles.registerPromptRow}
                 onPress={() => router.push('/(auth)/register' as any)}
@@ -470,32 +480,18 @@ export default function LoginScreen() {
                 <Text style={styles.registerPromptMuted}>Chưa có tài khoản? </Text>
                 <Text style={styles.registerPromptLink}>Đăng ký ngay</Text>
               </TouchableOpacity>
-            </View>
 
-            {__DEV__ ? (
-              <TouchableOpacity
-                style={[styles.demoBtn, busy && styles.btnDisabled]}
-                onPress={handleLocalDemoLogin}
-                activeOpacity={0.78}
-                disabled={busy}
-                accessibilityRole="button"
-                accessibilityLabel="Dùng thử với nhà trọ mẫu"
-              >
-                <AppIcon name="sparkles-outline" size={16} color={colors.primary} />
-                <Text style={styles.demoBtnText}>Dùng thử với nhà trọ mẫu</Text>
-              </TouchableOpacity>
-            ) : null}
-
-            <Text style={styles.terms}>
-              Bằng việc tiếp tục, bạn đồng ý với{' '}
-              <Text style={styles.termsLink} onPress={() => openPolicyPage('/terms')}>
-                Điều khoản sử dụng
-              </Text>{' '}
-              &{' '}
-              <Text style={styles.termsLink} onPress={() => openPolicyPage('/privacy')}>
-                Chính sách bảo mật
+              <Text style={styles.terms}>
+                Bằng việc tiếp tục, bạn đồng ý với{' '}
+                <Text style={styles.termsLink} onPress={() => openPolicyPage('/terms')}>
+                  Điều khoản sử dụng
+                </Text>{' '}
+                &{' '}
+                <Text style={styles.termsLink} onPress={() => openPolicyPage('/privacy')}>
+                  Chính sách bảo mật
+                </Text>
               </Text>
-            </Text>
+            </View>
           </SafeAreaView>
         </ScrollView>
       </KeyboardAvoidingView>
@@ -515,86 +511,90 @@ const createStyles = (colors: ThemePalette, isDark: boolean) =>
     scrollContent: {
       flexGrow: 1,
     },
-    brandRow: {
-      flex: 1,
-      flexDirection: 'row',
+    brandHero: {
       alignItems: 'center',
-      gap: 12,
+      paddingTop: 18,
+      paddingBottom: 6,
     },
     logoCard: {
-      width: 44,
-      height: 44,
-      borderRadius: 13,
+      width: 58,
+      height: 58,
+      borderRadius: 16,
       backgroundColor: '#FFFFFF',
       alignItems: 'center',
       justifyContent: 'center',
-      flexShrink: 0,
     },
     logoImage: {
-      width: 28,
-      height: 28,
+      width: 36,
+      height: 36,
     },
     stageAppName: {
-      fontSize: 20,
-      lineHeight: 25,
+      marginTop: 12,
+      fontSize: 25,
+      lineHeight: 30,
       fontFamily: Typography.fontFamily.bold,
       color: '#FFFFFF',
-      letterSpacing: -0.4,
+      letterSpacing: -0.5,
     },
     stageTagline: {
-      marginTop: 2,
-      fontSize: 12.5,
-      lineHeight: 16,
-      fontFamily: Typography.fontFamily.semibold,
+      marginTop: 4,
+      fontSize: 13,
+      lineHeight: 18,
+      fontFamily: Typography.fontFamily.medium,
       color: '#CCFBF1',
     },
     bodyWrap: {
       flex: 1,
-      paddingHorizontal: 16,
-      marginTop: -20,
-      paddingBottom: 24,
-      gap: 14,
+      paddingHorizontal: 18,
+      marginTop: -28,
+      paddingBottom: 20,
+      justifyContent: 'space-between',
+      gap: 20,
+    },
+    topBodyGroup: {
+      gap: 12,
     },
     authCard: {
       backgroundColor: colors.surface,
-      borderRadius: 16,
+      borderRadius: 18,
       borderWidth: 1,
       borderColor: colors.border,
-      padding: 18,
+      paddingHorizontal: 20,
+      paddingVertical: 22,
       ...(!isDark
         ? Platform.select({
-            web: { boxShadow: '0 4px 12px rgba(7, 22, 51, 0.08)' } as any,
+            web: { boxShadow: '0 6px 18px rgba(7, 22, 51, 0.08)' } as any,
             ios: {
               shadowColor: '#071633',
-              shadowOffset: { width: 0, height: 3 },
+              shadowOffset: { width: 0, height: 4 },
               shadowOpacity: 0.08,
-              shadowRadius: 8,
+              shadowRadius: 12,
             },
             android: { elevation: 3 },
           })
         : {}),
     },
     formTitle: {
-      fontSize: 20,
-      lineHeight: 26,
+      fontSize: 21,
+      lineHeight: 27,
       fontFamily: Typography.fontFamily.bold,
       color: colors.textPrimary,
       letterSpacing: -0.35,
     },
     formSubtitle: {
       marginTop: 4,
-      fontSize: 13,
-      lineHeight: 18,
+      fontSize: 13.5,
+      lineHeight: 19,
       fontFamily: Typography.fontFamily.regular,
       color: colors.textSecondary,
     },
     successBanner: {
-      marginTop: 14,
+      marginTop: 16,
       flexDirection: 'row',
       alignItems: 'flex-start',
       gap: 8,
       paddingHorizontal: 12,
-      paddingVertical: 10,
+      paddingVertical: 11,
       borderRadius: 12,
       backgroundColor: colors.successLight,
       borderWidth: 1,
@@ -603,17 +603,17 @@ const createStyles = (colors: ThemePalette, isDark: boolean) =>
     successText: {
       flex: 1,
       fontSize: 12.5,
-      lineHeight: 17.5,
+      lineHeight: 18,
       fontFamily: Typography.fontFamily.medium,
       color: colors.successDark,
     },
     errorBanner: {
-      marginTop: 14,
+      marginTop: 16,
       flexDirection: 'row',
       alignItems: 'flex-start',
       gap: 8,
       paddingHorizontal: 12,
-      paddingVertical: 10,
+      paddingVertical: 11,
       borderRadius: 12,
       backgroundColor: colors.dangerLight,
       borderWidth: 1,
@@ -622,16 +622,16 @@ const createStyles = (colors: ThemePalette, isDark: boolean) =>
     errorText: {
       flex: 1,
       fontSize: 12.5,
-      lineHeight: 17.5,
+      lineHeight: 18,
       fontFamily: Typography.fontFamily.medium,
       color: colors.dangerDark,
     },
     fieldsWrap: {
-      marginTop: 16,
-      gap: 13,
+      marginTop: 18,
+      gap: 15,
     },
     fieldGroup: {
-      gap: 6,
+      gap: 7,
     },
     labelRow: {
       flexDirection: 'row',
@@ -639,22 +639,22 @@ const createStyles = (colors: ThemePalette, isDark: boolean) =>
       justifyContent: 'space-between',
     },
     fieldLabel: {
-      fontSize: 12.5,
+      fontSize: 13,
       fontFamily: Typography.fontFamily.semibold,
       color: colors.textPrimary,
     },
     passwordHint: {
-      fontSize: 11.5,
+      fontSize: 12,
       fontFamily: Typography.fontFamily.medium,
       color: colors.textMuted,
     },
     inputShell: {
-      height: 48,
+      height: 50,
       borderRadius: 12,
       borderWidth: 1,
       borderColor: colors.borderStrong,
       backgroundColor: colors.background,
-      paddingHorizontal: 12,
+      paddingHorizontal: 13,
       flexDirection: 'row',
       alignItems: 'center',
       gap: 10,
@@ -666,21 +666,21 @@ const createStyles = (colors: ThemePalette, isDark: boolean) =>
     textInput: {
       flex: 1,
       height: '100%',
-      fontSize: 14.5,
+      fontSize: 15,
       fontFamily: Typography.fontFamily.medium,
       color: colors.textPrimary,
       ...(Platform.OS === 'web' ? ({ outlineStyle: 'none' } as any) : {}),
     },
     primaryBtn: {
-      marginTop: 18,
-      height: 50,
+      marginTop: 20,
+      height: 52,
       borderRadius: 13,
       backgroundColor: colors.primary,
       alignItems: 'center',
       justifyContent: 'center',
     },
     primaryBtnText: {
-      fontSize: 15,
+      fontSize: 15.5,
       fontFamily: Typography.fontFamily.bold,
       color: '#FFFFFF',
     },
@@ -688,7 +688,7 @@ const createStyles = (colors: ThemePalette, isDark: boolean) =>
       flexDirection: 'row',
       alignItems: 'center',
       gap: 10,
-      marginVertical: 14,
+      marginVertical: 16,
     },
     dividerLine: {
       flex: 1,
@@ -701,7 +701,7 @@ const createStyles = (colors: ThemePalette, isDark: boolean) =>
       color: colors.textMuted,
     },
     googleBtn: {
-      height: 48,
+      height: 50,
       borderRadius: 13,
       backgroundColor: colors.surface,
       borderWidth: 1,
@@ -716,20 +716,24 @@ const createStyles = (colors: ThemePalette, isDark: boolean) =>
       fontFamily: Typography.fontFamily.semibold,
       color: colors.textPrimary,
     },
+    bottomFooter: {
+      alignItems: 'center',
+      gap: 10,
+      paddingTop: 4,
+    },
     registerPromptRow: {
-      marginTop: 16,
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',
-      paddingVertical: 4,
+      paddingVertical: 6,
     },
     registerPromptMuted: {
-      fontSize: 13.5,
+      fontSize: 14,
       fontFamily: Typography.fontFamily.regular,
       color: colors.textSecondary,
     },
     registerPromptLink: {
-      fontSize: 13.5,
+      fontSize: 14,
       fontFamily: Typography.fontFamily.bold,
       color: colors.primary,
     },

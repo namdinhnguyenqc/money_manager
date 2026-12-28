@@ -121,8 +121,8 @@ export default function RegisterScreen() {
           showsVerticalScrollIndicator={false}
         >
           <MercuryTopStage
-            bottomRadius={22}
-            paddingBottom={34}
+            bottomRadius={26}
+            paddingBottom={44}
             left={
               <View style={styles.headerLeft}>
                 <TouchableOpacity
@@ -430,17 +430,19 @@ const createStyles = (colors: ThemePalette, isDark: boolean) =>
     },
     bodyWrap: {
       flex: 1,
-      paddingHorizontal: 16,
-      marginTop: -20,
-      paddingBottom: 24,
-      gap: 14,
+      paddingHorizontal: 18,
+      marginTop: -24,
+      paddingBottom: 20,
+      justifyContent: 'space-between',
+      gap: 16,
     },
     authCard: {
       backgroundColor: colors.surface,
-      borderRadius: 16,
+      borderRadius: 18,
       borderWidth: 1,
       borderColor: colors.border,
-      padding: 18,
+      paddingHorizontal: 20,
+      paddingVertical: 22,
       ...(!isDark
         ? Platform.select({
             web: { boxShadow: '0 4px 12px rgba(7, 22, 51, 0.08)' } as any,
