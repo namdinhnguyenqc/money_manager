@@ -388,7 +388,29 @@ export default function ContractDetailScreen() {
 
         {/* Invoice History */}
         <Card style={styles.card}>
-          <Text style={styles.sectionHeader}>Lịch sử hóa đơn ({invoices.length})</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+            <Text style={styles.sectionHeader}>Lịch sử hóa đơn ({invoices.length})</Text>
+            {contract.room_id ? (
+              <TouchableOpacity
+                onPress={() =>
+                  router.push({
+                    pathname: '/room/invoices',
+                    params: {
+                      roomId: String(contract.room_id),
+                      contractId: String(contract.id),
+                      roomName: String(contract.room_name || ''),
+                      tenantName: String(contract.tenant_name || ''),
+                    },
+                  } as any)
+                }
+                activeOpacity={0.72}
+              >
+                <Text style={{ fontSize: 13, fontFamily: Typography.fontFamily.semibold, color: colors.primary }}>
+                  Tất cả HĐ phòng →
+                </Text>
+              </TouchableOpacity>
+            ) : null}
+          </View>
           {invoices.length === 0 ? (
             <Text style={styles.emptyText}>Chưa có hóa đơn nào được tạo.</Text>
           ) : (

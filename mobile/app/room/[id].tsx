@@ -35,7 +35,7 @@ import { DetailScreenSkeleton, TopLoadingBar } from '@/components/ui/Skeleton';
 import { ScreenReveal, runAfterTransition } from '@/components/ui/Motion';
 import { useAppToast } from '@/components/ui/ToastProvider';
 import { extractCoTenants } from '@/lib/coTenants';
-import { peekApiCache } from '@/lib/api';
+import { apiGet, peekApiCache } from '@/lib/api';
 import { useAppResume } from '@/lib/appLifecycle';
 import { useFacilityStore } from '@/store/facilityStore';
 import RoomManageModal from '@/components/ops/RoomManageModal';
@@ -82,13 +82,20 @@ export default function RoomDetailScreen() {
     if (room) setRevalidating(true);
     try {
       const roomData = await loadRoom(id);
-      if (roomData && roomData.contract_id) {
-        const invs = await loadInvoicesByContract(roomData.contract_id).catch(() => []);
+      if (roomData) {
+        const byRoomRes = await apiGet<any>(`/invoices?roomId=${encodeURIComponent(String(roomData.id))}`, {
+          forceRefresh: true,
+          silentError: true,
+        }).catch(() => null);
+        let invs: any[] = Array.isArray(byRoomRes?.data) ? byRoomRes.data : [];
+        if (invs.length === 0 && roomData.contract_id) {
+          invs = await loadInvoicesByContract(roomData.contract_id).catch(() => []);
+        }
         const sorted = [...invs].sort(
           (a, b) => Number(b.year) * 12 + Number(b.month) - (Number(a.year) * 12 + Number(a.month)),
         );
         setRoomInvoices(sorted);
-        if (!roomData.latest_invoice_id) {
+        if (roomData.contract_id && !roomData.latest_invoice_id && sorted.length > 0) {
           const unpaid = sorted.filter((inv) => isInvoiceUnpaid(inv));
           const outstanding = unpaid.reduce(
             (sum, inv) => sum + Math.max(0, Number(inv.total_amount || 0) - Number(inv.paid_amount || 0)),
@@ -461,14 +468,16 @@ export default function RoomDetailScreen() {
         )}
 
         {/* Inline Recent Invoices Card (so landlord inspects & collects each period right inside Room Detail) */}
-        {isOccupied && roomInvoices.length > 0 ? (
+        {roomInvoices.length > 0 || isOccupied ? (
           <Card style={styles.card}>
             <View style={styles.sectionHeaderRow}>
-              <Text style={styles.sectionHeader}>Hóa đơn gần đây ({roomInvoices.length})</Text>
+              <Text style={styles.sectionHeader}>
+                Hóa đơn phòng ({roomInvoices.length})
+              </Text>
               <TouchableOpacity
                 onPress={() =>
                   router.push({
-                    pathname: '/(tabs)/invoices',
+                    pathname: '/room/invoices',
                     params: {
                       roomId: String(room.id),
                       contractId: room.contract_id ? String(room.contract_id) : '',
@@ -481,9 +490,14 @@ export default function RoomDetailScreen() {
                 accessibilityRole="button"
                 accessibilityLabel={`Xem tất cả hóa đơn của ${room.tenant_name || room.name || 'phòng này'}`}
               >
-                <Text style={styles.viewContractLink}>Tất cả →</Text>
+                <Text style={styles.viewContractLink}>Xem tất cả →</Text>
               </TouchableOpacity>
             </View>
+            {roomInvoices.length === 0 ? (
+              <Text style={{ fontSize: 13, fontFamily: Typography.fontFamily.regular, color: colors.textMuted, paddingVertical: 6 }}>
+                Chưa có hóa đơn nào cho phòng này.
+              </Text>
+            ) : null}
             {roomInvoices.slice(0, 4).map((inv, idx) => {
               const unpaid = isInvoiceUnpaid(inv);
               const rem = Math.max(0, Number(inv.total_amount || 0) - Number(inv.paid_amount || 0));

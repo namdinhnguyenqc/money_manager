@@ -640,17 +640,17 @@ export default function InvoiceDetailScreen() {
             </TouchableOpacity>
           ) : null}
 
-          {invoice.room_id ? (
+          {(invoice.room_id || invoice.roomId) ? (
             <TouchableOpacity
               style={styles.toolPill}
               onPress={() =>
                 router.push({
-                  pathname: '/(tabs)/invoices',
+                  pathname: '/room/invoices',
                   params: {
-                    roomId: String(invoice.room_id),
-                    contractId: invoice.contract_id ? String(invoice.contract_id) : '',
-                    roomName: String(invoice.room_name || ''),
-                    tenantName: String(invoice.tenant_name || ''),
+                    roomId: String(invoice.room_id || invoice.roomId),
+                    contractId: invoice.contract_id || invoice.contractId ? String(invoice.contract_id || invoice.contractId) : '',
+                    roomName: String(invoice.room_name || invoice.roomName || ''),
+                    tenantName: String(invoice.tenant_name || invoice.tenantName || ''),
                   },
                 } as any)
               }
