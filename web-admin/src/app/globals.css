@@ -303,6 +303,16 @@ html, body { max-width: 100%; overflow-x: hidden; }
 .scrollbar-none::-webkit-scrollbar { display: none; }
 .scrollbar-none { -ms-overflow-style: none; scrollbar-width: none; }
 
+select.appearance-none {
+  -webkit-appearance: none !important;
+  -moz-appearance: none !important;
+  appearance: none !important;
+  background-image: none !important;
+}
+select.appearance-none::-ms-expand {
+  display: none;
+}
+
 /* Custom layout extension for owner workspace pages to achieve full screen width */
 .has-bottom-nav .max-w-7xl,
 .has-bottom-nav .lg\:max-w-7xl {

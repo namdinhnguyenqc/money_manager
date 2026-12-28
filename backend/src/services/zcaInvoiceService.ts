@@ -5,6 +5,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { supabaseAdmin } from "../lib/supabase.js";
+import { fetchWithTimeout } from "../lib/http.js";
 import { waitUntil } from "@vercel/functions";
 import { decryptToken, encryptToken } from "../utils/crypto.js";
 import {
@@ -1305,7 +1306,7 @@ export async function sendDepositBillViaZca(
         attachments = [imagePath];
       }
     } else if (payment.qrUrl) {
-      const qrRes = await fetch(payment.qrUrl).catch(() => null);
+      const qrRes = await fetchWithTimeout(payment.qrUrl, {}, 8000).catch(() => null);
       if (qrRes && qrRes.ok) {
         const qrBuf = Buffer.from(await qrRes.arrayBuffer());
         const qrPath = path.join(folder, `qr-coc-${depositId}.png`);

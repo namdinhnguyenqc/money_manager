@@ -20,16 +20,6 @@ Database: một project Supabase (PostgreSQL) dùng chung cho production. Chưa 
 | Cài đặt, chạy local, build APK, deploy, test, dọn dung lượng | [getting-started.md](getting-started.md) |
 | Migration database | [database.md](database.md) |
 | Danh sách endpoint (sinh tự động từ code) | [endpoints.md](endpoints.md) |
-| Hợp đồng, cọc, trả phòng | [features/contract-management.md](features/contract-management.md) |
-| Hóa đơn, thu tiền, SePay, Zalo | [features/billing-payments.md](features/billing-payments.md) |
-| Dãy trọ, phòng | [features/facility-room-management.md](features/facility-room-management.md) |
-| Ví, sổ quỹ | [features/finance-transactions.md](features/finance-transactions.md) |
-| Đăng nhập, hồ sơ, duyệt chủ trọ | [features/owner-onboarding.md](features/owner-onboarding.md) |
-| Kinh doanh hàng hóa | [features/trading-inventory.md](features/trading-inventory.md) |
-| Cổng admin | [features/admin-management.md](features/admin-management.md) |
-| Tin tức, SEO | [features/news-cms.md](features/news-cms.md) |
-
-Các trang trong `features/` được viết từ tháng 5/2026 và chưa được rà lại toàn bộ; khi lệch với code thì code đúng. Riêng mục "Trả phòng" trong `contract-management.md` là mô tả hiện hành.
 
 ## Quy tắc nghiệp vụ
 

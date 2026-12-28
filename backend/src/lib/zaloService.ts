@@ -1,4 +1,5 @@
 import { supabaseAdmin } from "./supabase.js";
+import { fetchWithTimeout } from "./http.js";
 import { encryptToken, decryptToken } from "../utils/crypto.js";
 
 // Zalo developer app config (read from env variables)
@@ -177,7 +178,7 @@ export async function refreshOATokenIfNeeded(ownerId: string): Promise<string> {
 
   // Call real Zalo OAuth token refresh endpoint
   try {
-    const response = await fetch("https://oauth.zalo.me/v2.0/oa/access_token", {
+    const response = await fetchWithTimeout("https://oauth.zalo.me/v2.0/oa/access_token", {
       method: "POST",
       headers: {
         "Content-Type": "application/x-www-form-urlencoded",
@@ -188,7 +189,7 @@ export async function refreshOATokenIfNeeded(ownerId: string): Promise<string> {
         grant_type: "refresh_token",
         refresh_token: decryptedRefresh,
       }),
-    });
+    }, 10000);
 
     const data = await response.json();
     if (data.error || !data.access_token) {
@@ -246,14 +247,14 @@ export async function sendZBSNotification(
       template_data: log.message_payload,
     };
 
-    const response = await fetch("https://openapi.zalo.me/v3.0/oa/message/template", {
+    const response = await fetchWithTimeout("https://openapi.zalo.me/v3.0/oa/message/template", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         access_token: token,
       },
       body: JSON.stringify(payload),
-    });
+    }, 10000);
 
     const data = await response.json();
 

@@ -61,6 +61,7 @@ export function Select({
   icon,
   children,
   className = "",
+  style,
   ...rest
 }: SelectProps) {
   return (
@@ -74,10 +75,18 @@ export function Select({
         <select
           className={[
             selectBase,
+            "appearance-none",
             icon ? "pl-9" : "",
             error ? "border-red-300 focus:border-red-500 focus:ring-red-500/20" : "",
             className,
           ].join(" ")}
+          style={{
+            appearance: "none",
+            WebkitAppearance: "none",
+            MozAppearance: "none",
+            backgroundImage: "none",
+            ...style,
+          }}
           {...rest}
         >
           {children}

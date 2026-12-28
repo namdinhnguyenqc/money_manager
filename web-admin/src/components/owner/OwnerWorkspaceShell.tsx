@@ -29,6 +29,7 @@ import {
   Gauge,
   PanelLeftClose,
   PanelLeftOpen,
+  History,
 } from "lucide-react";
 import { API_URL } from "@/lib/api";
 import { clearClientSession, getStoredAccessToken, getStoredSessionUser } from "@/utils/session";
@@ -94,6 +95,7 @@ const navSections: NavSection[] = [
     items: [
       { href: "/owner/settings", label: "Cài đặt hệ thống", icon: Settings },
       { href: "/owner/profile", label: "Hồ sơ chủ trọ", icon: UserCircle },
+      { href: "/owner/audit-logs", label: "Nhật ký thao tác", icon: History },
       { href: "/owner/feedback", label: "Báo cáo lỗi / Góp ý", icon: HelpCircle, permission: "feedback.view" },
     ]
   }
@@ -661,11 +663,11 @@ export default function OwnerWorkspaceShell({ children }: { children: React.Reac
 
       <div className={`flex min-w-0 flex-1 flex-col transition-all duration-200 ${isCollapsed ? "lg:pl-[72px]" : "lg:pl-[248px]"}`}>
         {/* Mobile Header: crisp white bar, clear full-size icons, blue QR chip, avatar */}
-        <header className="pwa-safe-top sticky top-0 z-20 flex h-14 items-center justify-between border-b border-slate-200/85 bg-white/95 px-3.5 backdrop-blur-md lg:hidden">
-          <div className="flex min-w-0 items-center gap-2">
+        <header className="pwa-safe-top sticky top-0 z-20 flex h-14 items-center justify-between gap-2 border-b border-slate-200/85 bg-white/95 px-3.5 backdrop-blur-md lg:hidden">
+          <Link href="/owner/dashboard" className="flex min-w-0 shrink-0 items-center gap-2">
             <Logo compact />
-          </div>
-          <div className="flex items-center gap-1.5">
+          </Link>
+          <div className="flex shrink-0 items-center gap-1">
             <Button
               type="button"
               variant="ghost"

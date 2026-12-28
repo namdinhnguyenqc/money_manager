@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import crypto from "node:crypto";
 import { z } from "zod";
 import { supabaseAdmin } from "../lib/supabase.js";
+import { fetchWithTimeout } from "../lib/http.js";
 import { requireAuth } from "../middleware/auth.js";
 import { requireCompletedProfile } from "../middleware/requireCompletedProfile.js";
 import {
@@ -185,7 +186,7 @@ zaloRoutes.get("/auth/zalo/callback", async (c) => {
 
   try {
     // Exchange code for Zalo Access Token
-    const tokenResponse = await fetch("https://oauth.zalo.me/v2.0/access_token", {
+    const tokenResponse = await fetchWithTimeout("https://oauth.zalo.me/v2.0/access_token", {
       method: "POST",
       headers: {
         "Content-Type": "application/x-www-form-urlencoded",
@@ -196,7 +197,7 @@ zaloRoutes.get("/auth/zalo/callback", async (c) => {
         code: code as string,
         grant_type: "authorization_code",
       }),
-    });
+    }, 10000);
 
     const tokenData = await tokenResponse.json();
     if (tokenData.error || !tokenData.access_token) {
@@ -208,9 +209,9 @@ zaloRoutes.get("/auth/zalo/callback", async (c) => {
     const expiresIn = Number(tokenData.expires_in || 3600);
 
     // Retrieve Zalo User Profile
-    const profileResponse = await fetch("https://graph.zalo.me/v2.0/me?fields=id,name,picture", {
+    const profileResponse = await fetchWithTimeout("https://graph.zalo.me/v2.0/me?fields=id,name,picture", {
       headers: { access_token: accessToken },
-    });
+    }, 10000);
     const profileData = await profileResponse.json();
     if (profileData.error) {
       throw new Error(profileData.message || "Failed to fetch Zalo profile");
@@ -314,7 +315,7 @@ zaloRoutes.get("/integrations/zalo-oa/callback", async (c) => {
 
   try {
     // Exchange OA Code for Access & Refresh Tokens
-    const tokenResponse = await fetch("https://oauth.zalo.me/v2.0/oa/access_token", {
+    const tokenResponse = await fetchWithTimeout("https://oauth.zalo.me/v2.0/oa/access_token", {
       method: "POST",
       headers: {
         "Content-Type": "application/x-www-form-urlencoded",
@@ -325,7 +326,7 @@ zaloRoutes.get("/integrations/zalo-oa/callback", async (c) => {
         code: code as string,
         grant_type: "authorization_code",
       }),
-    });
+    }, 10000);
 
     const tokenData = await tokenResponse.json();
     if (tokenData.error || !tokenData.access_token) {
@@ -337,9 +338,9 @@ zaloRoutes.get("/integrations/zalo-oa/callback", async (c) => {
     const expiresIn = Number(tokenData.expires_in || 3600);
 
     // Fetch OA Profile Information
-    const oaResponse = await fetch("https://openapi.zalo.me/v2.0/oa/getoa", {
+    const oaResponse = await fetchWithTimeout("https://openapi.zalo.me/v2.0/oa/getoa", {
       headers: { access_token: accessToken },
-    });
+    }, 10000);
     const oaData = await oaResponse.json();
     if (oaData.error !== 0) {
       throw new Error(oaData.message || "Failed to fetch OA Profile details");

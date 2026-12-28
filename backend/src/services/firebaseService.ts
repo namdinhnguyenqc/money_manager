@@ -1,4 +1,5 @@
 import { supabaseAdmin } from "../lib/supabase.js";
+import { fetchWithTimeout } from "../lib/http.js";
 
 // Safe dynamic loading of firebase-admin
 let firebaseAdminMessaging: any = null;
@@ -124,7 +125,7 @@ export async function sendPushNotification(
 
     if (expoTokens.length > 0) {
       try {
-        const expoResponse = await fetch("https://exp.host/--/api/v2/push/send", {
+        const expoResponse = await fetchWithTimeout("https://exp.host/--/api/v2/push/send", {
           method: "POST",
           headers: { "content-type": "application/json", accept: "application/json" },
           body: JSON.stringify(expoTokens.map((to) => ({
@@ -136,7 +137,7 @@ export async function sendPushNotification(
             channelId: "payments",
             priority: "high",
           }))),
-        });
+        }, 8000);
         if (!expoResponse.ok) throw new Error(`Expo push returned ${expoResponse.status}`);
         const payload: any = await expoResponse.json();
         const tickets = Array.isArray(payload?.data) ? payload.data : [];

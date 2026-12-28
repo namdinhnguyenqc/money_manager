@@ -16,6 +16,11 @@ const apiOrigin = (() => {
 })();
 
 export default {
+  poweredByHeader: false,
+  compress: true,
+  experimental: {
+    optimizePackageImports: ['lucide-react', '@tanstack/react-query'],
+  },
   env: {
     NEXT_PUBLIC_GOOGLE_CLIENT_ID: process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID || '1003393001588-t88qmf226231d6bhf08rld90bnt2719a.apps.googleusercontent.com',
     NEXT_PUBLIC_API_URL: safeApiUrl,
@@ -46,6 +51,24 @@ export default {
     ].join(' ');
 
     return [
+      {
+        source: '/brand/:path*',
+        headers: [
+          {
+            key: 'Cache-Control',
+            value: 'public, max-age=31536000, immutable',
+          },
+        ],
+      },
+      {
+        source: '/icons/:path*',
+        headers: [
+          {
+            key: 'Cache-Control',
+            value: 'public, max-age=31536000, immutable',
+          },
+        ],
+      },
       {
         source: '/:path*',
         headers: [
