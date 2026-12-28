@@ -23,6 +23,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import Svg, { Path } from 'react-native-svg';
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import AppIcon from '@/components/ui/AppIcon';
 import { useThemeColors, type ThemePalette } from '@/constants/Colors';
 import { useThemeStore } from '@/store/themeStore';
@@ -53,6 +54,8 @@ type FocusField = 'email' | 'password' | null;
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MIN_PASSWORD_LENGTH = 8;
+const REMEMBER_ACCOUNT_KEY = 'trocare_remember_account';
+const REMEMBERED_EMAIL_KEY = 'trocare_remembered_email';
 
 function getGoogleLoginErrorMessage(error: any): string {
   const code = String(error?.code || '').toUpperCase();
@@ -119,8 +122,39 @@ export default function LoginScreen() {
   const [googleLoading, setGoogleLoading] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [registeredNotice, setRegisteredNotice] = useState(params.registered === '1');
+  const [rememberAccount, setRememberAccount] = useState(true);
 
   const busy = loading || googleLoading;
+
+  useEffect(() => {
+    let active = true;
+    Promise.all([
+      AsyncStorage.getItem(REMEMBER_ACCOUNT_KEY).catch(() => null),
+      AsyncStorage.getItem(REMEMBERED_EMAIL_KEY).catch(() => null),
+    ]).then(([savedFlag, savedEmail]) => {
+      if (!active) return;
+      const shouldRemember = savedFlag !== '0';
+      setRememberAccount(shouldRemember);
+      if (shouldRemember && savedEmail && !params.email) {
+        setEmail(savedEmail);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [params.email]);
+
+  const toggleRememberAccount = () => {
+    if (busy) return;
+    setRememberAccount((prev) => {
+      const next = !prev;
+      void AsyncStorage.setItem(REMEMBER_ACCOUNT_KEY, next ? '1' : '0').catch(() => {});
+      if (!next) {
+        void AsyncStorage.removeItem(REMEMBERED_EMAIL_KEY).catch(() => {});
+      }
+      return next;
+    });
+  };
 
   useEffect(() => {
     if (params.email) setEmail(String(params.email));
@@ -241,6 +275,17 @@ export default function LoginScreen() {
     setLoading(true);
     try {
       const data = await loginWithPassword(trimmedEmail, password);
+      if (rememberAccount) {
+        await Promise.all([
+          AsyncStorage.setItem(REMEMBER_ACCOUNT_KEY, '1'),
+          AsyncStorage.setItem(REMEMBERED_EMAIL_KEY, trimmedEmail),
+        ]).catch(() => {});
+      } else {
+        await Promise.all([
+          AsyncStorage.setItem(REMEMBER_ACCOUNT_KEY, '0'),
+          AsyncStorage.removeItem(REMEMBERED_EMAIL_KEY),
+        ]).catch(() => {});
+      }
       navigateAfterAuth(data);
       finishLoginTimeline({ success: true, provider: 'email' });
     } catch (error: any) {
@@ -397,6 +442,24 @@ export default function LoginScreen() {
                 </View>
               </View>
             </View>
+
+            {/* Remember Account Checkbox */}
+            <TouchableOpacity
+              style={styles.rememberRow}
+              onPress={toggleRememberAccount}
+              activeOpacity={0.74}
+              disabled={busy}
+              accessibilityRole="checkbox"
+              accessibilityState={{ checked: rememberAccount }}
+              accessibilityLabel="Ghi nhớ tài khoản"
+            >
+              <View style={[styles.checkbox, rememberAccount && styles.checkboxChecked]}>
+                {rememberAccount ? (
+                  <AppIcon name="checkmark" size={13} color="#FFFFFF" weight="bold" />
+                ) : null}
+              </View>
+              <Text style={styles.rememberLabel}>Ghi nhớ tài khoản</Text>
+            </TouchableOpacity>
 
             {/* Sole Royal Blue Focal CTA */}
             <TouchableOpacity
@@ -620,8 +683,35 @@ const createStyles = (colors: ThemePalette, isDark: boolean) =>
       color: colors.textPrimary,
       ...(Platform.OS === 'web' ? ({ outlineStyle: 'none' } as any) : {}),
     },
+    rememberRow: {
+      marginTop: 14,
+      flexDirection: 'row',
+      alignItems: 'center',
+      alignSelf: 'flex-start',
+      gap: 9,
+      paddingVertical: 2,
+    },
+    checkbox: {
+      width: 20,
+      height: 20,
+      borderRadius: 6,
+      borderWidth: 1.5,
+      borderColor: colors.borderStrong,
+      backgroundColor: isDark ? colors.surface : '#FFFFFF',
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    checkboxChecked: {
+      borderColor: colors.primary,
+      backgroundColor: colors.primary,
+    },
+    rememberLabel: {
+      fontSize: 13.5,
+      fontFamily: Typography.fontFamily.medium,
+      color: colors.textSecondary,
+    },
     primaryBtn: {
-      marginTop: 22,
+      marginTop: 16,
       height: 52,
       borderRadius: 13,
       backgroundColor: colors.primary,
