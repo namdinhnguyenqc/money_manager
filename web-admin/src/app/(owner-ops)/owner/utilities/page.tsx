@@ -124,8 +124,8 @@ export default function UtilitiesPage() {
   }, []);
 
   const houseName = (id: string | null) => houses.find((h) => String(h.id) === String(id))?.name ?? "";
-  const months = Array.isArray(data?.months) ? data.months : [];
-  const bills = Array.isArray(data?.bills) ? data.bills : [];
+  const months = useMemo(() => (Array.isArray(data?.months) ? data.months : []), [data?.months]);
+  const bills = useMemo(() => (Array.isArray(data?.bills) ? data.bills : []), [data?.bills]);
 
   // Every month up to now (whole year for past years) plus any later month with figures.
   const lastMonth = year < currentYear ? 12 : year === currentYear ? currentMonth : 0;
@@ -723,25 +723,27 @@ export default function UtilitiesPage() {
                   const one = Boolean(m && (m.electricity.expense > 0 || m.water.expense > 0));
                   const future = entry.year === currentYear && mo > currentMonth;
                   return (
-                    <button
+                    <Button
                       key={mo}
                       type="button"
+                      variant={active ? "primary" : "outline"}
+                      size="md"
                       onClick={() => switchMonth(mo)}
                       aria-pressed={active}
                       aria-label={`Tháng ${mo}${m ? (both ? ", đã nhập đủ" : one ? ", nhập thiếu" : ", chưa nhập") : ""}`}
-                      className={`relative flex h-10 items-center justify-center rounded-lg border text-sm font-semibold transition ${
-                        active
-                          ? "border-blue-600 bg-blue-600 text-white"
-                          : future
-                            ? "border-slate-200 bg-white text-slate-300"
-                            : "border-slate-200 bg-white text-slate-700 hover:border-blue-300 hover:bg-blue-50"
+                      className={`relative h-10 px-0 font-semibold ${
+                        !active && future
+                          ? "!text-slate-300"
+                          : !active
+                            ? "hover:!border-blue-300 hover:!bg-blue-50"
+                            : ""
                       }`}
                     >
                       T{mo}
                       {m && !future && (
                         <span className={`absolute bottom-1 h-1.5 w-1.5 rounded-full ${both ? "bg-emerald-500" : one ? "bg-amber-400" : active ? "bg-white/70" : "bg-slate-300"}`} />
                       )}
-                    </button>
+                    </Button>
                   );
                 })}
               </div>

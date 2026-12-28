@@ -65,3 +65,6 @@ backups/
 *service-account*.json
 # Personal data (employee name lists)
 danh_sach_*
+
+# Private local MCP server (never push to main repo)
+mcp-server/

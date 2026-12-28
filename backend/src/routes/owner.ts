@@ -741,6 +741,10 @@ ownerRoutes.patch("/boarding-houses/:id", async (c) => {
     return c.json({ error: "Failed to update boarding house" }, 500);
   }
 
+  invalidateCache("/owner/boarding-houses", currentUser.id);
+  invalidateCache("/owner/dashboard-init", currentUser.id);
+  invalidateCache("/owner/dashboard-summary", currentUser.id);
+
   return c.json({
     id: data.id,
     name: data.name,
@@ -781,6 +785,10 @@ ownerRoutes.delete("/boarding-houses/:id", async (c) => {
     console.error("Error deleting boarding house:", error);
     return c.json({ error: "Failed to delete boarding house" }, 500);
   }
+
+  invalidateCache("/owner/boarding-houses", currentUser.id);
+  invalidateCache("/owner/dashboard-init", currentUser.id);
+  invalidateCache("/owner/dashboard-summary", currentUser.id);
 
   return c.json({ success: true });
 });
