@@ -152,137 +152,90 @@ export default function LoginPage() {
     );
   }
 
+  const passwordRemaining = Math.max(0, MIN_PASSWORD_LENGTH - password.length);
+
   return (
-    <main className="relative min-h-screen w-full overflow-x-hidden bg-[#F8FAFC] font-sans text-[#0F172A] p-3 sm:p-6 lg:p-10 flex items-center justify-center">
-      <div
-        className="fixed inset-0 pointer-events-none opacity-[0.35]"
-        style={{
-          backgroundImage: `radial-gradient(rgba(15, 23, 42, .08) 1px, transparent 1px)`,
-          backgroundSize: "28px 28px",
-          maskImage: "linear-gradient(to bottom, black, transparent 78%)",
-        }}
-      />
-      <div
-        className="fixed inset-0 pointer-events-none"
-        style={{
-          background: `
-            radial-gradient(circle at 8% 0%, rgba(37, 99, 235, .12), transparent 30%),
-            radial-gradient(circle at 100% 20%, rgba(6, 182, 212, .16), transparent 34%),
-            linear-gradient(135deg, #F8FAFC 0%, #F3F8FF 48%, #F8FAFC 100%)
-          `,
-        }}
-      />
-
-      <section className="relative w-full max-w-[1360px] min-h-0 grid grid-cols-1 lg:grid-cols-[1.12fr_.78fr] gap-8 items-stretch z-10">
-        {/* Left Hero Card */}
-        <aside
-          className="relative hidden lg:flex flex-col justify-between overflow-hidden rounded-[32px] p-10 text-white shadow-[0_32px_100px_rgba(15,23,42,0.24)]"
-          style={{
-            background: `
-              radial-gradient(circle at 85% 10%, rgba(6, 182, 212, .88), transparent 34%),
-              radial-gradient(circle at 65% 35%, rgba(37, 99, 235, .8), transparent 36%),
-              linear-gradient(135deg, #06152B 0%, #0B1E3B 46%, #0F172A 100%)
-            `,
-          }}
-        >
-          <div className="relative z-10 max-w-[650px]">
-            <div className="inline-flex items-center gap-2.5 px-3 py-1.5 rounded-full border border-white/16 bg-white/12 backdrop-blur-xl text-white/92 text-[10px] font-bold uppercase tracking-wider">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#22C55E]" />
-              Nền tảng quản lý phòng trọ cho chủ nhà hiện đại
-            </div>
-            <h1 className="mt-4 text-[clamp(28px,4vh,48px)] leading-[1.1] font-[800] tracking-[-0.04em]">
-              Quản lý trọ thông minh<br />Vận hành an tâm
-            </h1>
-            <p className="mt-3 max-w-[500px] text-slate-200/86 text-sm leading-relaxed font-medium">
-              TrọCare giúp chủ trọ quản lý phòng, khách thuê, thu chi và hợp đồng dễ dàng — mọi lúc, mọi nơi.
-            </p>
+    <main className="min-h-screen w-full bg-white text-[#071633] grid grid-cols-1 lg:grid-cols-[1.05fr_1fr]">
+      {/* Left Private Navy Brand Panel */}
+      <aside className="hidden lg:flex flex-col justify-between bg-[#071633] px-14 py-12 text-white">
+        <div className="flex items-center gap-3">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#0057FF] text-sm font-extrabold tracking-tight text-white">
+            TC
           </div>
+          <span className="text-lg font-bold tracking-[-0.03em] text-white">TrọCare</span>
+        </div>
 
-          <div className="relative z-10 mt-6 rounded-2xl overflow-hidden border border-white/14 bg-white/8 shadow-[0_30px_80px_rgba(0,0,0,0.22)] flex-1 min-h-0">
-            <div className="grid grid-cols-[170px_1fr] h-full bg-white text-[#0F172A]">
-              <nav className="bg-gradient-to-b from-[#071C39] to-[#0B1E3B] p-4 text-white">
-                <div className="flex items-center gap-2 mb-6 font-extrabold tracking-tight">
-                  <span className="text-lg font-extrabold tracking-[-0.04em] text-white">
-                    Trọ<span className="text-[#45A3FF]">Care</span>
-                  </span>
-                </div>
-                <div className="flex items-center gap-2 h-8 px-3 rounded-lg text-[10px] font-bold bg-[#2563EB] mb-1.5">Tổng quan</div>
-                <div className="flex items-center gap-2 h-8 px-3 rounded-lg text-[10px] font-bold text-white/60 mb-1.5">Phòng trọ</div>
-                <div className="flex items-center gap-2 h-8 px-3 rounded-lg text-[10px] font-bold text-white/60 mb-1.5">Khách thuê</div>
-                <div className="flex items-center gap-2 h-8 px-3 rounded-lg text-[10px] font-bold text-white/60 mb-1.5">Hợp đồng</div>
-              </nav>
-              <div className="p-4 bg-slate-50 flex flex-col">
-                <div className="flex items-center justify-between mb-3">
-                  <div className="text-[10px] text-slate-500 font-bold">Xin chào, <strong className="text-slate-900 ml-1">Chủ trọ</strong></div>
-                  <div className="w-6 h-6 rounded-full bg-gradient-to-br from-[#FDBA74] to-[#0F172A] border border-white" />
-                </div>
-                <div className="grid grid-cols-4 gap-2 mb-3">
-                  {[
-                    { l: "Phòng", v: "128" },
-                    { l: "Thuê", v: "96" },
-                    { l: "Trống", v: "32" },
-                    { l: "Doanh thu", v: "128M" },
-                  ].map((s, i) => (
-                    <div key={i} className="bg-white p-2.5 rounded-xl border border-slate-100 shadow-sm">
-                      <small className="block text-slate-400 text-[8px] font-bold mb-0.5 uppercase">{s.l}</small>
-                      <strong className="block text-sm font-black text-[#0F172A]">{s.v}</strong>
-                    </div>
-                  ))}
-                </div>
-                <div className="bg-white p-3 rounded-xl border border-slate-100 shadow-sm flex-1">
-                  <div className="text-[10px] font-black mb-2">Chưa thanh toán</div>
-                  <div className="space-y-1">
-                    {[1, 2, 3].map((r) => (
-                      <div key={r} className="flex justify-between py-1.5 border-b border-slate-50 text-[9px] font-bold last:border-0">
-                        <span className="text-slate-600">Nguyễn Văn A</span>
-                        <span className="text-red-500 font-black">2.8TR</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
+        <div className="max-w-[440px]">
+          <h1 className="text-[36px] leading-[1.16] font-bold tracking-[-0.03em] text-white">
+            Quản lý nhà trọ rõ ràng từng khoản thu chi.
+          </h1>
+          <p className="mt-4 text-[15px] leading-relaxed text-slate-300">
+            Theo dõi phòng, hợp đồng, hóa đơn điện nước và đối soát VietQR tập trung trên web và điện thoại.
+          </p>
 
-          <div className="relative z-10 grid grid-cols-4 gap-4 mt-6">
+          <div className="mt-10 space-y-5 border-t border-white/12 pt-8">
             {[
-              { t: "Quản lý phòng", d: "Theo dõi dễ dàng" },
-              { t: "Công nợ", d: "Tự động nhắc hạn" },
-              { t: "Báo cáo", d: "Trực quan hơn" },
-              { t: "Nhắc việc", d: "Tiện ích thông minh" },
-            ].map((f, i) => (
-              <div key={i} className="text-white/80">
-                <h3 className="text-white text-[11px] font-bold leading-tight mb-1">{f.t}</h3>
-                <p className="text-[10px] leading-snug opacity-70">{f.d}</p>
+              {
+                title: "Hóa đơn & VietQR tự đối soát",
+                desc: "Lập hóa đơn hàng loạt theo kỳ, gửi Zalo và tự động gạch nợ khi khách chuyển khoản.",
+              },
+              {
+                title: "Sổ quỹ tách biệt tiền cọc",
+                desc: "Phân tách rõ tiền cọc đang giữ với doanh thu vận hành thực tế mỗi tháng.",
+              },
+              {
+                title: "Đồng bộ Web & Mobile",
+                desc: "Chốt điện nước tại dãy trọ bằng điện thoại, xuất báo cáo tổng hợp trên máy tính.",
+              },
+            ].map((item) => (
+              <div key={item.title} className="flex items-start gap-3">
+                <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-[#16E0CC]" />
+                <div>
+                  <h3 className="text-sm font-semibold text-white">{item.title}</h3>
+                  <p className="mt-0.5 text-[13px] leading-relaxed text-slate-400">{item.desc}</p>
+                </div>
               </div>
             ))}
           </div>
-        </aside>
+        </div>
 
-        {/* Right Email & Password Auth Card */}
-        <section className="relative overflow-hidden rounded-[24px] sm:rounded-[28px] p-6 sm:p-8 md:p-10 border border-slate-200/80 bg-white shadow-[0_20px_60px_rgba(15,23,42,0.08)] flex flex-col justify-center">
-          <header className="relative flex flex-col items-center gap-3 mb-6">
+        <p className="text-xs text-slate-400">
+          © {new Date().getFullYear()} TrọCare Platform
+        </p>
+      </aside>
+
+      {/* Right Clean Auth Canvas */}
+      <section className="flex flex-col justify-between px-6 py-8 sm:px-12 lg:px-16">
+        <div className="lg:hidden">
+          <Logo />
+        </div>
+
+        <div className="mx-auto my-auto w-full max-w-[388px] py-8">
+          <div className="hidden lg:block mb-8">
             <Logo />
-            <div className="text-center">
-              <h2 className="text-[22px] sm:text-[26px] leading-tight font-extrabold tracking-[-0.03em] text-[#0F172A]">
-                {mode === "login" ? "Đăng nhập" : "Đăng ký tài khoản"}
-              </h2>
-              <p className="mt-1 text-slate-500 text-sm font-medium">
-                {mode === "login" ? "Dành cho chủ trọ quản lý trên TrọCare" : "Tạo tài khoản mới với mật khẩu từ 8 ký tự"}
-              </p>
-            </div>
-          </header>
+          </div>
 
-          {/* Mode Tabs */}
-          <div className="grid grid-cols-2 gap-1 rounded-xl border border-slate-200 bg-slate-100/80 p-1 mb-5">
+          <h2 className="text-[26px] leading-tight font-bold tracking-[-0.03em] text-[#071633]">
+            {mode === "login" ? "Đăng nhập" : "Tạo tài khoản"}
+          </h2>
+          <p className="mt-1.5 text-sm text-slate-500">
+            {mode === "login"
+              ? "Nhập email và mật khẩu để truy cập sổ quản lý trọ."
+              : "Đăng ký miễn phí cho chủ trọ · Mật khẩu từ 8 ký tự."}
+          </p>
+
+          {/* Clean Underline Tabs */}
+          <div className="mt-7 mb-6 flex gap-6 border-b border-slate-200">
             <button
               type="button"
               onClick={() => {
                 setMode("login");
                 setAuthError("");
               }}
-              className={`h-9 rounded-lg text-sm font-semibold transition ${
-                mode === "login" ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-700"
+              className={`-mb-px border-b-2 pb-2.5 text-sm font-semibold transition ${
+                mode === "login"
+                  ? "border-[#0057FF] text-[#071633]"
+                  : "border-transparent text-slate-400 hover:text-slate-600"
               }`}
             >
               Đăng nhập
@@ -293,15 +246,17 @@ export default function LoginPage() {
                 setMode("register");
                 setAuthError("");
               }}
-              className={`h-9 rounded-lg text-sm font-semibold transition ${
-                mode === "register" ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-700"
+              className={`-mb-px border-b-2 pb-2.5 text-sm font-semibold transition ${
+                mode === "register"
+                  ? "border-[#0057FF] text-[#071633]"
+                  : "border-transparent text-slate-400 hover:text-slate-600"
               }`}
             >
               Đăng ký
             </button>
           </div>
 
-          <form onSubmit={handlePasswordAuth} className="space-y-3.5">
+          <form onSubmit={handlePasswordAuth} className="space-y-4">
             {mode === "register" && (
               <div>
                 <Label htmlFor="owner-name">Họ và tên</Label>
@@ -309,7 +264,7 @@ export default function LoginPage() {
                   id="owner-name"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder="Ví dụ: Nguyễn Văn An"
+                  placeholder="Nguyễn Văn An"
                   autoComplete="name"
                   required
                 />
@@ -332,7 +287,21 @@ export default function LoginPage() {
             <div>
               <div className="flex items-center justify-between">
                 <Label htmlFor="owner-password">Mật khẩu</Label>
-                <span className="text-[11px] font-medium text-slate-500">Tối thiểu 8 ký tự</span>
+                <span
+                  className={`text-xs font-medium ${
+                    password.length === 0
+                      ? "text-slate-400"
+                      : passwordRemaining === 0
+                      ? "text-emerald-600"
+                      : "text-amber-600"
+                  }`}
+                >
+                  {password.length === 0
+                    ? "Tối thiểu 8 ký tự"
+                    : passwordRemaining === 0
+                    ? "Đủ 8 ký tự"
+                    : `Thiếu ${passwordRemaining} ký tự`}
+                </span>
               </div>
               <div className="relative">
                 <Input
@@ -372,20 +341,20 @@ export default function LoginPage() {
                     required
                   />
                 </div>
-                <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-left text-[12.5px] leading-relaxed text-slate-600">
+                <label className="flex cursor-pointer items-start gap-2.5 text-left text-xs leading-relaxed text-slate-600">
                   <input
                     type="checkbox"
                     checked={agreed}
                     onChange={(e) => setAgreed(e.target.checked)}
-                    className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer rounded accent-[#2563EB]"
+                    className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer rounded accent-[#071633]"
                   />
                   <span>
                     Tôi đồng ý với{" "}
-                    <a href="/terms" target="_blank" rel="noopener noreferrer" className="font-semibold text-[#2563EB] hover:underline">
+                    <a href="/terms" target="_blank" rel="noopener noreferrer" className="font-semibold text-[#0057FF] hover:underline">
                       Điều khoản sử dụng
                     </a>{" "}
                     và{" "}
-                    <a href="/privacy" target="_blank" rel="noopener noreferrer" className="font-semibold text-[#2563EB] hover:underline">
+                    <a href="/privacy" target="_blank" rel="noopener noreferrer" className="font-semibold text-[#0057FF] hover:underline">
                       Chính sách bảo mật
                     </a>
                     .
@@ -395,12 +364,18 @@ export default function LoginPage() {
             )}
 
             {authError && (
-              <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-700">
+              <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-700">
                 {authError}
               </div>
             )}
 
-            <Button type="submit" variant="primary" size="md" className="w-full" disabled={submitting}>
+            <Button
+              type="submit"
+              variant="primary"
+              size="md"
+              className="w-full !h-11 !rounded-xl !bg-[#071633] hover:!bg-[#0D234D]"
+              disabled={submitting}
+            >
               {submitting ? (
                 <span className="inline-flex items-center gap-2">
                   <Loader2 size={16} className="animate-spin" />
@@ -417,13 +392,13 @@ export default function LoginPage() {
           {isLocalHost && (
             <form
               onSubmit={handleLocalLogin}
-              className="mt-5 space-y-3 rounded-2xl border border-[#DFDFDB] bg-[#F8F9F8] p-4"
+              className="mt-6 space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4"
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-[#0B1220]">
-                  Đăng nhập nhanh môi trường Local (Dữ liệu mẫu)
+                <span className="text-xs font-semibold text-[#071633]">
+                  Môi trường Local (Dữ liệu mẫu)
                 </span>
-                <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 font-mono text-[10px] font-medium text-emerald-800">
+                <span className="rounded-md bg-white px-2 py-0.5 font-mono text-[10px] font-medium text-slate-600 border border-slate-200">
                   admin / 123123
                 </span>
               </div>
@@ -452,22 +427,21 @@ export default function LoginPage() {
               </div>
               {localError && <p className="text-xs font-medium text-rose-700">{localError}</p>}
               <Button type="submit" variant="secondary" size="md" className="w-full">
-                Vào ngay với dữ liệu mẫu (3 cơ sở · 12 phòng)
+                Vào nhanh với dữ liệu mẫu
               </Button>
             </form>
           )}
+        </div>
 
-          <footer className="mt-6 text-center text-slate-500 text-[11px] font-medium">
-            © {new Date().getFullYear()} TrọCare Platform ·{" "}
-            <a href="/terms" className="text-[#2563EB] font-semibold hover:underline">
-              Điều khoản
-            </a>{" "}
-            &{" "}
-            <a href="/privacy" className="text-[#2563EB] font-semibold hover:underline">
-              Bảo mật
-            </a>
-          </footer>
-        </section>
+        <footer className="text-center text-xs text-slate-400">
+          <a href="/terms" className="font-medium text-slate-500 hover:text-[#071633] hover:underline">
+            Điều khoản sử dụng
+          </a>
+          {" · "}
+          <a href="/privacy" className="font-medium text-slate-500 hover:text-[#071633] hover:underline">
+            Chính sách bảo mật
+          </a>
+        </footer>
       </section>
     </main>
   );
