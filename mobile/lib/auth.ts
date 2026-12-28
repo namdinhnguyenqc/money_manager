@@ -164,11 +164,14 @@ export async function loginWithPassword(
  * Register a new owner account via Name + Email + Password (min 8 chars).
  * Uses POST /auth/owner-register (shared with web-admin).
  */
-export async function registerWithPassword(input: {
-  name: string;
-  email: string;
-  password: string;
-}): Promise<LoginResponse> {
+export async function registerWithPassword(
+  input: {
+    name: string;
+    email: string;
+    password: string;
+  },
+  options?: { autoSaveTokens?: boolean },
+): Promise<LoginResponse> {
   markLoginTimeline('LOGIN_API_START', { provider: 'email_register' });
   let res: any;
   try {
@@ -193,10 +196,12 @@ export async function registerWithPassword(input: {
   }
 
   const data = res?.data ?? res;
-  await Promise.all([
-    data.accessToken ? setAccessToken(data.accessToken) : Promise.resolve(),
-    data.refreshToken ? setRefreshToken(data.refreshToken) : Promise.resolve(),
-  ]);
+  if (options?.autoSaveTokens !== false) {
+    await Promise.all([
+      data.accessToken ? setAccessToken(data.accessToken) : Promise.resolve(),
+      data.refreshToken ? setRefreshToken(data.refreshToken) : Promise.resolve(),
+    ]);
+  }
   return data as LoginResponse;
 }
 

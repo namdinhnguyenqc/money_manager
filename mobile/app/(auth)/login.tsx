@@ -1,10 +1,7 @@
 /**
- * TrọCare Owner — Login & Registration Screen
- * Uses the unified TrọCare Private Navy + Royal Blue Design System
- * (`MercuryTopStage`, `SegmentedControl`, `colors.surface`, `colors.ctaBg`).
- * Supports BOTH:
- *   1. Email + Password Sign In / Sign Up (minimum 8-character password)
- *   2. Google Sign-In via @react-native-google-signin/google-signin
+ * TrọCare Owner — Login Screen
+ * Uses the unified TrọCare Royal Blue Design System (`MercuryTopStage`, `colors.primary`).
+ * Supports Email + Password Sign In AND Google Sign-In, with link to dedicated /(auth)/register screen.
  */
 
 import React, { useEffect, useMemo, useState } from 'react';
@@ -25,10 +22,9 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import Svg, { Path } from 'react-native-svg';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import AppIcon from '@/components/ui/AppIcon';
 import MercuryTopStage from '@/components/ui/MercuryTopStage';
-import SegmentedControl from '@/components/ui/SegmentedControl';
 import { useThemeColors, type ThemePalette } from '@/constants/Colors';
 import { useThemeStore } from '@/store/themeStore';
 import Typography from '@/constants/Typography';
@@ -40,7 +36,6 @@ import {
   isPendingApproval,
   loginWithGoogle,
   loginWithPassword,
-  registerWithPassword,
 } from '@/lib/auth';
 import { apiGet } from '@/lib/api';
 import { finishLoginTimeline, markLoginTimeline, resetLoginTimeline } from '@/lib/telemetry/loginTimeline';
@@ -55,8 +50,7 @@ try {
   if (__DEV__) console.warn('Google Sign-In native module not available.');
 }
 
-type AuthMode = 'login' | 'register';
-type FocusField = 'name' | 'email' | 'password' | 'confirm' | null;
+type FocusField = 'email' | 'password' | null;
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MIN_PASSWORD_LENGTH = 8;
@@ -112,24 +106,30 @@ function GoogleMark({ size = 18 }: { size?: number }) {
 
 export default function LoginScreen() {
   const router = useRouter();
+  const params = useLocalSearchParams<{ registered?: string; email?: string }>();
   const colors = useThemeColors();
   const isDark = useThemeStore((s) => s.isDark);
   const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
   const { setUser, loginDemo } = useAuthStore();
 
-  const [mode, setMode] = useState<AuthMode>('login');
-  const [name, setName] = useState('');
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(() => (params.email ? String(params.email) : ''));
   const [password, setPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [focusedField, setFocusedField] = useState<FocusField>(null);
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [registeredNotice, setRegisteredNotice] = useState(params.registered === '1');
 
   const busy = loading || googleLoading;
+
+  useEffect(() => {
+    if (params.email) setEmail(String(params.email));
+    if (params.registered === '1') {
+      setRegisteredNotice(true);
+      setFormError(null);
+    }
+  }, [params.email, params.registered]);
 
   const openPolicyPage = (path: '/terms' | '/privacy') => {
     Linking.openURL(`${Config.WEB_URL}${path}`).catch(() => {
@@ -154,14 +154,6 @@ export default function LoginScreen() {
       apiGet('/health', { auth: false, timeoutMs: 5000, silentError: true }).catch(() => null);
     }
   }, []);
-
-  const switchMode = (nextMode: AuthMode) => {
-    if (nextMode === mode || busy) return;
-    setMode(nextMode);
-    setFormError(null);
-    setConfirmPassword('');
-    setFocusedField(null);
-  };
 
   const navigateAfterAuth = (data: any) => {
     const profileCompleted = getProfileCompleted(
@@ -190,6 +182,7 @@ export default function LoginScreen() {
   const handleGoogleLogin = async () => {
     if (busy) return;
     setFormError(null);
+    setRegisteredNotice(false);
     resetLoginTimeline();
     markLoginTimeline('LOGIN_BUTTON_CLICK', { provider: 'google' });
 
@@ -232,14 +225,9 @@ export default function LoginScreen() {
   const handleSubmit = async () => {
     if (busy) return;
     setFormError(null);
+    setRegisteredNotice(false);
 
-    const trimmedName = name.trim();
     const trimmedEmail = email.trim().toLowerCase();
-
-    if (mode === 'register' && trimmedName.length < 2) {
-      setFormError('Vui lòng nhập họ và tên (tối thiểu 2 ký tự).');
-      return;
-    }
     if (!EMAIL_REGEX.test(trimmedEmail)) {
       setFormError('Vui lòng nhập địa chỉ email hợp lệ.');
       return;
@@ -248,35 +236,23 @@ export default function LoginScreen() {
       setFormError(`Mật khẩu phải có ít nhất ${MIN_PASSWORD_LENGTH} ký tự.`);
       return;
     }
-    if (mode === 'register' && password !== confirmPassword) {
-      setFormError('Mật khẩu xác nhận không khớp.');
-      return;
-    }
 
     resetLoginTimeline();
-    markLoginTimeline('LOGIN_BUTTON_CLICK', { provider: mode === 'register' ? 'email_register' : 'email' });
+    markLoginTimeline('LOGIN_BUTTON_CLICK', { provider: 'email' });
     setLoading(true);
     try {
-      const data =
-        mode === 'register'
-          ? await registerWithPassword({ name: trimmedName, email: trimmedEmail, password })
-          : await loginWithPassword(trimmedEmail, password);
+      const data = await loginWithPassword(trimmedEmail, password);
       navigateAfterAuth(data);
-      finishLoginTimeline({ success: true, provider: mode === 'register' ? 'email_register' : 'email' });
+      finishLoginTimeline({ success: true, provider: 'email' });
     } catch (error: any) {
       const msg =
         error?.code === 'NETWORK_TIMEOUT'
           ? 'Máy chủ phản hồi chậm. Vui lòng thử lại sau vài giây.'
           : error?.code === 'NETWORK_ERROR'
           ? 'Không có kết nối mạng. Kiểm tra Wi-Fi hoặc 4G và thử lại.'
-          : String(
-              error?.message ||
-                (mode === 'register'
-                  ? 'Đăng ký chưa thành công. Vui lòng thử lại.'
-                  : 'Đăng nhập thất bại. Kiểm tra lại email và mật khẩu.'),
-            );
+          : String(error?.message || 'Đăng nhập thất bại. Kiểm tra lại email và mật khẩu.');
       setFormError(msg);
-      finishLoginTimeline({ success: false, provider: mode, message: msg });
+      finishLoginTimeline({ success: false, provider: 'email', message: msg });
     } finally {
       setLoading(false);
     }
@@ -300,10 +276,6 @@ export default function LoginScreen() {
     }
   };
 
-  const passwordRemaining = Math.max(0, MIN_PASSWORD_LENGTH - password.length);
-  const passwordStrengthLevel =
-    password.length === 0 ? 0 : password.length < MIN_PASSWORD_LENGTH ? 1 : password.length >= 12 ? 3 : 2;
-
   return (
     <View style={styles.container}>
       <StatusBar style="light" />
@@ -317,7 +289,7 @@ export default function LoginScreen() {
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
-          {/* Unified TrọCare Royal Blue Stage (Matches Home, Rooms, Invoices, Settings) */}
+          {/* Unified TrọCare Royal Blue Stage */}
           <MercuryTopStage
             bottomRadius={22}
             paddingBottom={34}
@@ -342,29 +314,22 @@ export default function LoginScreen() {
             }
           />
 
-          {/* Unified Architectural Surface Card */}
+          {/* Clean Login Card */}
           <SafeAreaView edges={['bottom']} style={styles.bodyWrap}>
             <View style={styles.authCard}>
-              <SegmentedControl
-                size="sm"
-                value={mode}
-                onChange={switchMode}
-                options={[
-                  { key: 'login', label: 'Đăng nhập' },
-                  { key: 'register', label: 'Đăng ký' },
-                ]}
-              />
+              <Text style={styles.formTitle}>Đăng nhập</Text>
+              <Text style={styles.formSubtitle}>
+                Nhập email và mật khẩu hoặc tiếp tục bằng tài khoản Google.
+              </Text>
 
-              <View style={styles.headingBlock}>
-                <Text style={styles.formTitle}>
-                  {mode === 'login' ? 'Chào mừng trở lại' : 'Tạo tài khoản chủ trọ'}
-                </Text>
-                <Text style={styles.formSubtitle}>
-                  {mode === 'login'
-                    ? 'Đăng nhập bằng Email & mật khẩu hoặc tài khoản Google.'
-                    : 'Nhập thông tin bên dưới với mật khẩu từ 8 ký tự trở lên.'}
-                </Text>
-              </View>
+              {registeredNotice ? (
+                <View style={styles.successBanner}>
+                  <AppIcon name="checkmark-circle" size={18} color={colors.successDark} />
+                  <Text style={styles.successText}>
+                    Đăng ký thành công! Vui lòng đăng nhập bằng email và mật khẩu vừa tạo.
+                  </Text>
+                </View>
+              ) : null}
 
               {formError ? (
                 <View style={styles.errorBanner} accessibilityRole="alert">
@@ -374,36 +339,6 @@ export default function LoginScreen() {
               ) : null}
 
               <View style={styles.fieldsWrap}>
-                {mode === 'register' ? (
-                  <View style={styles.fieldGroup}>
-                    <Text style={styles.fieldLabel}>Họ và tên</Text>
-                    <View
-                      style={[
-                        styles.inputShell,
-                        focusedField === 'name' && styles.inputShellFocused,
-                      ]}
-                    >
-                      <AppIcon name="person-outline" size={18} color={colors.textMuted} />
-                      <TextInput
-                        value={name}
-                        onChangeText={(v) => {
-                          setName(v);
-                          if (formError) setFormError(null);
-                        }}
-                        onFocus={() => setFocusedField('name')}
-                        onBlur={() => setFocusedField(null)}
-                        placeholder="Nguyễn Văn An"
-                        placeholderTextColor={colors.textMuted}
-                        autoCapitalize="words"
-                        autoComplete="name"
-                        returnKeyType="next"
-                        editable={!busy}
-                        style={styles.textInput}
-                      />
-                    </View>
-                  </View>
-                ) : null}
-
                 <View style={styles.fieldGroup}>
                   <Text style={styles.fieldLabel}>Email</Text>
                   <View
@@ -437,19 +372,7 @@ export default function LoginScreen() {
                 <View style={styles.fieldGroup}>
                   <View style={styles.labelRow}>
                     <Text style={styles.fieldLabel}>Mật khẩu</Text>
-                    <Text
-                      style={[
-                        styles.passwordHint,
-                        password.length > 0 &&
-                          (passwordRemaining === 0 ? styles.passwordHintOk : styles.passwordHintWarn),
-                      ]}
-                    >
-                      {password.length === 0
-                        ? 'Tối thiểu 8 ký tự'
-                        : passwordRemaining === 0
-                        ? 'Đủ 8 ký tự'
-                        : `Thiếu ${passwordRemaining} ký tự`}
-                    </Text>
+                    <Text style={styles.passwordHint}>Tối thiểu 8 ký tự</Text>
                   </View>
                   <View
                     style={[
@@ -466,14 +389,14 @@ export default function LoginScreen() {
                       }}
                       onFocus={() => setFocusedField('password')}
                       onBlur={() => setFocusedField(null)}
-                      placeholder="Nhập ít nhất 8 ký tự"
+                      placeholder="Nhập mật khẩu"
                       placeholderTextColor={colors.textMuted}
                       secureTextEntry={!showPassword}
                       autoCapitalize="none"
                       autoCorrect={false}
-                      autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
-                      returnKeyType={mode === 'register' ? 'next' : 'done'}
-                      onSubmitEditing={mode === 'login' ? handleSubmit : undefined}
+                      autoComplete="current-password"
+                      returnKeyType="done"
+                      onSubmitEditing={handleSubmit}
                       editable={!busy}
                       style={styles.textInput}
                     />
@@ -490,92 +413,22 @@ export default function LoginScreen() {
                       />
                     </TouchableOpacity>
                   </View>
-
-                  {mode === 'register' && password.length > 0 ? (
-                    <View style={styles.strengthTrack}>
-                      {[1, 2, 3].map((step) => {
-                        const active = passwordStrengthLevel >= step;
-                        const barColor =
-                          passwordStrengthLevel === 1
-                            ? colors.warning
-                            : passwordStrengthLevel === 2
-                            ? colors.primary
-                            : colors.success;
-                        return (
-                          <View
-                            key={step}
-                            style={[
-                              styles.strengthSegment,
-                              { backgroundColor: active ? barColor : colors.border },
-                            ]}
-                          />
-                        );
-                      })}
-                    </View>
-                  ) : null}
                 </View>
-
-                {mode === 'register' ? (
-                  <View style={styles.fieldGroup}>
-                    <Text style={styles.fieldLabel}>Xác nhận mật khẩu</Text>
-                    <View
-                      style={[
-                        styles.inputShell,
-                        focusedField === 'confirm' && styles.inputShellFocused,
-                      ]}
-                    >
-                      <AppIcon name="shield-checkmark-outline" size={18} color={colors.textMuted} />
-                      <TextInput
-                        value={confirmPassword}
-                        onChangeText={(v) => {
-                          setConfirmPassword(v);
-                          if (formError) setFormError(null);
-                        }}
-                        onFocus={() => setFocusedField('confirm')}
-                        onBlur={() => setFocusedField(null)}
-                        placeholder="Nhập lại mật khẩu"
-                        placeholderTextColor={colors.textMuted}
-                        secureTextEntry={!showConfirmPassword}
-                        autoCapitalize="none"
-                        autoCorrect={false}
-                        autoComplete="new-password"
-                        returnKeyType="done"
-                        onSubmitEditing={handleSubmit}
-                        editable={!busy}
-                        style={styles.textInput}
-                      />
-                      <TouchableOpacity
-                        onPress={() => setShowConfirmPassword((v) => !v)}
-                        hitSlop={10}
-                        accessibilityRole="button"
-                        accessibilityLabel={showConfirmPassword ? 'Ẩn mật khẩu xác nhận' : 'Hiện mật khẩu xác nhận'}
-                      >
-                        <AppIcon
-                          name={showConfirmPassword ? 'eye-off-outline' : 'eye-outline'}
-                          size={18}
-                          color={colors.textMuted}
-                        />
-                      </TouchableOpacity>
-                    </View>
-                  </View>
-                ) : null}
               </View>
 
-              {/* Primary CTA — Private Navy / Royal Blue */}
+              {/* Royal Blue Primary CTA */}
               <TouchableOpacity
                 style={[styles.primaryBtn, busy && styles.btnDisabled]}
                 onPress={handleSubmit}
                 activeOpacity={0.84}
                 disabled={busy}
                 accessibilityRole="button"
-                accessibilityLabel={mode === 'login' ? 'Đăng nhập' : 'Tạo tài khoản chủ trọ'}
+                accessibilityLabel="Đăng nhập"
               >
                 {loading ? (
-                  <ActivityIndicator size="small" color={colors.ctaText} />
+                  <ActivityIndicator size="small" color="#FFFFFF" />
                 ) : (
-                  <Text style={styles.primaryBtnText}>
-                    {mode === 'login' ? 'Đăng nhập' : 'Tạo tài khoản chủ trọ'}
-                  </Text>
+                  <Text style={styles.primaryBtnText}>Đăng nhập</Text>
                 )}
               </TouchableOpacity>
 
@@ -586,7 +439,7 @@ export default function LoginScreen() {
                 <View style={styles.dividerLine} />
               </View>
 
-              {/* Google Sign-In Button */}
+              {/* Google Sign-In */}
               <TouchableOpacity
                 style={[styles.googleBtn, busy && styles.btnDisabled]}
                 onPress={handleGoogleLogin}
@@ -603,6 +456,19 @@ export default function LoginScreen() {
                     <Text style={styles.googleBtnText}>Tiếp tục với Google</Text>
                   </>
                 )}
+              </TouchableOpacity>
+
+              {/* Link to Dedicated Register Screen */}
+              <TouchableOpacity
+                style={styles.registerPromptRow}
+                onPress={() => router.push('/(auth)/register' as any)}
+                disabled={busy}
+                activeOpacity={0.72}
+                accessibilityRole="button"
+                accessibilityLabel="Chưa có tài khoản? Đăng ký ngay"
+              >
+                <Text style={styles.registerPromptMuted}>Chưa có tài khoản? </Text>
+                <Text style={styles.registerPromptLink}>Đăng ký ngay</Text>
               </TouchableOpacity>
             </View>
 
@@ -708,12 +574,9 @@ const createStyles = (colors: ThemePalette, isDark: boolean) =>
           })
         : {}),
     },
-    headingBlock: {
-      marginTop: 16,
-    },
     formTitle: {
-      fontSize: 19,
-      lineHeight: 24,
+      fontSize: 20,
+      lineHeight: 26,
       fontFamily: Typography.fontFamily.bold,
       color: colors.textPrimary,
       letterSpacing: -0.35,
@@ -724,6 +587,25 @@ const createStyles = (colors: ThemePalette, isDark: boolean) =>
       lineHeight: 18,
       fontFamily: Typography.fontFamily.regular,
       color: colors.textSecondary,
+    },
+    successBanner: {
+      marginTop: 14,
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: 8,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+      borderRadius: 12,
+      backgroundColor: colors.successLight,
+      borderWidth: 1,
+      borderColor: colors.successBorder,
+    },
+    successText: {
+      flex: 1,
+      fontSize: 12.5,
+      lineHeight: 17.5,
+      fontFamily: Typography.fontFamily.medium,
+      color: colors.successDark,
     },
     errorBanner: {
       marginTop: 14,
@@ -765,13 +647,6 @@ const createStyles = (colors: ThemePalette, isDark: boolean) =>
       fontSize: 11.5,
       fontFamily: Typography.fontFamily.medium,
       color: colors.textMuted,
-      fontVariant: ['tabular-nums'],
-    },
-    passwordHintOk: {
-      color: colors.successDark,
-    },
-    passwordHintWarn: {
-      color: colors.warningDark,
     },
     inputShell: {
       height: 48,
@@ -796,28 +671,18 @@ const createStyles = (colors: ThemePalette, isDark: boolean) =>
       color: colors.textPrimary,
       ...(Platform.OS === 'web' ? ({ outlineStyle: 'none' } as any) : {}),
     },
-    strengthTrack: {
-      flexDirection: 'row',
-      gap: 5,
-      marginTop: 2,
-    },
-    strengthSegment: {
-      flex: 1,
-      height: 3,
-      borderRadius: 2,
-    },
     primaryBtn: {
       marginTop: 18,
       height: 50,
       borderRadius: 13,
-      backgroundColor: colors.ctaBg,
+      backgroundColor: colors.primary,
       alignItems: 'center',
       justifyContent: 'center',
     },
     primaryBtnText: {
       fontSize: 15,
       fontFamily: Typography.fontFamily.bold,
-      color: colors.ctaText,
+      color: '#FFFFFF',
     },
     dividerRow: {
       flexDirection: 'row',
@@ -850,6 +715,23 @@ const createStyles = (colors: ThemePalette, isDark: boolean) =>
       fontSize: 14.5,
       fontFamily: Typography.fontFamily.semibold,
       color: colors.textPrimary,
+    },
+    registerPromptRow: {
+      marginTop: 16,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingVertical: 4,
+    },
+    registerPromptMuted: {
+      fontSize: 13.5,
+      fontFamily: Typography.fontFamily.regular,
+      color: colors.textSecondary,
+    },
+    registerPromptLink: {
+      fontSize: 13.5,
+      fontFamily: Typography.fontFamily.bold,
+      color: colors.primary,
     },
     btnDisabled: {
       opacity: 0.62,
