@@ -1,4 +1,4 @@
-﻿import React, { useState } from 'react';
+﻿import React, { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -14,9 +14,9 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
+import AppIcon from '@/components/ui/AppIcon';
 import * as ImagePicker from 'expo-image-picker';
-import Colors from '@/constants/Colors';
+import { useThemeColors, type ThemePalette } from '@/constants/Colors';
 import Typography from '@/constants/Typography';
 import { apiPost } from '@/lib/api';
 import { useAppToast } from '@/components/ui/ToastProvider';
@@ -28,6 +28,8 @@ type AttachmentPayload = {
 };
 
 export default function NewFeedbackScreen() {
+  const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const router = useRouter();
   const { showSuccess, showError } = useAppToast();
   const [title, setTitle] = useState('');
@@ -114,7 +116,7 @@ export default function NewFeedbackScreen() {
     <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
       <View style={styles.header}>
         <TouchableOpacity style={styles.backButton} hitSlop={12} onPress={() => router.back()}>
-          <Ionicons name="chevron-back" size={24} color={Colors.textPrimary} />
+          <AppIcon name="chevron-back" size={24} color={colors.textPrimary} />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Tạo báo cáo lỗi mới</Text>
         <View style={{ width: 44 }} />
@@ -127,6 +129,7 @@ export default function NewFeedbackScreen() {
           <TextInput
             style={styles.textInput}
             placeholder="Ví dụ: Lỗi lưu hóa đơn"
+            placeholderTextColor={colors.textMuted}
             value={title}
             onChangeText={setTitle}
             maxLength={100}
@@ -184,14 +187,14 @@ export default function NewFeedbackScreen() {
             {(['low', 'medium', 'high', 'urgent'] as const).map((p) => {
               const active = priority === p;
               const labels = { low: 'Thấp', medium: 'Vừa', high: 'Cao', urgent: 'Khẩn' };
-              const colors = { low: '#94A3B8', medium: Colors.primary, high: Colors.warning, urgent: Colors.danger };
+              const priorityColors = { low: colors.textMuted, medium: colors.primary, high: colors.warning, urgent: colors.danger };
               return (
                 <TouchableOpacity
                   key={p}
-                  style={[styles.priorityBtn, active && { borderColor: colors[p], backgroundColor: `${colors[p]}12` }]}
+                  style={[styles.priorityBtn, active && { borderColor: priorityColors[p], backgroundColor: `${priorityColors[p]}18` }]}
                   onPress={() => setPriority(p)}
                 >
-                  <Text style={[styles.priorityText, active && { color: colors[p], fontFamily: Typography.fontFamily.bold }]}>
+                  <Text style={[styles.priorityText, active && { color: priorityColors[p], fontFamily: Typography.fontFamily.bold }]}>
                     {labels[p]}
                   </Text>
                 </TouchableOpacity>
@@ -205,6 +208,7 @@ export default function NewFeedbackScreen() {
           <TextInput
             style={styles.textInput}
             placeholder="Ví dụ: Hóa đơn, Thu/Chi, Báo cáo..."
+            placeholderTextColor={colors.textMuted}
             value={relatedScreen}
             onChangeText={setRelatedScreen}
           />
@@ -215,6 +219,7 @@ export default function NewFeedbackScreen() {
           <TextInput
             style={[styles.textInput, styles.textArea]}
             placeholder="Mô tả lỗi, các bước đã thao tác, kết quả mong đợi..."
+            placeholderTextColor={colors.textMuted}
             value={description}
             onChangeText={setDescription}
             multiline
@@ -230,14 +235,14 @@ export default function NewFeedbackScreen() {
               <View key={idx} style={styles.imageWrapper}>
                 <Image source={{ uri: att.fileUrl }} style={styles.previewImage} />
                 <TouchableOpacity style={styles.removeImageBtn} onPress={() => handleRemoveImage(idx)}>
-                  <Ionicons name="close" size={14} color={Colors.textWhite} />
+                  <AppIcon name="close" size={14} color={colors.textWhite} />
                 </TouchableOpacity>
               </View>
             ))}
 
             {attachments.length < 5 && (
               <TouchableOpacity style={styles.pickImageBtn} onPress={handlePickImage} activeOpacity={0.72}>
-                <Ionicons name="camera-outline" size={24} color={Colors.textMuted} />
+                <AppIcon name="camera-outline" size={24} color={colors.textMuted} />
                 <Text style={styles.pickImageText}>Thêm ảnh</Text>
               </TouchableOpacity>
             )}
@@ -251,7 +256,7 @@ export default function NewFeedbackScreen() {
           activeOpacity={0.8}
         >
           {submitting ? (
-            <ActivityIndicator size="small" color={Colors.textWhite} />
+            <ActivityIndicator size="small" color={colors.textWhite} />
           ) : (
             <Text style={styles.submitText}>Gửi báo cáo lỗi</Text>
           )}
@@ -262,10 +267,10 @@ export default function NewFeedbackScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: ThemePalette) => StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: Colors.background,
+    backgroundColor: colors.background,
   },
   flex: { flex: 1 },
   header: {
@@ -274,9 +279,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 12,
-    backgroundColor: Colors.surface,
+    backgroundColor: colors.surface,
     borderBottomWidth: 1,
-    borderColor: Colors.border,
+    borderColor: colors.border,
   },
   backButton: {
     width: 44,
@@ -288,7 +293,7 @@ const styles = StyleSheet.create({
   headerTitle: {
     fontSize: 16,
     fontFamily: Typography.fontFamily.bold,
-    color: Colors.textPrimary,
+    color: colors.textPrimary,
   },
   scroll: {
     padding: 16,
@@ -301,18 +306,18 @@ const styles = StyleSheet.create({
   label: {
     fontSize: 13,
     fontFamily: Typography.fontFamily.semibold,
-    color: Colors.textSecondary,
+    color: colors.textSecondary,
   },
   textInput: {
     height: 48,
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: Colors.border,
-    backgroundColor: Colors.surface,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
     paddingHorizontal: 12,
     fontSize: 14,
     fontFamily: Typography.fontFamily.regular,
-    color: Colors.textPrimary,
+    color: colors.textPrimary,
   },
   textArea: {
     height: 110,
@@ -327,8 +332,8 @@ const styles = StyleSheet.create({
     height: 42,
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: Colors.border,
-    backgroundColor: Colors.surface,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
     padding: 3,
     gap: 4,
   },
@@ -339,15 +344,15 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   selectorActive: {
-    backgroundColor: Colors.primaryAlpha20,
+    backgroundColor: colors.primaryAlpha20,
   },
   selectorLabel: {
     fontSize: 12,
     fontFamily: Typography.fontFamily.semibold,
-    color: Colors.textMuted,
+    color: colors.textMuted,
   },
   selectorLabelActive: {
-    color: Colors.primary,
+    color: colors.primary,
   },
   chipsRow: {
     gap: 8,
@@ -357,23 +362,23 @@ const styles = StyleSheet.create({
     height: 34,
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: Colors.border,
-    backgroundColor: Colors.surface,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
     paddingHorizontal: 12,
     alignItems: 'center',
     justifyContent: 'center',
   },
   chipActive: {
-    borderColor: Colors.primary,
-    backgroundColor: Colors.primaryAlpha20,
+    borderColor: colors.primary,
+    backgroundColor: colors.primaryAlpha20,
   },
   chipLabel: {
     fontSize: 12,
     fontFamily: Typography.fontFamily.medium,
-    color: Colors.textSecondary,
+    color: colors.textSecondary,
   },
   chipLabelActive: {
-    color: Colors.primary,
+    color: colors.primary,
     fontFamily: Typography.fontFamily.semibold,
   },
   priorityRow: {
@@ -385,15 +390,15 @@ const styles = StyleSheet.create({
     height: 38,
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: Colors.border,
-    backgroundColor: Colors.surface,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
     alignItems: 'center',
     justifyContent: 'center',
   },
   priorityText: {
     fontSize: 12,
     fontFamily: Typography.fontFamily.medium,
-    color: Colors.textSecondary,
+    color: colors.textSecondary,
   },
   imageScroll: {
     gap: 10,
@@ -405,7 +410,7 @@ const styles = StyleSheet.create({
     height: 68,
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: Colors.border,
+    borderColor: colors.border,
     overflow: 'hidden',
   },
   previewImage: {
@@ -420,7 +425,7 @@ const styles = StyleSheet.create({
     width: 18,
     height: 18,
     borderRadius: 9,
-    backgroundColor: '#DC2626',
+    backgroundColor: colors.danger,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -430,36 +435,36 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     borderWidth: 1,
     borderStyle: 'dashed',
-    borderColor: Colors.textMuted,
+    borderColor: colors.textMuted,
     alignItems: 'center',
     justifyContent: 'center',
     gap: 4,
-    backgroundColor: Colors.surface,
+    backgroundColor: colors.surface,
   },
   pickImageText: {
     fontSize: 10,
     fontFamily: Typography.fontFamily.semibold,
-    color: Colors.textMuted,
+    color: colors.textMuted,
   },
   submitBtn: {
     height: 48,
     borderRadius: 12,
-    backgroundColor: Colors.primary,
+    backgroundColor: colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
     marginTop: 12,
-    shadowColor: Colors.primary,
+    shadowColor: colors.primary,
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.12,
     shadowRadius: 8,
     elevation: 3,
   },
   submitBtnDisabled: {
-    backgroundColor: Colors.textMuted,
+    backgroundColor: colors.textMuted,
   },
   submitText: {
     fontSize: 14,
     fontFamily: Typography.fontFamily.bold,
-    color: Colors.textWhite,
+    color: colors.textWhite,
   },
 });

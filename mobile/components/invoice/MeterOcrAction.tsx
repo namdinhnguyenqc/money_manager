@@ -1,9 +1,9 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import AppIcon from '@/components/ui/AppIcon';
 import * as ImagePicker from 'expo-image-picker';
 
-import Colors from '@/constants/Colors';
+import { useThemeColors, type ThemePalette } from '@/constants/Colors';
 import Typography from '@/constants/Typography';
 import { readMeterImages } from '@/lib/rentalOps';
 
@@ -26,6 +26,8 @@ const meterLabels = {
 } as const;
 
 export default function MeterOcrAction({ meter, previousValue, onValueSuggested, onResultAccepted, compact = false }: Props) {
+  const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const [reading, setReading] = useState(false);
   const meterLabel = meterLabels[meter];
 
@@ -133,23 +135,23 @@ export default function MeterOcrAction({ meter, previousValue, onValueSuggested,
       accessibilityLabel={`Thêm ảnh đồng hồ ${meterLabel} để nhận diện chỉ số`}
     >
       {reading ? (
-        <ActivityIndicator size="small" color={Colors.primary} />
+        <ActivityIndicator size="small" color={colors.primary} />
       ) : (
-        <Ionicons name="camera-outline" size={18} color={Colors.primary} />
+        <AppIcon name="camera-outline" size={18} color={colors.primary} />
       )}
       {!compact ? <Text style={styles.label}>{reading ? 'Đang đọc...' : 'Thêm ảnh đồng hồ'}</Text> : null}
     </TouchableOpacity>
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: ThemePalette) => StyleSheet.create({
   button: {
     minHeight: 44,
     paddingHorizontal: 12,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: Colors.border,
-    backgroundColor: Colors.surface,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -162,6 +164,6 @@ const styles = StyleSheet.create({
   label: {
     fontSize: 13,
     fontFamily: Typography.fontFamily.semibold,
-    color: Colors.primary,
+    color: colors.primary,
   },
 });

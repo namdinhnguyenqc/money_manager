@@ -1,24 +1,45 @@
 /**
- * TrọCare Mobile — Premium Button Component
- * Variants: primary, ghost, danger, success, outline
- * Shared action vocabulary for the mobile app.
+ * TrọCare Mobile — Standardized Theme-Aware Button Component (Light & Dark Mode)
  */
 
-import React from 'react';
+import React, { useRef } from 'react';
 import {
-  TouchableOpacity,
-  Text,
-  StyleSheet,
   ActivityIndicator,
-  ViewStyle,
+  Platform,
+  Pressable,
+  StyleProp,
+  StyleSheet,
+  Text,
   TextStyle,
   View,
+  ViewStyle,
 } from 'react-native';
-import Colors from '@/constants/Colors';
+import Animated, {
+  Easing,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
+import { useThemeColors } from '@/constants/Colors';
+import { useThemeStore } from '@/store/themeStore';
 import Typography from '@/constants/Typography';
 
-type ButtonVariant = 'primary' | 'ghost' | 'danger' | 'success' | 'outline';
-type ButtonSize = 'sm' | 'md' | 'lg';
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
+
+export type ButtonVariant =
+  | 'primary'
+  | 'soft-primary'
+  | 'secondary'
+  | 'outline'
+  | 'ghost'
+  | 'danger'
+  | 'danger-outline'
+  | 'danger-ghost'
+  | 'success'
+  | 'warning';
+
+export type ButtonSize = 'xs' | 'sm' | 'md' | 'lg';
 
 interface ButtonProps {
   title: string;
@@ -30,9 +51,13 @@ interface ButtonProps {
   icon?: React.ReactNode;
   iconRight?: React.ReactNode;
   fullWidth?: boolean;
-  style?: ViewStyle;
-  textStyle?: TextStyle;
+  debounceMs?: number;
+  style?: StyleProp<ViewStyle>;
+  textStyle?: StyleProp<TextStyle>;
+  accessibilityLabel?: string;
 }
+
+const SOLID_VARIANTS = new Set<ButtonVariant>(['primary', 'danger', 'success', 'warning']);
 
 export default function Button({
   title,
@@ -44,57 +69,148 @@ export default function Button({
   icon,
   iconRight,
   fullWidth = false,
+  debounceMs = 350,
   style,
   textStyle,
+  accessibilityLabel,
 }: ButtonProps) {
+  const colors = useThemeColors();
+  const isDark = useThemeStore((s) => s.isDark);
   const isDisabled = disabled || loading;
+  const reducedMotion = useReducedMotion();
+  const scale = useSharedValue(1);
+  const pressOpacity = useSharedValue(1);
+  const lastPressAt = useRef(0);
+
+  const animStyle = useAnimatedStyle(() => ({
+    opacity: isDisabled ? 0.45 : pressOpacity.value,
+    transform: [{ scale: scale.value }],
+  }));
+
+  const variantBox: Record<ButtonVariant, ViewStyle> = {
+    primary: {
+      backgroundColor: colors.ctaBg,
+      borderColor: colors.ctaBg,
+      ...(!isDark
+        ? Platform.select({
+            web: { boxShadow: '0 2px 10px rgba(82, 102, 235, 0.24)' } as any,
+            ios: {
+              shadowColor: '#5266EB',
+              shadowOffset: { width: 0, height: 2 },
+              shadowOpacity: 0.2,
+              shadowRadius: 6,
+            },
+            android: { elevation: 2 },
+          })
+        : {}),
+    },
+    'soft-primary': { backgroundColor: colors.surfaceMuted, borderColor: colors.border },
+    secondary: { backgroundColor: colors.surfaceMuted, borderColor: colors.border },
+    outline: { backgroundColor: colors.surface, borderColor: colors.borderStrong },
+    ghost: { backgroundColor: 'transparent', borderColor: 'transparent' },
+    danger: {
+      backgroundColor: colors.danger,
+      borderColor: colors.danger,
+    },
+    'danger-outline': { backgroundColor: colors.surface, borderColor: colors.dangerBorder },
+    'danger-ghost': { backgroundColor: 'transparent', borderColor: 'transparent' },
+    success: {
+      backgroundColor: colors.success,
+      borderColor: colors.success,
+    },
+    warning: {
+      backgroundColor: colors.warning,
+      borderColor: colors.warning,
+    },
+  };
+
+  const variantText: Record<ButtonVariant, TextStyle> = {
+    primary: { color: colors.ctaText },
+    'soft-primary': { color: colors.textPrimary },
+    secondary: { color: colors.textPrimary },
+    outline: { color: colors.textPrimary },
+    ghost: { color: colors.textSecondary },
+    danger: { color: colors.textWhite },
+    'danger-outline': { color: colors.danger },
+    'danger-ghost': { color: colors.danger },
+    success: { color: colors.textWhite },
+    warning: { color: colors.textWhite },
+  };
+
+  const spinnerColor =
+    variant === 'primary'
+      ? colors.ctaText
+      : SOLID_VARIANTS.has(variant)
+      ? colors.textWhite
+      : variant === 'danger-outline' || variant === 'danger-ghost'
+      ? colors.danger
+      : colors.textPrimary;
+
+  const handlePressIn = () => {
+    if (isDisabled) return;
+    pressOpacity.value = withTiming(0.88, { duration: 80, easing: Easing.out(Easing.quad) });
+    if (!reducedMotion) {
+      scale.value = withTiming(0.975, { duration: 80, easing: Easing.out(Easing.quad) });
+    }
+  };
+
+  const handlePressOut = () => {
+    pressOpacity.value = withTiming(1, { duration: 130, easing: Easing.out(Easing.cubic) });
+    if (!reducedMotion) {
+      scale.value = withTiming(1, { duration: 135, easing: Easing.out(Easing.cubic) });
+    }
+  };
+
+  const handlePress = () => {
+    if (isDisabled) return;
+    if (debounceMs > 0) {
+      const now = Date.now();
+      if (now - lastPressAt.current < debounceMs) return;
+      lastPressAt.current = now;
+    }
+    onPress();
+  };
 
   return (
-    <TouchableOpacity
-      onPress={onPress}
+    <AnimatedPressable
+      onPress={handlePress}
+      onPressIn={handlePressIn}
+      onPressOut={handlePressOut}
       disabled={isDisabled}
-      activeOpacity={0.8}
       accessibilityRole="button"
       accessibilityState={{ disabled: isDisabled, busy: loading }}
-      accessibilityLabel={title}
+      accessibilityLabel={accessibilityLabel || title}
       style={[
         styles.base,
-        styles[variant],
+        variantBox[variant],
         styles[`size_${size}`],
         fullWidth && styles.fullWidth,
         isDisabled && styles.disabled,
+        animStyle,
         style,
       ]}
     >
       {loading ? (
-        <ActivityIndicator
-          size="small"
-          color={variant === 'primary' || variant === 'danger' || variant === 'success' ? Colors.textWhite : Colors.primary}
-        />
+        <ActivityIndicator size="small" color={spinnerColor} />
       ) : (
         <View style={styles.content}>
-          {icon && <View style={styles.iconLeft}>{icon}</View>}
+          {icon ? <View>{icon}</View> : null}
           <Text
-            style={[
-              styles.text,
-              styles[`text_${variant}`],
-              styles[`textSize_${size}`],
-              textStyle,
-            ]}
+            style={[styles.text, variantText[variant], styles[`textSize_${size}`], textStyle]}
             numberOfLines={1}
           >
             {title}
           </Text>
-          {iconRight && <View style={styles.iconRight}>{iconRight}</View>}
+          {iconRight ? <View>{iconRight}</View> : null}
         </View>
       )}
-    </TouchableOpacity>
+    </AnimatedPressable>
   );
 }
 
 const styles = StyleSheet.create({
   base: {
-    borderRadius: 12,
+    borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
     flexDirection: 'row',
@@ -104,72 +220,18 @@ const styles = StyleSheet.create({
   content: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    justifyContent: 'center',
+    gap: 7,
   },
-  fullWidth: {
-    width: '100%',
-  },
-  disabled: {
-    opacity: 0.5,
-  },
-  iconLeft: {
-    marginRight: 2,
-  },
-  iconRight: {
-    marginLeft: 2,
-  },
-
-  // ── Variants ──
-  primary: {
-    backgroundColor: Colors.primary,
-    borderColor: Colors.primary,
-  },
-  ghost: {
-    backgroundColor: 'transparent',
-    borderColor: 'transparent',
-  },
-  danger: {
-    backgroundColor: Colors.danger,
-    borderColor: Colors.danger,
-  },
-  success: {
-    backgroundColor: Colors.success,
-    borderColor: Colors.success,
-  },
-  outline: {
-    backgroundColor: Colors.surface,
-    borderColor: Colors.border,
-  },
-
-  // ── Sizes ──
-  size_sm: {
-    minHeight: 44,
-    paddingVertical: 8,
-    paddingHorizontal: 14,
-  },
-  size_md: {
-    minHeight: 44,
-    paddingVertical: 10,
-    paddingHorizontal: 20,
-  },
-  size_lg: {
-    minHeight: 48,
-    paddingVertical: 14,
-    paddingHorizontal: 28,
-  },
-
-  // ── Text ──
-  text: {
-    fontFamily: Typography.fontFamily.medium,
-    letterSpacing: -0.3,
-  },
-  text_primary: { color: Colors.textWhite },
-  text_ghost: { color: Colors.textSecondary },
-  text_danger: { color: Colors.textWhite },
-  text_success: { color: Colors.textWhite },
-  text_outline: { color: Colors.textPrimary },
-
+  fullWidth: { width: '100%' },
+  disabled: { opacity: 0.48 },
+  size_xs: { minHeight: 36, paddingVertical: 6, paddingHorizontal: 11, borderRadius: 10 },
+  size_sm: { minHeight: 40, paddingVertical: 8, paddingHorizontal: 14, borderRadius: 12 },
+  size_md: { minHeight: 46, paddingVertical: 11, paddingHorizontal: 16, borderRadius: 12 },
+  size_lg: { minHeight: 50, paddingVertical: 13, paddingHorizontal: 20, borderRadius: 14 },
+  text: { fontFamily: Typography.fontFamily.semibold, letterSpacing: -0.15 },
+  textSize_xs: { fontSize: 12 },
   textSize_sm: { fontSize: 13 },
-  textSize_md: { fontSize: 15 },
-  textSize_lg: { fontSize: 17 },
+  textSize_md: { fontSize: 14.5 },
+  textSize_lg: { fontSize: 15 },
 });

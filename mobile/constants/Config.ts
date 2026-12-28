@@ -37,8 +37,20 @@ const apiFallbackUrls = Array.from(new Set([
   apiUrlFromMetroHost,
 ].filter(Boolean) as string[]));
 
+const isLocalWebPreview =
+  __DEV__ &&
+  Platform.OS === 'web' &&
+  typeof window !== 'undefined' &&
+  ['localhost', '127.0.0.1'].includes(window.location.hostname);
+
+const resolvedApiUrl = isLocalWebPreview
+  ? (process.env.EXPO_PUBLIC_WEB_DEV_API_URL || 'http://localhost:8787')
+  : isEmulatorOnlyEnvUrl && apiUrlFromMetroHost && Constants.isDevice
+  ? apiUrlFromMetroHost
+  : (envApiUrl || defaultApiUrl);
+
 const Config = {
-  API_URL: isEmulatorOnlyEnvUrl && apiUrlFromMetroHost && Constants.isDevice ? apiUrlFromMetroHost : (envApiUrl || defaultApiUrl),
+  API_URL: resolvedApiUrl,
 
   /** Retry candidates for local dev when Android cannot reach the configured LAN host. */
   API_FALLBACK_URLS: apiFallbackUrls,

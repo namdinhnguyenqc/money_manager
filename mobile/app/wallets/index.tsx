@@ -3,17 +3,18 @@
  * List wallets with balances, create new wallet, delete wallet, bootstrap defaults.
  */
 
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity,
   Alert, RefreshControl, TextInput, KeyboardAvoidingView, Platform,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
-import Colors from '@/constants/Colors';
+import { Stack, useRouter } from 'expo-router';
+import AppIcon from '@/components/ui/AppIcon';
+import { useThemeColors, type ThemePalette } from '@/constants/Colors';
 import Typography from '@/constants/Typography';
 import Card from '@/components/ui/Card';
+import { HeaderIconAction } from '@/components/ui/HeaderActions';
+import DataErrorState from '@/components/ui/DataErrorState';
 import { useAppToast } from '@/components/ui/ToastProvider';
 import { CardSkeleton } from '@/components/ui/Skeleton';
 import {
@@ -28,11 +29,14 @@ const WALLET_TYPES = [
 ];
 
 export default function WalletsScreen() {
+  const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const router = useRouter();
-  const { showSuccess, showToast } = useAppToast();
+  const { showSuccess, showError, showToast } = useAppToast();
   const [wallets, setWallets] = useState<Wallet[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState('');
   const [showAdd, setShowAdd] = useState(false);
   const [saving, setSaving] = useState(false);
 
@@ -41,12 +45,13 @@ export default function WalletsScreen() {
     type: 'personal',
   });
 
-  const fetchData = useCallback(async () => {
+  const fetchData = useCallback(async (force = false) => {
+    setLoadError('');
     try {
-      const data = await loadWallets();
+      const data = await loadWallets(force ? { forceRefresh: true } : undefined);
       setWallets(data);
-    } catch {
-      // gracefully fail
+    } catch (err: any) {
+      setLoadError(err?.message || 'Không tải được danh sách ví.');
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -54,17 +59,17 @@ export default function WalletsScreen() {
   }, []);
 
   useEffect(() => {
-    fetchData();
+    fetchData(false);
   }, [fetchData]);
 
   const onRefresh = () => {
     setRefreshing(true);
-    fetchData();
+    fetchData(true);
   };
 
   const handleCreate = async () => {
     if (!form.name.trim()) {
-      Alert.alert('Lỗi', 'Vui lòng nhập tên ví.');
+      showError('Vui lòng nhập tên ví.', 'Thiếu thông tin');
       return;
     }
     setSaving(true);
@@ -75,10 +80,10 @@ export default function WalletsScreen() {
       });
       setForm({ name: '', type: 'personal' });
       setShowAdd(false);
-      fetchData();
+      await fetchData(true);
       showSuccess('Ví mới đã được tạo.');
     } catch (err: any) {
-      Alert.alert('Lỗi', err?.message || 'Không thể tạo ví.');
+      showError(err?.message || 'Không thể tạo ví.');
     } finally {
       setSaving(false);
     }
@@ -93,10 +98,10 @@ export default function WalletsScreen() {
         onPress: async () => {
           try {
             await deleteWallet(id);
-            fetchData();
+            await fetchData(true);
             showSuccess('Ví đã được xóa.');
           } catch (err: any) {
-            Alert.alert('Lỗi', err?.message || 'Không thể xóa ví.');
+            showError(err?.message || 'Không thể xóa ví.');
           }
         },
       },
@@ -122,10 +127,10 @@ export default function WalletsScreen() {
       for (const w of missing) {
         await createWallet(w);
       }
-      fetchData();
+      await fetchData(true);
       showSuccess('Bộ ví mặc định đã được khởi tạo.');
     } catch (err: any) {
-      Alert.alert('Lỗi', err?.message || 'Không thể khởi tạo ví mặc định.');
+      showError(err?.message || 'Không thể khởi tạo ví mặc định.');
     } finally {
       setSaving(false);
     }
@@ -134,60 +139,64 @@ export default function WalletsScreen() {
   const getWalletIcon = (type?: string) => {
     switch (type) {
       case 'personal':
-        return { name: 'person-outline' as const, color: '#3b82f6', bg: '#eff6ff' };
+        return { name: 'person-outline' as const, color: colors.primary, bg: colors.primarySoft };
       case 'rental':
-        return { name: 'home-outline' as const, color: '#10b981', bg: '#ecfdf5' };
+        return { name: 'home-outline' as const, color: colors.success, bg: colors.successLight };
       case 'trading':
-        return { name: 'trending-up-outline' as const, color: '#f59e0b', bg: '#fef3c7' };
+        return { name: 'trending-up-outline' as const, color: colors.warning, bg: colors.warningLight };
       default:
-        return { name: 'wallet-outline' as const, color: Colors.primary, bg: Colors.primaryLight };
+        return { name: 'wallet-outline' as const, color: colors.primary, bg: colors.primaryLight };
     }
   };
 
-  const getWalletTypeName = (type?: string) => {
+  const getWalletTypeDescription = (type?: string) => {
     switch (type) {
       case 'personal':
-        return 'Ví cá nhân';
+        return 'Chi tiêu cá nhân tách biệt';
       case 'rental':
-        return 'Quỹ nhà trọ';
+        return 'Thu chi vận hành phòng trọ';
       case 'trading':
-        return 'Vốn nhập hàng';
+        return 'Vốn nhập hàng kinh doanh';
       default:
-        return 'Tài khoản khác';
+        return 'Tài khoản tùy chỉnh';
     }
   };
 
   return (
-    <SafeAreaView style={styles.safe}>
+    <View style={styles.safe}>
+      <Stack.Screen
+        options={{
+          headerShown: true,
+          title: 'Ví & Tài khoản',
+          headerRight: () => (
+            <HeaderIconAction
+              icon={showAdd ? 'close' : 'add'}
+              tone={showAdd ? 'soft' : 'primary'}
+              onPress={() => setShowAdd((prev) => !prev)}
+              accessibilityLabel={showAdd ? 'Đóng biểu mẫu thêm ví' : 'Thêm ví mới'}
+            />
+          ),
+        }}
+      />
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <View style={styles.container}>
-        {/* Header */}
-        <View style={styles.header}>
-          <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
-            <Ionicons name="chevron-back" size={22} color={Colors.textPrimary} />
-          </TouchableOpacity>
-          <Text style={styles.headerTitle}>Ví & Tài khoản</Text>
-          <TouchableOpacity onPress={() => setShowAdd(!showAdd)} style={styles.addBtn}>
-            <Ionicons name={showAdd ? 'close' : 'add'} size={20} color={Colors.textWhite} />
-          </TouchableOpacity>
-        </View>
 
         <ScrollView
           style={styles.scroll}
           contentContainerStyle={styles.scrollContent}
           refreshControl={
-            <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.primary} />
+            <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} />
           }
         >
           {/* Quick Bootstrap Card */}
-          {wallets.length < 3 && (
+          {!loadError && wallets.length < 3 && (
             <Card style={styles.promoCard}>
               <View style={styles.promoHeader}>
-                <Ionicons name="sparkles-outline" size={20} color="#6366f1" />
+                <AppIcon name="sparkles-outline" size={20} color={colors.primary} />
                 <Text style={styles.promoTitle}>Khởi tạo bộ ví mặc định</Text>
               </View>
               <Text style={styles.promoText}>
-                Tạo nhanh 3 ví thiết yếu: Ví cá nhân, Quỹ nhà trọ, Vốn nhập hàng để quản lý tài chính chuẩn mực.
+                Tạo nhanh 3 ví thiết yếu: Ví cá nhân, Quỹ nhà trọ, Vốn nhập hàng để quản lý dòng tiền tách bạch.
               </Text>
               <TouchableOpacity style={styles.promoBtn} onPress={bootstrapWallets} disabled={saving}>
                 <Text style={styles.promoBtnText}>{saving ? 'Đang tạo...' : 'Khởi tạo ngay'}</Text>
@@ -202,7 +211,7 @@ export default function WalletsScreen() {
               <TextInput
                 style={styles.input}
                 placeholder="Tên ví (VD: BIDV cá nhân)"
-                placeholderTextColor={Colors.textMuted}
+                placeholderTextColor={colors.textMuted}
                 value={form.name}
                 onChangeText={(v) => setForm({ ...form, name: v })}
               />
@@ -239,9 +248,18 @@ export default function WalletsScreen() {
               <CardSkeleton />
               <CardSkeleton />
             </View>
+          ) : loadError && wallets.length === 0 ? (
+            <DataErrorState
+              title="Chưa tải được danh sách ví"
+              message={loadError}
+              onRetry={() => {
+                setLoading(true);
+                fetchData(true);
+              }}
+            />
           ) : wallets.length === 0 ? (
             <Card style={styles.emptyCard}>
-              <Ionicons name="wallet-outline" size={44} color={Colors.textMuted} />
+              <AppIcon name="wallet-outline" size={44} color={colors.textMuted} />
               <Text style={styles.emptyText}>Chưa có ví nào được tạo</Text>
               <Text style={styles.emptySubtext}>Ấn nút + góc trên hoặc khởi tạo bộ ví mặc định</Text>
             </Card>
@@ -261,9 +279,9 @@ export default function WalletsScreen() {
                   <Card style={styles.walletCard}>
                     <View style={styles.walletHeader}>
                       <View style={[styles.iconContainer, { backgroundColor: iconConfig.bg }]}>
-                        <Ionicons name={iconConfig.name} size={20} color={iconConfig.color} />
+                        <AppIcon name={iconConfig.name} size={20} color={iconConfig.color} />
                       </View>
-                      <View style={{ flex: 1, paddingRight: 32 }}>
+                      <View style={{ flex: 1, paddingRight: isDefault ? 0 : 40 }}>
                         <View style={styles.nameRow}>
                           <Text style={styles.walletName}>{wallet.name}</Text>
                           {isDefault && (
@@ -272,7 +290,7 @@ export default function WalletsScreen() {
                             </View>
                           )}
                         </View>
-                        <Text style={styles.walletType}>{getWalletTypeName(wallet.type)}</Text>
+                        <Text style={styles.walletType}>{getWalletTypeDescription(wallet.type)}</Text>
                       </View>
                     </View>
 
@@ -281,15 +299,19 @@ export default function WalletsScreen() {
                       <Text style={styles.balanceValue}>{formatMoney(wallet.balance ?? 0)}</Text>
                     </View>
 
-                    <TouchableOpacity
-                      style={[styles.deleteBtn, { position: 'absolute', right: 14, top: 14 }]}
-                      onPress={(e) => {
-                        e.stopPropagation();
-                        handleDelete(wallet.id, wallet.name);
-                      }}
-                    >
-                      <Ionicons name="trash-outline" size={16} color={Colors.danger} />
-                    </TouchableOpacity>
+                    {!isDefault ? (
+                      <TouchableOpacity
+                        style={[styles.deleteBtn, { position: 'absolute', right: 12, top: 12 }]}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Xóa ví ${wallet.name}`}
+                        onPress={(e) => {
+                          e.stopPropagation();
+                          handleDelete(wallet.id, wallet.name);
+                        }}
+                      >
+                        <AppIcon name="trash-outline" size={16} color={colors.danger} />
+                      </TouchableOpacity>
+                    ) : null}
                   </Card>
                 </TouchableOpacity>
               );
@@ -298,15 +320,15 @@ export default function WalletsScreen() {
         </ScrollView>
       </View>
       </KeyboardAvoidingView>
-    </SafeAreaView>
+    </View>
   );
 }
 
-const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: Colors.background },
+const createStyles = (colors: ThemePalette) => StyleSheet.create({
+  safe: { flex: 1, backgroundColor: colors.background },
   container: {
     flex: 1,
-    backgroundColor: Colors.background,
+    backgroundColor: colors.background,
   },
   header: {
     flexDirection: 'row',
@@ -315,29 +337,29 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingTop: 12,
     paddingBottom: 12,
-    backgroundColor: Colors.background,
+    backgroundColor: colors.background,
   },
   backBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 10,
-    backgroundColor: Colors.surface,
+    width: 44,
+    height: 44,
+    borderRadius: 12,
+    backgroundColor: colors.surface,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
-    borderColor: Colors.borderLight,
+    borderColor: colors.border,
   },
   headerTitle: {
     fontSize: 18,
     fontFamily: Typography.fontFamily.bold,
-    color: Colors.textPrimary,
+    color: colors.textPrimary,
     letterSpacing: -0.3,
   },
   addBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 10,
-    backgroundColor: Colors.primary,
+    width: 44,
+    height: 44,
+    borderRadius: 12,
+    backgroundColor: colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -350,9 +372,9 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   promoCard: {
-    backgroundColor: '#f8fafc',
+    backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: colors.border,
     padding: 16,
     gap: 8,
   },
@@ -364,26 +386,27 @@ const styles = StyleSheet.create({
   promoTitle: {
     fontSize: 15,
     fontFamily: Typography.fontFamily.bold,
-    color: '#334155',
+    color: colors.textPrimary,
   },
   promoText: {
     fontSize: 13,
     fontFamily: Typography.fontFamily.regular,
-    color: '#64748b',
+    color: colors.textSecondary,
     lineHeight: 18,
   },
   promoBtn: {
-    backgroundColor: '#6366f1',
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-    borderRadius: 8,
+    backgroundColor: colors.primary,
+    minHeight: 38,
+    paddingHorizontal: 14,
+    borderRadius: 10,
     alignSelf: 'flex-start',
+    justifyContent: 'center',
     marginTop: 4,
   },
   promoBtnText: {
     fontSize: 12,
     fontFamily: Typography.fontFamily.semibold,
-    color: Colors.textWhite,
+    color: colors.textWhite,
   },
   addCard: {
     padding: 16,
@@ -392,24 +415,27 @@ const styles = StyleSheet.create({
   addTitle: {
     fontSize: 15,
     fontFamily: Typography.fontFamily.semibold,
-    color: Colors.textPrimary,
+    color: colors.textPrimary,
   },
   label: {
     fontSize: 12,
     fontFamily: Typography.fontFamily.semibold,
-    color: Colors.textSecondary,
+    color: colors.textSecondary,
     marginTop: 4,
   },
   input: {
     borderWidth: 1,
-    borderColor: Colors.border,
-    borderRadius: 10,
+    borderColor: colors.border,
+    borderRadius: 12,
     paddingHorizontal: 12,
     paddingVertical: 10,
     fontSize: 14,
     fontFamily: Typography.fontFamily.regular,
-    color: Colors.textPrimary,
-    backgroundColor: Colors.background,
+    color: colors.textPrimary,
+    backgroundColor: colors.inputBg,
+    minWidth: 0,
+    width: '100%',
+    ...(Platform.OS === 'web' ? ({ outlineStyle: 'none' } as any) : {}),
   },
   typeRow: {
     flexDirection: 'row',
@@ -421,20 +447,20 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: Colors.border,
-    backgroundColor: Colors.surface,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
   },
   typeChipActive: {
-    backgroundColor: Colors.primaryLight,
-    borderColor: Colors.primary,
+    backgroundColor: colors.primaryLight,
+    borderColor: colors.primary,
   },
   typeChipText: {
     fontSize: 12,
     fontFamily: Typography.fontFamily.medium,
-    color: Colors.textSecondary,
+    color: colors.textSecondary,
   },
   typeChipTextActive: {
-    color: Colors.primary,
+    color: colors.primary,
     fontFamily: Typography.fontFamily.semibold,
   },
   addActions: {
@@ -450,18 +476,18 @@ const styles = StyleSheet.create({
   cancelActionText: {
     fontSize: 14,
     fontFamily: Typography.fontFamily.medium,
-    color: Colors.textSecondary,
+    color: colors.textSecondary,
   },
   saveAction: {
     padding: 10,
     paddingHorizontal: 16,
     borderRadius: 8,
-    backgroundColor: Colors.primary,
+    backgroundColor: colors.primary,
   },
   saveActionText: {
     fontSize: 14,
     fontFamily: Typography.fontFamily.semibold,
-    color: Colors.textWhite,
+    color: colors.textWhite,
   },
   walletCard: {
     padding: 16,
@@ -487,10 +513,10 @@ const styles = StyleSheet.create({
   walletName: {
     fontSize: 15,
     fontFamily: Typography.fontFamily.semibold,
-    color: Colors.textPrimary,
+    color: colors.textPrimary,
   },
   tag: {
-    backgroundColor: '#f1f5f9',
+    backgroundColor: colors.surfaceMuted,
     paddingHorizontal: 6,
     paddingVertical: 2,
     borderRadius: 4,
@@ -498,37 +524,38 @@ const styles = StyleSheet.create({
   tagText: {
     fontSize: 10,
     fontFamily: Typography.fontFamily.medium,
-    color: Colors.textSecondary,
+    color: colors.textSecondary,
   },
   walletType: {
     fontSize: 12,
     fontFamily: Typography.fontFamily.regular,
-    color: Colors.textMuted,
+    color: colors.textMuted,
     marginTop: 2,
   },
   deleteBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 8,
+    width: 40,
+    height: 40,
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: Colors.dangerLight,
+    backgroundColor: colors.dangerLight,
   },
   balanceContainer: {
     borderTopWidth: 1,
-    borderTopColor: Colors.borderLight,
+    borderTopColor: colors.borderLight,
     paddingTop: 12,
     gap: 4,
   },
   balanceLabel: {
     fontSize: 12,
     fontFamily: Typography.fontFamily.regular,
-    color: Colors.textMuted,
+    color: colors.textMuted,
   },
   balanceValue: {
     fontSize: 22,
     fontFamily: Typography.fontFamily.bold,
-    color: Colors.textPrimary,
+    color: colors.textPrimary,
+    fontVariant: ['tabular-nums'],
   },
   emptyCard: {
     alignItems: 'center',
@@ -538,12 +565,12 @@ const styles = StyleSheet.create({
   emptyText: {
     fontSize: 15,
     fontFamily: Typography.fontFamily.semibold,
-    color: Colors.textPrimary,
+    color: colors.textPrimary,
   },
   emptySubtext: {
     fontSize: 13,
     fontFamily: Typography.fontFamily.regular,
-    color: Colors.textMuted,
+    color: colors.textMuted,
     textAlign: 'center',
   },
 });

@@ -22,16 +22,19 @@ import {
   Alert,
 } from 'react-native';
 import { useRouter, useFocusEffect } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
-import Colors from '@/constants/Colors';
+import AppIcon from '@/components/ui/AppIcon';
+import { useThemeColors, type ThemePalette } from '@/constants/Colors';
 import Typography from '@/constants/Typography';
 import Card from '@/components/ui/Card';
+import DropdownPicker from '@/components/ui/DropdownPicker';
+import SegmentedControl from '@/components/ui/SegmentedControl';
+import { ScreenReveal } from '@/components/ui/Motion';
 import DataErrorState from '@/components/ui/DataErrorState';
-import { apiGet } from '@/lib/api';
+import { CardSkeleton, TopLoadingBar } from '@/components/ui/Skeleton';
+import { apiGet, peekApiCache } from '@/lib/api';
+import { useAppResume } from '@/lib/appLifecycle';
+import { formatMoney, isDepositTransactionRow } from '@/lib/rentalOps';
 import { logPerfEvent } from '@/lib/telemetry/appPerformance';
-
-const formatMoney = (v?: number | null) =>
-  `${new Intl.NumberFormat('vi-VN').format(Math.round(Number(v || 0)))} ₫`;
 
 type TimePeriod = 'month' | 'quarter' | 'year' | 'multi_year';
 type MonthlyTrend = {
@@ -70,16 +73,40 @@ const getMonthKeyFromTransaction = (tx: any) => {
 };
 
 const getUtilityCostType = (tx: any): 'electricity' | 'water' | 'wifi' | null => {
-  const text = [
-    tx.category_name,
-    tx.metadata?.utility_type,
-    tx.description,
-  ].map((value) => String(value || '').toLowerCase()).join(' ');
+  const metaType = String(tx?.metadata?.utility || tx?.metadata?.utility_type || '').toLowerCase();
+  if (metaType === 'electricity' || metaType === 'electric') return 'electricity';
+  if (metaType === 'water') return 'water';
+  if (metaType === 'wifi' || metaType === 'internet') return 'wifi';
 
-  if (text.includes('wifi') || text.includes('fpt') || text.includes('internet') || text.includes('mạng')) return 'wifi';
-  if (text.includes('điện') || text.includes('dien') || text.includes('electric')) return 'electricity';
-  if (text.includes('nước') || text.includes('nuoc') || text.includes('water')) return 'water';
+  const cat = String(tx?.category_name || '').trim().toLowerCase();
+  if (cat) {
+    // Never misclassify repair/maintenance/general expenses (e.g. "Sửa vòi nước") into utilities
+    if (/sửa|bảo trì|vật tư|mua sắm|lương|cọc|tiền phòng|quản lý|rác|vệ sinh|công an|khác/.test(cat)) {
+      return null;
+    }
+    if (cat.includes('wifi') || cat.includes('internet') || cat.includes('mạng')) return 'wifi';
+    if (cat.includes('điện') || cat.includes('dien') || cat.includes('electric')) return 'electricity';
+    if (cat.includes('nước') || cat.includes('nuoc') || cat.includes('water')) return 'water';
+    return null;
+  }
+
+  // Fallback to description ONLY when transaction has no category, rejecting repair hardware phrases
+  const desc = String(tx?.description || '').toLowerCase();
+  if (/sửa|thay|vòi|ống|bơm|bóng đèn|khóa|vệ sinh/.test(desc)) return null;
+  if (desc.includes('wifi') || desc.includes('fpt') || desc.includes('vnpt') || desc.includes('internet')) return 'wifi';
+  if (desc.includes('evn') || desc.includes('tiền điện') || desc.includes('hóa đơn điện')) return 'electricity';
+  if (desc.includes('sawaco') || desc.includes('tiền nước') || desc.includes('hóa đơn nước')) return 'water';
   return null;
+};
+
+const formatCompactChartVal = (amount: number): string => {
+  if (!amount || amount <= 0) return '';
+  if (amount >= 1_000_000) {
+    const tr = amount / 1_000_000;
+    return `${tr >= 10 ? Math.round(tr) : tr.toFixed(1).replace('.', ',')}tr`;
+  }
+  if (amount >= 1_000) return `${Math.round(amount / 1_000)}k`;
+  return String(Math.round(amount));
 };
 
 const loadReportTransactions = async (forceRefresh: boolean) => {
@@ -113,24 +140,31 @@ function normalizeRoomStatus(room: any): string {
 
 export default function RedesignedReportsTab() {
   const router = useRouter();
+  const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
 
   // Navigation & Filter States
   const [activeTab, setActiveTab] = useState<'finance' | 'occupancy'>('finance');
   const [selectedBhId, setSelectedBhId] = useState<string>('all');
   const [period, setPeriod] = useState<TimePeriod>('month');
+  const [selectedTrendIdx, setSelectedTrendIdx] = useState<number>(5);
+  const [utilityCompareKind, setUtilityCompareKind] = useState<'electricity' | 'water'>('electricity');
 
   // Database Data States
-  const [loading, setLoading] = useState(true);
+  const hasWarmCache = Boolean(peekApiCache('/owner/boarding-houses') && peekApiCache('/rental/rooms'));
+  const [loading, setLoading] = useState(!hasWarmCache);
+  const [revalidating, setRevalidating] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [coverageNotice, setCoverageNotice] = useState('');
   const [showAllDebtRooms, setShowAllDebtRooms] = useState(false);
   const [showAllPaidRooms, setShowAllPaidRooms] = useState(false);
-  const [facilities, setFacilities] = useState<any[]>([]);
-  const [rooms, setRooms] = useState<any[]>([]);
+  const [facilities, setFacilities] = useState<any[]>(() => (peekApiCache<any>('/owner/boarding-houses')?.data ?? []));
+  const [rooms, setRooms] = useState<any[]>(() => (peekApiCache<any>('/rental/rooms')?.data ?? []));
   const [invoices, setInvoices] = useState<any[]>([]);
   const [transactions, setTransactions] = useState<any[]>([]);
-  const [contracts, setContracts] = useState<any[]>([]);
+  const [contracts, setContracts] = useState<any[]>(() => (peekApiCache<any>('/rental/contracts')?.data ?? []));
+  const hasLoadedRef = React.useRef(false);
 
   // Fetch Database Information
   const fetchReportData = useCallback(async (forceRefresh = false) => {
@@ -138,6 +172,7 @@ export default function RedesignedReportsTab() {
     logPerfEvent("SECONDARY_DATA_START", { tab, forceRefresh });
     try {
       setLoadError('');
+      if (hasLoadedRef.current) setRevalidating(true);
       const [facRes, roomRes, invRes, txRes, conRes] = await Promise.all([
         apiGet<any>('/owner/boarding-houses', { forceRefresh }),
         apiGet<any>('/rental/rooms', { forceRefresh }),
@@ -166,7 +201,9 @@ export default function RedesignedReportsTab() {
       logPerfEvent("TAB_DATA_READY_REPORTS", { success: false, message: String(e?.message || e) });
       logPerfEvent("SECONDARY_DATA_READY", { tab, success: false });
     } finally {
+      hasLoadedRef.current = true;
       setLoading(false);
+      setRevalidating(false);
       setRefreshing(false);
     }
   }, []);
@@ -175,6 +212,14 @@ export default function RedesignedReportsTab() {
     useCallback(() => {
       fetchReportData();
     }, [fetchReportData])
+  );
+
+  useAppResume(
+    () => {
+      setRevalidating(true);
+      void fetchReportData(true);
+    },
+    { minAwayMs: 10000 },
   );
 
   const onRefresh = () => {
@@ -197,16 +242,18 @@ export default function RedesignedReportsTab() {
     return invoices.filter((i: any) => roomIds.has(String(i.room_id)));
   }, [invoices, filteredRooms]);
 
-  // 3. Filter Transactions based on filtered rooms (via invoices, contracts, or description matching)
+  // 3. Filter Transactions based on filtered rooms (via invoices, contracts, or metadata)
+  // AND exclude security deposit transactions identically to web & backend /owner/dashboard-summary.
   const filteredTxs = useMemo(() => {
-    let result = [...transactions];
+    let result = transactions.filter((tx) => !isDepositTransactionRow(tx));
     if (selectedBhId && selectedBhId !== 'all') {
       const bhRooms = filteredRooms;
       const roomIds = new Set(bhRooms.map((r: any) => String(r.id)));
       const invoicesById = new Map(invoices.map((i: any) => [String(i.id), i]));
       const contractsById = new Map(contracts.map((c: any) => [String(c.id), c]));
       result = result.filter((tx) => {
-        const txBhId = tx.metadata?.boarding_house_id
+        const txBhId = tx.metadata?.facilityId
+          ?? tx.metadata?.boarding_house_id
           ?? tx.metadata?.boardingHouseId
           ?? tx.boarding_house_id
           ?? tx.boardingHouseId
@@ -236,7 +283,9 @@ export default function RedesignedReportsTab() {
       if (Number.isNaN(td.getTime()) || td.getTime() > now.getTime()) return false;
       const diffDays = Math.floor((now.getTime() - td.getTime()) / (1000 * 60 * 60 * 24));
 
-      if (period === 'month') return diffDays <= 30;
+      if (period === 'month') {
+        return td.getMonth() === now.getMonth() && td.getFullYear() === now.getFullYear();
+      }
       if (period === 'quarter') return diffDays <= 90;
       if (period === 'year') return td.getFullYear() === now.getFullYear();
       return true; // shows all
@@ -268,18 +317,50 @@ export default function RedesignedReportsTab() {
 
   const occupancyRate = totalRoomsCount > 0 ? (occupiedCount / totalRoomsCount) * 100 : 0;
 
-  // Billed utility amounts computed dynamically from transactions
+  // Revenue breakdown matching backend /owner/cashflow-summary:
+  // Proportionally allocates invoice payments across room_fee + invoice_items instead of
+  // classifying 100% of "Thu tiền phòng..." payments as room rent.
   const revenueBreakdown = useMemo(() => {
     let roomRent = 0;
     let electricity = 0;
     let water = 0;
     let services = 0;
+    const invoicesById = new Map(invoices.map((i: any) => [String(i.id), i]));
 
     periodTxs.filter((t: any) => t.type === 'income').forEach((t: any) => {
+      const amount = Number(t.amount || 0);
+      if (amount <= 0) return;
+
+      const linkedInv = t.invoice_id ? invoicesById.get(String(t.invoice_id)) : null;
+      if (linkedInv) {
+        const invRoom = Math.max(0, Number(linkedInv.room_fee || 0));
+        let invElec = 0;
+        let invWater = 0;
+        let invSvc = 0;
+        for (const item of linkedInv.items || []) {
+          const itemAmt = Math.max(0, Number(item.amount || 0));
+          const itemName = String(item.name || '').toLowerCase();
+          if (itemName.includes('điện') || itemName.includes('dien') || itemName.includes('electric')) {
+            invElec += itemAmt;
+          } else if (itemName.includes('nước') || itemName.includes('nuoc') || itemName.includes('water')) {
+            invWater += itemAmt;
+          } else {
+            invSvc += itemAmt;
+          }
+        }
+        const sumParts = invRoom + invElec + invWater + invSvc;
+        if (sumParts > 0) {
+          const ratio = amount / sumParts;
+          roomRent += invRoom * ratio;
+          electricity += invElec * ratio;
+          water += invWater * ratio;
+          services += invSvc * ratio;
+          return;
+        }
+      }
+
       const desc = String(t.description || '').toLowerCase();
       const catName = String(t.category_name || '').toLowerCase();
-      const amount = Number(t.amount || 0);
-
       if (desc.includes('tiền phòng') || desc.includes('tien phong') || catName.includes('phòng') || catName.includes('rent')) {
         roomRent += amount;
       } else if (desc.includes('điện') || desc.includes('dien') || catName.includes('điện') || catName.includes('electricity')) {
@@ -294,12 +375,12 @@ export default function RedesignedReportsTab() {
     const total = roomRent + electricity + water + services;
     if (total === 0) return [];
     return [
-      { name: 'Tiền phòng', value: roomRent, percentage: (roomRent / total) * 100, color: '#3B82F6' },
-      { name: 'Tiền điện', value: electricity, percentage: (electricity / total) * 100, color: Colors.primary },
-      { name: 'Tiền nước', value: water, percentage: (water / total) * 100, color: Colors.warning },
-      { name: 'Dịch vụ khác', value: services, percentage: (services / total) * 100, color: '#10B981' }
+      { name: 'Tiền phòng', value: Math.round(roomRent), percentage: (roomRent / total) * 100, color: '#2563EB' },
+      { name: 'Tiền điện', value: Math.round(electricity), percentage: (electricity / total) * 100, color: '#D97706' },
+      { name: 'Tiền nước', value: Math.round(water), percentage: (water / total) * 100, color: '#0EA5E9' },
+      { name: 'Dịch vụ khác', value: Math.round(services), percentage: (services / total) * 100, color: '#059669' },
     ].filter(item => item.value > 0);
-  }, [periodTxs]);
+  }, [periodTxs, invoices]);
 
   const expenseBreakdown = useMemo(() => {
     let repairs = 0;
@@ -330,7 +411,7 @@ export default function RedesignedReportsTab() {
     if (total === 0) return [];
     return [
       { name: 'Bảo trì & Sửa chữa', value: repairs, percentage: (repairs / total) * 100, color: '#F59E0B' },
-      { name: 'Điện nước đầu vào', value: utilities, percentage: (utilities / total) * 100, color: '#F59E0B' },
+      { name: 'Điện nước đầu vào', value: utilities, percentage: (utilities / total) * 100, color: '#0EA5E9' },
       { name: 'Wifi & Vệ sinh', value: serviceCosts, percentage: (serviceCosts / total) * 100, color: '#8B5CF6' },
       { name: 'Thuế & Lệ phí', value: taxes, percentage: (taxes / total) * 100, color: '#6366F1' },
       { name: 'Chi phí khác', value: others, percentage: (others / total) * 100, color: '#6B7280' }
@@ -370,13 +451,9 @@ export default function RedesignedReportsTab() {
       if (!monthKey) return;
       const row = byKey.get(monthKey);
       if (!row) return;
-      const category = [
-        tx.category_name,
-        tx.metadata?.utility_type,
-        tx.description,
-      ].map((value) => String(value || '').toLowerCase()).join(' ');
-      if (category.includes('điện') || category.includes('dien')) row.electricityExpense += Number(tx.amount || 0);
-      if (category.includes('nước') || category.includes('nuoc')) row.waterExpense += Number(tx.amount || 0);
+      const utilType = getUtilityCostType(tx);
+      if (utilType === 'electricity') row.electricityExpense += Number(tx.amount || 0);
+      if (utilType === 'water') row.waterExpense += Number(tx.amount || 0);
     });
 
     return rows;
@@ -568,64 +645,55 @@ export default function RedesignedReportsTab() {
 
   return (
     <View style={styles.safe}>
-      {/* Boarding House Filter Chips horizontally */}
-      <View style={styles.bhSelectorWrapper}>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.bhSelectorScroll}>
-          <TouchableOpacity
-            style={[styles.bhChip, selectedBhId === 'all' && styles.bhChipActive]}
-            onPress={() => setSelectedBhId('all')}
-            activeOpacity={0.7}
-          >
-            <Ionicons name="business" size={13} color={selectedBhId === 'all' ? '#FFFFFF' : '#64748B'} />
-            <Text style={[styles.bhChipText, selectedBhId === 'all' && styles.bhChipTextActive]}>
-              Tất cả dãy trọ
-            </Text>
-          </TouchableOpacity>
-          {facilities.map((fac) => (
-            <TouchableOpacity
-              key={fac.id}
-              style={[styles.bhChip, selectedBhId === fac.id && styles.bhChipActive]}
-              onPress={() => setSelectedBhId(fac.id)}
-              activeOpacity={0.7}
-            >
-              <Ionicons name="home-outline" size={13} color={selectedBhId === fac.id ? '#FFFFFF' : '#64748B'} />
-              <Text style={[styles.bhChipText, selectedBhId === fac.id && styles.bhChipTextActive]}>
-                {fac.name}
-              </Text>
-            </TouchableOpacity>
-          ))}
-        </ScrollView>
-      </View>
+      {/* Compact Top Control Bar: Facility & Period Dropdowns + 2-Tab Switcher (zero clipped chip rows!) */}
+      <View style={styles.topControlsBar}>
+        <View style={styles.dropdownRow}>
+          <DropdownPicker
+            title="Chọn cơ sở"
+            icon="business-outline"
+            value={selectedBhId}
+            defaultValue="all"
+            onChange={setSelectedBhId}
+            options={[
+              { value: 'all', label: 'Tất cả cơ sở' },
+              ...facilities.map((fac) => ({ value: fac.id, label: fac.name })),
+            ]}
+            style={{ flex: 1.25 }}
+          />
+          {activeTab === 'finance' ? (
+            <DropdownPicker
+              title="Khoảng thời gian"
+              icon="calendar-outline"
+              value={period}
+              defaultValue="month"
+              onChange={(val) => setPeriod(val as TimePeriod)}
+              options={[
+                { value: 'month', label: 'Tháng này' },
+                { value: 'quarter', label: '90 ngày' },
+                { value: 'year', label: 'Năm nay' },
+                { value: 'multi_year', label: 'Nhiều năm' },
+              ]}
+              style={{ flex: 0.9 }}
+            />
+          ) : null}
+        </View>
 
-      {/* Top Segmented Tab Switcher */}
-      <View style={styles.tabContainer}>
-        <TouchableOpacity
-          style={[styles.tabButton, activeTab === 'finance' && styles.tabButtonActive]}
-          onPress={() => setActiveTab('finance')}
-          activeOpacity={0.8}
-        >
-          <Ionicons name="trending-up" size={16} color={activeTab === 'finance' ? '#2563EB' : '#64748B'} />
-          <Text style={[styles.tabButtonText, activeTab === 'finance' && styles.tabButtonTextActive]}>
-            Tài chính & Điện nước
-          </Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={[styles.tabButton, activeTab === 'occupancy' && styles.tabButtonActive]}
-          onPress={() => setActiveTab('occupancy')}
-          activeOpacity={0.8}
-        >
-          <Ionicons name="people" size={16} color={activeTab === 'occupancy' ? '#2563EB' : '#64748B'} />
-          <Text style={[styles.tabButtonText, activeTab === 'occupancy' && styles.tabButtonTextActive]}>
-            Trạng thái & Công nợ
-          </Text>
-        </TouchableOpacity>
+        <SegmentedControl
+          value={activeTab}
+          onChange={setActiveTab}
+          options={[
+            { key: 'finance', label: 'Tài chính & Điện nước', icon: 'trending-up' },
+            { key: 'occupancy', label: 'Trạng thái & Công nợ', icon: 'people' },
+          ]}
+        />
       </View>
+      <TopLoadingBar visible={revalidating && !refreshing} />
 
       {loading ? (
-        <View style={styles.loadingBox}>
-          <ActivityIndicator size="large" color="#2563EB" />
-          <Text style={styles.loadingText}>Đang tải dữ liệu phân tích...</Text>
+        <View style={{ padding: 16, gap: 12 }}>
+          <CardSkeleton />
+          <CardSkeleton />
+          <CardSkeleton />
         </View>
       ) : loadError ? (
         <DataErrorState
@@ -637,41 +705,25 @@ export default function RedesignedReportsTab() {
         <ScrollView
           style={styles.scrollContainer}
           contentContainerStyle={styles.scrollContent}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#2563EB" />}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} />}
           showsVerticalScrollIndicator={false}
         >
           {coverageNotice ? (
             <View style={styles.coverageNotice} accessibilityRole="alert">
-              <Ionicons name="information-circle-outline" size={18} color={Colors.warning} />
+              <AppIcon name="information-circle-outline" size={18} color={colors.warning} />
               <Text style={styles.coverageNoticeText}>{coverageNotice}</Text>
             </View>
           ) : null}
           {activeTab === 'finance' ? (
             /* FINANCE & UTILITIES TAB */
             <View style={styles.tabView}>
-              {/* Time Period Selector - Porcelain Style */}
-              <View style={styles.periodContainer}>
-                {(['month', 'quarter', 'year', 'multi_year'] as TimePeriod[]).map((p) => (
-                  <TouchableOpacity
-                    key={p}
-                    style={[styles.periodBtn, period === p && styles.periodBtnActive]}
-                    onPress={() => setPeriod(p)}
-                    activeOpacity={0.8}
-                  >
-                    <Text style={[styles.periodText, period === p && styles.periodTextActive]}>
-                      {p === 'month' ? '30 ngày' : p === 'quarter' ? '90 ngày' : p === 'year' ? 'Năm nay' : 'Nhiều năm'}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-
               {period === 'multi_year' ? (
                 /* Multi-Year Dashboard View */
                 <View style={styles.subContainer}>
                   <Card style={styles.porcelainCard}>
                     <View style={styles.cardHeader}>
-                      <View style={[styles.iconBadge, { backgroundColor: '#EFF6FF' }]}>
-                        <Ionicons name="calendar" size={18} color="#2563EB" />
+                      <View style={[styles.iconBadge, { backgroundColor: colors.primarySoft }]}>
+                        <AppIcon name="calendar" size={18} color={colors.primary} />
                       </View>
                       <Text style={styles.cardTitle}>So sánh lũy kế nhiều năm</Text>
                     </View>
@@ -687,16 +739,16 @@ export default function RedesignedReportsTab() {
                           <View style={styles.yearlyDataCol}>
                             <View style={styles.moneyFlowRow}>
                               <Text style={styles.moneyLabel}>Đã thu:</Text>
-                              <Text style={[styles.moneyVal, { color: '#10B981' }]}>+{formatMoney(item.income)}</Text>
+                              <Text style={[styles.moneyVal, { color: colors.success }]}>+{formatMoney(item.income)}</Text>
                             </View>
                             <View style={styles.moneyFlowRow}>
                               <Text style={styles.moneyLabel}>Đã chi:</Text>
-                              <Text style={[styles.moneyVal, { color: '#D97706' }]}>-{formatMoney(item.expense)}</Text>
+                              <Text style={[styles.moneyVal, { color: colors.warning }]}>-{formatMoney(item.expense)}</Text>
                             </View>
                             <View style={styles.dividerDot} />
                             <View style={styles.moneyFlowRow}>
                               <Text style={styles.moneyLabelBold}>Dòng tiền thuần:</Text>
-                              <Text style={[styles.moneyValBold, { color: item.netFlow >= 0 ? '#10B981' : '#D97706' }]}>
+                              <Text style={[styles.moneyValBold, { color: item.netFlow >= 0 ? colors.success : colors.warning }]}>
                                 {formatMoney(item.netFlow)}
                               </Text>
                             </View>
@@ -709,21 +761,21 @@ export default function RedesignedReportsTab() {
                   {/* Lũy kế dòng tiền */}
                   <Card style={styles.porcelainCard}>
                     <View style={styles.cardHeader}>
-                      <View style={[styles.iconBadge, { backgroundColor: '#ECFDF5' }]}>
-                        <Ionicons name="pie-chart" size={18} color="#10B981" />
+                      <View style={[styles.iconBadge, { backgroundColor: colors.successLight }]}>
+                        <AppIcon name="pie-chart" size={18} color={colors.success} />
                       </View>
                       <Text style={styles.cardTitle}>Tổng quan tích lũy</Text>
                     </View>
                     <View style={styles.statsAccumulated}>
                       <View style={styles.accuItem}>
                         <Text style={styles.accuLabel}>Lũy kế thực thu</Text>
-                        <Text style={[styles.accuVal, { color: '#10B981' }]}>
+                        <Text style={[styles.accuVal, { color: colors.success }]}>
                           {formatMoney(yearlyAnalytics.reduce((sum, y) => sum + y.income, 0))}
                         </Text>
                       </View>
                       <View style={styles.accuItem}>
                         <Text style={styles.accuLabel}>Lũy kế thực chi</Text>
-                        <Text style={[styles.accuVal, { color: '#D97706' }]}>
+                        <Text style={[styles.accuVal, { color: colors.warning }]}>
                           {formatMoney(yearlyAnalytics.reduce((sum, y) => sum + y.expense, 0))}
                         </Text>
                       </View>
@@ -737,38 +789,39 @@ export default function RedesignedReportsTab() {
                   <View style={styles.bentoGrid}>
                     <Card style={[styles.porcelainCard, styles.bentoItemHero]}>
                       <View style={styles.heroRow}>
-                        <View>
-                          <Text style={styles.bentoLabel}>Lợi nhuận ròng dự kiến</Text>
-                          <Text style={[styles.bentoValueHero, { color: netCashFlow >= 0 ? '#10B981' : '#D97706' }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>
+                        <View style={{ flex: 1, paddingRight: 10 }}>
+                          <Text style={styles.bentoLabel}>
+                            {period === 'month' ? 'Lợi nhuận ròng tháng này' : 'Lợi nhuận ròng kỳ này'}
+                          </Text>
+                          <Text style={[styles.bentoValueHero, { color: netCashFlow >= 0 ? colors.success : colors.warning }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>
                             {formatMoney(netCashFlow)}
                           </Text>
                         </View>
-                        <View style={[styles.iconBadgeLarge, { backgroundColor: netCashFlow >= 0 ? '#ECFDF5' : '#FEF3C7' }]}>
-                          <Ionicons
-                            name={netCashFlow >= 0 ? 'cash' : 'trending-down'}
+                        <View style={[styles.iconBadgeLarge, { backgroundColor: netCashFlow >= 0 ? colors.successLight : colors.warningLight }]}>
+                          <AppIcon                            name={netCashFlow >= 0 ? 'cash' : 'trending-down'}
                             size={22}
-                            color={netCashFlow >= 0 ? '#10B981' : '#D97706'}
+                            color={netCashFlow >= 0 ? colors.success : colors.warning}
                           />
                         </View>
                       </View>
-                      <Text style={styles.bentoSubtext}>Biên lợi nhuận ròng thực tế sau khi khấu trừ tất cả chi phí vận hành.</Text>
+                      <Text style={styles.bentoSubtext}>Lợi nhuận ròng thực tế (Tổng thu − Tổng chi, tách tiền cọc).</Text>
                     </Card>
 
                     <View style={styles.bentoRow}>
                       <Card style={[styles.porcelainCard, styles.bentoItem]}>
-                        <View style={[styles.iconBadge, { backgroundColor: '#ECFDF5' }]}>
-                          <Ionicons name="arrow-up" size={16} color="#10B981" />
+                        <View style={[styles.iconBadge, { backgroundColor: colors.successLight }]}>
+                          <AppIcon name="arrow-up" size={16} color={colors.success} />
                         </View>
                         <Text style={styles.bentoLabelSmall}>Tổng doanh thu</Text>
-                        <Text style={[styles.bentoValue, { color: '#10B981' }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.68}>{formatMoney(totalIncome)}</Text>
+                        <Text style={[styles.bentoValue, { color: colors.success }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.68}>{formatMoney(totalIncome)}</Text>
                       </Card>
 
                       <Card style={[styles.porcelainCard, styles.bentoItem]}>
-                        <View style={[styles.iconBadge, { backgroundColor: '#FEF3C7' }]}>
-                          <Ionicons name="arrow-down" size={16} color="#D97706" />
+                        <View style={[styles.iconBadge, { backgroundColor: colors.warningLight }]}>
+                          <AppIcon name="arrow-down" size={16} color={colors.warning} />
                         </View>
                         <Text style={styles.bentoLabelSmall}>Tổng chi phí</Text>
-                        <Text style={[styles.bentoValue, { color: '#D97706' }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.68}>{formatMoney(totalExpense)}</Text>
+                        <Text style={[styles.bentoValue, { color: colors.warning }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.68}>{formatMoney(totalExpense)}</Text>
                       </Card>
                     </View>
                   </View>
@@ -776,7 +829,7 @@ export default function RedesignedReportsTab() {
                   {/* 3D Cash Flow Trend cylinder chart */}
                   {periodTxs.length === 0 ? (
                     <Card style={[styles.porcelainCard, styles.emptyCard]}>
-                      <Ionicons name="bar-chart-outline" size={40} color="#94A3B8" />
+                      <AppIcon name="bar-chart-outline" size={40} color={colors.textMuted} />
                       <Text style={styles.emptyTitle}>Chưa có giao dịch thu chi</Text>
                       <Text style={styles.emptyDesc}>Hãy thêm các giao dịch vào sổ quỹ thu chi để kích hoạt mô hình đồ thị tài chính.</Text>
                     </Card>
@@ -784,57 +837,126 @@ export default function RedesignedReportsTab() {
                     <>
                       <Card style={styles.porcelainCard}>
                         <View style={styles.chartHeader}>
-                          <View style={[styles.iconBadge, { backgroundColor: '#EFF6FF' }]}>
-                            <Ionicons name="bar-chart" size={16} color="#2563EB" />
+                          <View style={[styles.iconBadge, { backgroundColor: colors.primarySoft }]}>
+                            <AppIcon name="bar-chart" size={16} color={colors.primary} />
                           </View>
-                          <View>
+                          <View style={{ flex: 1, minWidth: 0 }}>
                             <Text style={styles.cardTitle}>Xu hướng tài chính 6 tháng</Text>
-                            <Text style={styles.cardSubtitle}>So sánh tổng thu nhập (xanh dương) và chi phí vận hành (cam)</Text>
+                            <Text style={styles.cardSubtitle}>So sánh thực thu và chi phí vận hành theo tháng</Text>
                           </View>
                         </View>
 
-                        {/* 3D Cylinder Graph Area */}
+                        {/* Clean Flat Rounded Bar Chart with compact Thu value labels & tap-to-inspect */}
                         <View style={styles.barChartContainer3D}>
                           {trendData.map((item, idx) => {
-                            const incHeight = (item.income / trendMax) * 110;
-                            const expHeight = (item.expense / trendMax) * 110;
+                            const incHeight = (item.income / trendMax) * 100;
+                            const expHeight = (item.expense / trendMax) * 100;
+                            const isSelected = selectedTrendIdx === idx;
+                            const topLabel = formatCompactChartVal(item.income);
 
                             return (
-                              <View key={idx} style={styles.bar3DGroup}>
+                              <TouchableOpacity
+                                key={idx}
+                                activeOpacity={0.75}
+                                onPress={() => setSelectedTrendIdx(idx)}
+                                accessibilityRole="button"
+                                style={[
+                                  styles.bar3DGroup,
+                                  isSelected && {
+                                    backgroundColor: colors.primarySoft,
+                                    borderRadius: 10,
+                                    paddingVertical: 4,
+                                    paddingHorizontal: 3,
+                                  },
+                                ]}
+                              >
+                                <Text
+                                  style={{
+                                    fontSize: 10,
+                                    fontFamily: Typography.fontFamily.semibold,
+                                    color: isSelected ? colors.primaryDark : colors.textSecondary,
+                                    fontVariant: ['tabular-nums'],
+                                    marginBottom: 4,
+                                    minHeight: 13,
+                                  }}
+                                  numberOfLines={1}
+                                >
+                                  {topLabel}
+                                </Text>
                                 <View style={styles.bar3DTrack}>
-                                  {/* Income cylinder (Blue) */}
-                                  <View style={styles.cylinderContainer}>
-                                    <View style={styles.cylinderShadow} />
-                                    <View style={[styles.cylinderBody, { height: Math.max(incHeight, 8) }]}>
-                                      <View style={[styles.cylinderLeftPart, { backgroundColor: '#1D4ED8' }]} />
-                                      <View style={[styles.cylinderRightPart, { backgroundColor: '#2563EB' }]} />
-                                      <View style={[styles.cylinderTopCap, { backgroundColor: '#60A5FA' }]} />
-                                    </View>
-                                  </View>
-
-                                  {/* Expense cylinder */}
-                                  <View style={styles.cylinderContainer}>
-                                    <View style={styles.cylinderShadow} />
-                                    <View style={[styles.cylinderBody, { height: Math.max(expHeight, 8) }]}>
-                                      <View style={[styles.cylinderLeftPart, { backgroundColor: '#B45309' }]} />
-                                      <View style={[styles.cylinderRightPart, { backgroundColor: '#F59E0B' }]} />
-                                      <View style={[styles.cylinderTopCap, { backgroundColor: '#FBBF24' }]} />
-                                    </View>
-                                  </View>
+                                  <View
+                                    style={{
+                                      width: 12,
+                                      height: Math.max(incHeight, 6),
+                                      backgroundColor: colors.primary,
+                                      borderTopLeftRadius: 5,
+                                      borderTopRightRadius: 5,
+                                    }}
+                                  />
+                                  <View
+                                    style={{
+                                      width: 12,
+                                      height: Math.max(expHeight, 6),
+                                      backgroundColor: colors.warning,
+                                      borderTopLeftRadius: 5,
+                                      borderTopRightRadius: 5,
+                                    }}
+                                  />
                                 </View>
-                                <Text style={styles.bar3DLabel}>{item.label}</Text>
-                              </View>
+                                <Text
+                                  style={[
+                                    styles.bar3DLabel,
+                                    isSelected && { color: colors.primaryDark, fontFamily: Typography.fontFamily.bold },
+                                  ]}
+                                >
+                                  {item.label}
+                                </Text>
+                              </TouchableOpacity>
                             );
                           })}
                         </View>
 
+                        {trendData[selectedTrendIdx] ? (
+                          <View
+                            style={{
+                              flexDirection: 'row',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              backgroundColor: colors.surfaceMuted,
+                              borderRadius: 10,
+                              paddingHorizontal: 10,
+                              paddingVertical: 8,
+                              marginTop: 10,
+                              gap: 6,
+                            }}
+                          >
+                            <Text style={{ fontSize: 11.5, fontFamily: Typography.fontFamily.bold, color: colors.textPrimary }}>
+                              {trendData[selectedTrendIdx].label}
+                            </Text>
+                            <Text
+                              style={{
+                                flex: 1,
+                                textAlign: 'right',
+                                fontSize: 11.5,
+                                fontFamily: Typography.fontFamily.semibold,
+                                color: colors.textSecondary,
+                                fontVariant: ['tabular-nums'],
+                              }}
+                              numberOfLines={1}
+                              adjustsFontSizeToFit
+                            >
+                              Thu {formatCompactChartVal(trendData[selectedTrendIdx].income) || '0'} · Chi {formatCompactChartVal(trendData[selectedTrendIdx].expense) || '0'} · Lãi {formatMoney(trendData[selectedTrendIdx].income - trendData[selectedTrendIdx].expense)}
+                            </Text>
+                          </View>
+                        ) : null}
+
                         <View style={styles.chartLegendsRow}>
                           <View style={styles.legendItem}>
-                            <View style={[styles.legendDot, { backgroundColor: '#2563EB' }]} />
+                            <View style={[styles.legendDot, { backgroundColor: colors.primary }]} />
                             <Text style={styles.legendLabel}>Thực thu</Text>
                           </View>
                           <View style={styles.legendItem}>
-                            <View style={[styles.legendDot, { backgroundColor: '#F59E0B' }]} />
+                            <View style={[styles.legendDot, { backgroundColor: colors.warning }]} />
                             <Text style={styles.legendLabel}>Thực chi</Text>
                           </View>
                         </View>
@@ -843,10 +965,10 @@ export default function RedesignedReportsTab() {
                       {/* Utilities & Billed items report */}
                       <Card style={styles.porcelainCard}>
                         <View style={styles.chartHeader}>
-                          <View style={[styles.iconBadge, { backgroundColor: '#ECFDF5' }]}>
-                            <Ionicons name="flash" size={16} color="#10B981" />
+                          <View style={[styles.iconBadge, { backgroundColor: colors.successLight }]}>
+                            <AppIcon name="flash" size={16} color={colors.success} />
                           </View>
-                          <View>
+                          <View style={{ flex: 1, minWidth: 0 }}>
                             <Text style={styles.cardTitle}>Báo cáo tiền điện, nước & dịch vụ</Text>
                             <Text style={styles.cardSubtitle}>Cơ cấu doanh thu dịch vụ thực nhận của dãy trọ</Text>
                           </View>
@@ -893,18 +1015,18 @@ export default function RedesignedReportsTab() {
 
                       <Card style={styles.porcelainCard}>
                         <View style={styles.chartHeader}>
-                          <View style={[styles.iconBadge, { backgroundColor: Colors.primaryLight }]}>
-                            <Ionicons name="flash" size={16} color={Colors.primary} />
+                          <View style={[styles.iconBadge, { backgroundColor: colors.primaryLight }]}>
+                            <AppIcon name="flash" size={16} color={colors.primary} />
                           </View>
                           <View style={styles.chartHeaderText}>
                             <Text style={styles.cardTitle}>Thống kê tiện ích</Text>
-                            <Text style={styles.cardSubtitle}>Chi phí điện, nước, Wifi/FPT theo bill thực tế 6 tháng gần nhất</Text>
+                            <Text style={styles.cardSubtitle}>Chi phí điện, nước, Wifi theo hóa đơn đã trả 6 tháng gần nhất</Text>
                           </View>
                         </View>
 
                         {utilityCostStats.current?.total === null ? (
                           <View style={styles.utilitySafeEmpty}>
-                            <Ionicons name="document-text-outline" size={28} color={Colors.textMuted} />
+                            <AppIcon name="document-text-outline" size={28} color={colors.textMuted} />
                             <Text style={styles.emptyTitle}>Chưa có dữ liệu tiện ích cho khoảng thời gian này.</Text>
                             <Text style={styles.emptyDesc}>Hãy thêm bill hoặc kiểm tra lại bộ lọc dãy trọ.</Text>
                           </View>
@@ -983,50 +1105,121 @@ export default function RedesignedReportsTab() {
 
                       <Card style={styles.porcelainCard}>
                         <View style={styles.chartHeader}>
-                          <View style={[styles.iconBadge, { backgroundColor: '#EFF6FF' }]}>
-                            <Ionicons name="swap-horizontal" size={16} color="#2563EB" />
+                          <View style={[styles.iconBadge, { backgroundColor: colors.primarySoft }]}>
+                            <AppIcon name="swap-horizontal" size={16} color={colors.primary} />
                           </View>
                           <View style={styles.chartHeaderText}>
                             <Text style={styles.cardTitle}>Thực nhận và thực chi điện nước</Text>
-                            <Text style={styles.cardSubtitle}>So sánh theo tháng, thực nhận tính theo phần hóa đơn đã thu</Text>
+                            <Text style={styles.cardSubtitle}>So sánh phần đã thu của khách và tiền trả nhà cung cấp</Text>
                           </View>
                         </View>
 
-                        <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                          <View style={styles.utilityTable}>
-                            <View style={[styles.utilityRow, styles.utilityHeaderRow]}>
-                              <Text style={[styles.utilityHeaderText, styles.utilityMonthCell]}>Tháng</Text>
-                              <Text style={styles.utilityHeaderText}>Điện thu</Text>
-                              <Text style={styles.utilityHeaderText}>Điện chi</Text>
-                              <Text style={styles.utilityHeaderText}>Nước thu</Text>
-                              <Text style={styles.utilityHeaderText}>Nước chi</Text>
-                              <Text style={styles.utilityHeaderText}>Chênh lệch</Text>
-                            </View>
-                            {utilityComparison.map((item) => {
-                              const margin = item.electricityIncome + item.waterIncome
-                                - item.electricityExpense - item.waterExpense;
-                              return (
-                                <View key={item.key} style={styles.utilityRow}>
-                                  <Text style={[styles.utilityMonth, styles.utilityMonthCell]}>{item.label}</Text>
-                                  <Text style={styles.utilityValue}>{formatMoney(item.electricityIncome)}</Text>
-                                  <Text style={styles.utilityExpense}>{formatMoney(item.electricityExpense)}</Text>
-                                  <Text style={styles.utilityValue}>{formatMoney(item.waterIncome)}</Text>
-                                  <Text style={styles.utilityExpense}>{formatMoney(item.waterExpense)}</Text>
-                                  <Text style={[styles.utilityMargin, margin < 0 && styles.utilityMarginNegative]}>
-                                    {formatMoney(margin)}
-                                  </Text>
-                                </View>
-                              );
-                            })}
+                        {/* Animated 2-option Segmented Switch -> 3 spacious non-clipping columns on 390px */}
+                        <SegmentedControl
+                          size="sm"
+                          value={utilityCompareKind}
+                          onChange={setUtilityCompareKind}
+                          style={{ marginBottom: 12 }}
+                          options={[
+                            { key: 'electricity', label: 'Tiền điện', icon: 'flash' },
+                            { key: 'water', label: 'Tiền nước', icon: 'water' },
+                          ]}
+                        />
+
+                        <View style={{ borderRadius: 12, borderWidth: 1, borderColor: colors.border, overflow: 'hidden' }}>
+                          <View
+                            style={{
+                              flexDirection: 'row',
+                              alignItems: 'center',
+                              backgroundColor: colors.surfaceMuted,
+                              paddingHorizontal: 12,
+                              paddingVertical: 9,
+                            }}
+                          >
+                            <Text style={{ width: 68, fontSize: 11.5, fontFamily: Typography.fontFamily.bold, color: colors.textSecondary }}>
+                              Tháng
+                            </Text>
+                            <Text style={{ flex: 1, textAlign: 'right', fontSize: 11.5, fontFamily: Typography.fontFamily.bold, color: colors.textSecondary }}>
+                              Thu khách
+                            </Text>
+                            <Text style={{ flex: 1, textAlign: 'right', fontSize: 11.5, fontFamily: Typography.fontFamily.bold, color: colors.textSecondary }}>
+                              {utilityCompareKind === 'electricity' ? 'Trả EVN' : 'Trả nước'}
+                            </Text>
                           </View>
-                        </ScrollView>
+                          {utilityComparison.map((item, idx) => {
+                            const inc = utilityCompareKind === 'electricity' ? item.electricityIncome : item.waterIncome;
+                            const exp = utilityCompareKind === 'electricity' ? item.electricityExpense : item.waterExpense;
+                            return (
+                              <View
+                                key={item.key}
+                                style={{
+                                  flexDirection: 'row',
+                                  alignItems: 'center',
+                                  paddingHorizontal: 12,
+                                  paddingVertical: 9,
+                                  borderTopWidth: idx === 0 ? StyleSheet.hairlineWidth : StyleSheet.hairlineWidth,
+                                  borderTopColor: colors.border,
+                                }}
+                              >
+                                <Text style={{ width: 68, fontSize: 12.5, fontFamily: Typography.fontFamily.semibold, color: colors.textPrimary, fontVariant: ['tabular-nums'] }}>
+                                  {item.label}
+                                </Text>
+                                <Text style={{ flex: 1, textAlign: 'right', fontSize: 12.5, fontFamily: Typography.fontFamily.semibold, color: colors.successDark, fontVariant: ['tabular-nums'] }}>
+                                  {formatMoney(inc)}
+                                </Text>
+                                <Text style={{ flex: 1, textAlign: 'right', fontSize: 12.5, fontFamily: Typography.fontFamily.semibold, color: colors.warningDark, fontVariant: ['tabular-nums'] }}>
+                                  {formatMoney(exp)}
+                                </Text>
+                              </View>
+                            );
+                          })}
+                          {(() => {
+                            const totalInc = utilityComparison.reduce(
+                              (s, it) => s + (utilityCompareKind === 'electricity' ? it.electricityIncome : it.waterIncome),
+                              0,
+                            );
+                            const totalExp = utilityComparison.reduce(
+                              (s, it) => s + (utilityCompareKind === 'electricity' ? it.electricityExpense : it.waterExpense),
+                              0,
+                            );
+                            const diff = totalInc - totalExp;
+                            return (
+                              <View
+                                style={{
+                                  flexDirection: 'row',
+                                  alignItems: 'center',
+                                  justifyContent: 'space-between',
+                                  paddingHorizontal: 12,
+                                  paddingVertical: 10,
+                                  backgroundColor: colors.surfaceMuted,
+                                  borderTopWidth: 1,
+                                  borderTopColor: colors.border,
+                                }}
+                              >
+                                <Text style={{ fontSize: 12, fontFamily: Typography.fontFamily.bold, color: colors.textPrimary }}>
+                                  Chênh lệch {utilityComparison.length} tháng ({utilityCompareKind === 'electricity' ? 'Điện' : 'Nước'})
+                                </Text>
+                                <Text
+                                  style={{
+                                    fontSize: 13,
+                                    fontFamily: Typography.fontFamily.bold,
+                                    color: diff >= 0 ? colors.successDark : colors.dangerDark,
+                                    fontVariant: ['tabular-nums'],
+                                  }}
+                                >
+                                  {diff >= 0 ? '+' : ''}{formatMoney(diff)}
+                                </Text>
+                              </View>
+                            );
+                          })()}
+                        </View>
                       </Card>
 
                       {/* Báo cáo Chi phí Vận hành */}
                       <Card style={styles.porcelainCard}>
                         <View style={styles.chartHeader}>
-                          <View style={[styles.iconBadge, { backgroundColor: '#FEF3C7' }]}>
-                            <Ionicons name="calculator" size={16} color="#D97706" />
+                          <View style={[styles.iconBadge, { backgroundColor: colors.warningLight }]}>
+                            <AppIcon name="calculator" size={16} color={colors.warning} />
                           </View>
                           <View>
                             <Text style={styles.cardTitle}>Phân bổ hao phí vận hành</Text>
@@ -1082,20 +1275,20 @@ export default function RedesignedReportsTab() {
               {/* Debt & Occupancy KPI summary */}
               <View style={styles.bentoRow}>
                 <Card style={[styles.porcelainCard, styles.bentoItem]}>
-                  <View style={[styles.iconBadge, { backgroundColor: '#FEF3C7' }]}>
-                    <Ionicons name="warning" size={16} color="#D97706" />
+                  <View style={[styles.iconBadge, { backgroundColor: colors.warningLight }]}>
+                    <AppIcon name="warning" size={16} color={colors.warning} />
                   </View>
                   <Text style={styles.bentoLabelSmall}>Tổng công nợ</Text>
-                  <Text style={[styles.bentoValue, { color: '#D97706' }]}>{formatMoney(totalOutstandingDebt)}</Text>
+                  <Text style={[styles.bentoValue, { color: colors.warning }]}>{formatMoney(totalOutstandingDebt)}</Text>
                   <Text style={styles.bentoSubtext}>Số tiền chưa thu</Text>
                 </Card>
 
                 <Card style={[styles.porcelainCard, styles.bentoItem]}>
-                  <View style={[styles.iconBadge, { backgroundColor: '#EFF6FF' }]}>
-                    <Ionicons name="home" size={16} color="#2563EB" />
+                  <View style={[styles.iconBadge, { backgroundColor: colors.primarySoft }]}>
+                    <AppIcon name="home" size={16} color={colors.primary} />
                   </View>
                   <Text style={styles.bentoLabelSmall}>Tỷ lệ lấp đầy</Text>
-                  <Text style={[styles.bentoValue, { color: '#2563EB' }]}>{occupancyRate.toFixed(0)}%</Text>
+                  <Text style={[styles.bentoValue, { color: colors.primary }]}>{occupancyRate.toFixed(0)}%</Text>
                   <Text style={styles.bentoSubtext}>{occupiedCount}/{totalRoomsCount} phòng thuê</Text>
                 </Card>
               </View>
@@ -1104,7 +1297,7 @@ export default function RedesignedReportsTab() {
               <Card style={styles.porcelainCard}>
                 <View style={styles.statusHeaderRow}>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                    <Ionicons name="bed-outline" size={16} color="#2563EB" />
+                    <AppIcon name="bed-outline" size={16} color={colors.primary} />
                     <Text style={styles.cardTitle}>Tỷ lệ phòng đang thuê / trống</Text>
                   </View>
                   <Text style={styles.statusPercentageText}>{occupancyRate.toFixed(0)}%</Text>
@@ -1116,16 +1309,16 @@ export default function RedesignedReportsTab() {
 
                 <View style={styles.statusCountersRow}>
                   <View style={styles.counterItem}>
-                    <View style={[styles.counterIndicator, { backgroundColor: '#2563EB' }]} />
+                    <View style={[styles.counterIndicator, { backgroundColor: colors.primary }]} />
                     <Text style={styles.counterLabel}>Đang thuê: {occupiedCount}</Text>
                   </View>
                   <View style={styles.counterItem}>
-                    <View style={[styles.counterIndicator, { backgroundColor: '#10B981' }]} />
+                    <View style={[styles.counterIndicator, { backgroundColor: colors.success }]} />
                     <Text style={styles.counterLabel}>Phòng trống: {vacantCount}</Text>
                   </View>
                   {otherCount > 0 && (
                     <View style={styles.counterItem}>
-                      <View style={[styles.counterIndicator, { backgroundColor: '#F59E0B' }]} />
+                      <View style={[styles.counterIndicator, { backgroundColor: colors.warning }]} />
                       <Text style={styles.counterLabel}>Bảo trì/Cọc: {otherCount}</Text>
                     </View>
                   )}
@@ -1135,13 +1328,13 @@ export default function RedesignedReportsTab() {
               {/* List of outstanding debt rooms */}
               <View style={styles.listSection}>
                 <View style={styles.sectionHeaderRow}>
-                  <Ionicons name="alert-circle" size={18} color="#D97706" />
+                  <AppIcon name="alert-circle" size={18} color="#D97706" />
                   <Text style={styles.sectionTitleText}>Phòng còn nợ tiền ({debtRooms.length})</Text>
                 </View>
 
                 {debtRooms.length === 0 ? (
                   <Card style={[styles.porcelainCard, styles.emptyCard]}>
-                    <Ionicons name="checkmark-circle-outline" size={36} color="#10B981" />
+                    <AppIcon name="checkmark-circle-outline" size={36} color="#10B981" />
                     <Text style={styles.emptyTitle}>Tuyệt vời! Không có nợ đọng</Text>
                     <Text style={styles.emptyDesc}>Tất cả các phòng đã được thanh toán đầy đủ các hóa đơn.</Text>
                   </Card>
@@ -1153,7 +1346,7 @@ export default function RedesignedReportsTab() {
                           <View>
                             <Text style={styles.ledgerRoomName}>{room.name}</Text>
                             <View style={styles.tenantMetaRow}>
-                              <Ionicons name="person-outline" size={11} color="#6B7280" />
+                              <AppIcon name="person-outline" size={11} color="#6B7280" />
                               <Text style={styles.ledgerTenantName}>{room.tenant_name}</Text>
                             </View>
                           </View>
@@ -1171,7 +1364,7 @@ export default function RedesignedReportsTab() {
                               onPress={() => handlePhoneCall(room.tenant_phone, room.tenant_name)}
                               activeOpacity={0.7}
                             >
-                              <Ionicons name="call" size={12} color="#FFFFFF" />
+                              <AppIcon name="call" size={12} color="#FFFFFF" />
                               <Text style={styles.actionBtnCallText}>Gọi nhắc nợ</Text>
                             </TouchableOpacity>
                             
@@ -1208,13 +1401,13 @@ export default function RedesignedReportsTab() {
               {/* List of fully paid rooms */}
               <View style={styles.listSection}>
                 <View style={styles.sectionHeaderRow}>
-                  <Ionicons name="checkmark-circle" size={18} color="#10B981" />
+                  <AppIcon name="checkmark-circle" size={18} color="#10B981" />
                   <Text style={styles.sectionTitleText}>Phòng đã thanh toán ({paidRooms.length})</Text>
                 </View>
 
                 {paidRooms.length === 0 ? (
                   <Card style={[styles.porcelainCard, styles.emptyCard]}>
-                    <Ionicons name="people-outline" size={32} color="#94A3B8" />
+                    <AppIcon name="people-outline" size={32} color="#94A3B8" />
                     <Text style={styles.emptyTitle}>Chưa có phòng thanh toán</Text>
                     <Text style={styles.emptyDesc}>Chưa ghi nhận hóa đơn nào được thanh toán đầy đủ trong kỳ này.</Text>
                   </Card>
@@ -1226,13 +1419,13 @@ export default function RedesignedReportsTab() {
                           <View>
                             <Text style={styles.ledgerRoomName}>{room.name}</Text>
                             <View style={styles.tenantMetaRow}>
-                              <Ionicons name="person-outline" size={11} color="#6B7280" />
+                              <AppIcon name="person-outline" size={11} color="#6B7280" />
                               <Text style={styles.ledgerTenantName}>{room.tenant_name}</Text>
                             </View>
                           </View>
 
                           <View style={styles.ledgerPaidBadge}>
-                            <Ionicons name="checkmark-sharp" size={12} color="#10B981" />
+                            <AppIcon name="checkmark-sharp" size={12} color="#10B981" />
                             <Text style={styles.ledgerPaidText}>Đã thu đủ</Text>
                           </View>
                         </View>
@@ -1259,79 +1452,89 @@ export default function RedesignedReportsTab() {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: ThemePalette) => StyleSheet.create({
   safe: {
     flex: 1,
-    backgroundColor: '#F8FAFC',
+    backgroundColor: colors.background,
   },
-  coverageNotice: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, marginHorizontal: 20, marginBottom: 12, padding: 12, borderRadius: 12, backgroundColor: Colors.warningLight },
-  coverageNoticeText: { flex: 1, fontSize: 12, lineHeight: 17, fontFamily: Typography.fontFamily.medium, color: Colors.textSecondary },
+  coverageNotice: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, marginHorizontal: 20, marginBottom: 12, padding: 12, borderRadius: 12, backgroundColor: colors.warningLight },
+  coverageNoticeText: { flex: 1, fontSize: 12, lineHeight: 17, fontFamily: Typography.fontFamily.medium, color: colors.textSecondary },
   showMoreButton: { minHeight: 44, alignItems: 'center', justifyContent: 'center' },
-  showMoreText: { fontSize: 13, fontFamily: Typography.fontFamily.semibold, color: Colors.primary },
+  showMoreText: { fontSize: 13, fontFamily: Typography.fontFamily.semibold, color: colors.primary },
   /* Boarding House Filter selector horizontal */
   bhSelectorWrapper: {
-    backgroundColor: '#FFFFFF',
-    paddingVertical: 8,
-    borderBottomWidth: 1,
-    borderBottomColor: '#EAEAEF',
+    backgroundColor: colors.surface,
+    paddingTop: 8,
+    paddingBottom: 6,
   },
   bhSelectorScroll: {
-    paddingHorizontal: 20,
-    gap: 8,
+    paddingHorizontal: 16,
+    gap: 6,
   },
   bhChip: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 12,
-    paddingVertical: 7,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
     borderRadius: 10,
-    backgroundColor: '#F1F5F9',
+    backgroundColor: colors.surfaceMuted,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: colors.border,
     gap: 5,
   },
   bhChipActive: {
-    backgroundColor: '#2563EB',
-    borderColor: '#2563EB',
+    backgroundColor: colors.primary,
+    borderColor: colors.primary,
   },
   bhChipText: {
     fontSize: 12,
     fontFamily: Typography.fontFamily.medium,
-    color: '#475569',
+    color: colors.textSecondary,
   },
   bhChipTextActive: {
-    color: '#FFFFFF',
+    color: colors.textWhite,
     fontFamily: Typography.fontFamily.bold,
   },
 
-  /* Tab Segment switcher styles */
+  topControlsBar: {
+    backgroundColor: colors.surface,
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    paddingBottom: 10,
+    gap: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: colors.border,
+  },
+  dropdownRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
   tabContainer: {
     flexDirection: 'row',
-    paddingHorizontal: 20,
-    paddingVertical: 8,
-    backgroundColor: '#FFFFFF',
-    borderBottomWidth: 1,
-    borderBottomColor: '#EAEAEF',
+    backgroundColor: colors.surfaceMuted,
+    padding: 3,
+    borderRadius: 12,
+    gap: 4,
   },
   tabButton: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 9,
-    borderRadius: 10,
+    paddingVertical: 8,
+    borderRadius: 9,
     gap: 6,
   },
   tabButtonActive: {
-    backgroundColor: '#EFF6FF',
+    backgroundColor: colors.surface,
   },
   tabButtonText: {
-    fontSize: 13,
+    fontSize: 12.5,
     fontFamily: Typography.fontFamily.medium,
-    color: '#64748B',
+    color: colors.textSecondary,
   },
   tabButtonTextActive: {
-    color: '#2563EB',
+    color: colors.primaryDark,
     fontFamily: Typography.fontFamily.bold,
   },
 
@@ -1346,7 +1549,7 @@ const styles = StyleSheet.create({
   loadingText: {
     fontSize: 13,
     fontFamily: Typography.fontFamily.medium,
-    color: '#64748B',
+    color: colors.textMuted,
   },
 
   /* Scroll layouts */
@@ -1354,7 +1557,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   scrollContent: {
-    paddingHorizontal: 20,
+    paddingHorizontal: 16,
     paddingTop: 16,
     paddingBottom: 104,
   },
@@ -1368,7 +1571,7 @@ const styles = StyleSheet.create({
   /* Period Selector */
   periodContainer: {
     flexDirection: 'row',
-    backgroundColor: '#E2E8F0',
+    backgroundColor: colors.surfaceMuted,
     padding: 4,
     borderRadius: 12,
   },
@@ -1380,15 +1583,15 @@ const styles = StyleSheet.create({
     borderRadius: 8,
   },
   periodBtnActive: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.surface,
   },
   periodText: {
     fontSize: 12,
     fontFamily: Typography.fontFamily.medium,
-    color: '#52525B',
+    color: colors.textSecondary,
   },
   periodTextActive: {
-    color: '#2563EB',
+    color: colors.primary,
     fontFamily: Typography.fontFamily.bold,
   },
 
@@ -1414,7 +1617,7 @@ const styles = StyleSheet.create({
   bentoLabel: {
     fontSize: 10,
     fontFamily: Typography.fontFamily.bold,
-    color: '#64748B',
+    color: colors.textMuted,
     textTransform: 'uppercase',
     letterSpacing: 0.5,
     marginBottom: 4,
@@ -1422,7 +1625,7 @@ const styles = StyleSheet.create({
   bentoLabelSmall: {
     fontSize: 10,
     fontFamily: Typography.fontFamily.bold,
-    color: '#64748B',
+    color: colors.textMuted,
     textTransform: 'uppercase',
     letterSpacing: 0.5,
     marginTop: 4,
@@ -1431,11 +1634,12 @@ const styles = StyleSheet.create({
     fontSize: 22,
     fontFamily: Typography.fontFamily.bold,
     letterSpacing: -0.5,
+    fontVariant: ['tabular-nums'],
   },
   bentoSubtext: {
     fontSize: 11,
     fontFamily: Typography.fontFamily.regular,
-    color: '#64748B',
+    color: colors.textMuted,
     lineHeight: 15,
     marginTop: 6,
   },
@@ -1443,34 +1647,34 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 0,
     overflow: 'hidden',
-    borderRadius: 16,
-    backgroundColor: Colors.surface,
+    borderRadius: 18,
+    backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: colors.border,
   },
   bentoItem: {
     flex: 1,
-    padding: 16,
-    minHeight: 100,
+    padding: 15,
+    minHeight: 96,
     justifyContent: 'space-between',
     borderWidth: 0,
     borderRadius: 0,
     borderRightWidth: StyleSheet.hairlineWidth,
-    borderRightColor: '#E2E8F0',
+    borderRightColor: colors.border,
   },
   bentoValue: {
     fontSize: 16,
     fontFamily: Typography.fontFamily.bold,
     letterSpacing: -0.3,
     marginVertical: 2,
+    fontVariant: ['tabular-nums'],
   },
 
-  /* 3D Alabaster Porcelain Cards */
   porcelainCard: {
-    backgroundColor: '#FFFFFF', // Crisp White Porcelain
+    backgroundColor: colors.surface,
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: '#EAEAEF',
+    borderColor: colors.border,
     padding: 16,
   },
   cardHeader: {
@@ -1489,12 +1693,12 @@ const styles = StyleSheet.create({
   cardTitle: {
     fontSize: 14,
     fontFamily: Typography.fontFamily.bold,
-    color: '#0F172A',
+    color: colors.textPrimary,
   },
   cardSubtitle: {
     fontSize: 11,
     fontFamily: Typography.fontFamily.regular,
-    color: '#64748B',
+    color: colors.textMuted,
     marginTop: 1,
   },
 
@@ -1519,38 +1723,38 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     padding: 14,
     borderRadius: 16,
-    backgroundColor: Colors.primaryLight,
+    backgroundColor: colors.primaryLight,
     borderWidth: 1,
-    borderColor: Colors.primaryAlpha20,
+    borderColor: colors.primaryAlpha20,
   },
   utilitySafeHeroLabel: {
     fontSize: 11,
     fontFamily: Typography.fontFamily.bold,
-    color: Colors.primary,
+    color: colors.primary,
     textTransform: 'uppercase',
   },
   utilitySafeHeroValue: {
     marginTop: 4,
     fontSize: 24,
     fontFamily: Typography.fontFamily.bold,
-    color: Colors.textPrimary,
+    color: colors.textPrimary,
     letterSpacing: -0.5,
   },
   utilitySafeDelta: {
     paddingHorizontal: 10,
     paddingVertical: 7,
     borderRadius: 999,
-    backgroundColor: Colors.surface,
+    backgroundColor: colors.surface,
   },
   utilitySafeDeltaText: {
     fontSize: 11,
     fontFamily: Typography.fontFamily.bold,
   },
   utilitySafeDeltaUp: {
-    color: Colors.danger,
+    color: colors.danger,
   },
   utilitySafeDeltaDown: {
-    color: Colors.successDark,
+    color: colors.successDark,
   },
   utilitySafeKpiRow: {
     flexDirection: 'row',
@@ -1561,37 +1765,37 @@ const styles = StyleSheet.create({
     flex: 1,
     padding: 10,
     borderRadius: 14,
-    backgroundColor: Colors.background,
+    backgroundColor: colors.background,
     borderWidth: 1,
-    borderColor: Colors.borderLight,
+    borderColor: colors.borderLight,
   },
   utilitySafeKpiLabel: {
     fontSize: 11,
     fontFamily: Typography.fontFamily.bold,
-    color: Colors.textMuted,
+    color: colors.textMuted,
   },
   utilitySafeKpiValue: {
     marginTop: 4,
     fontSize: 12,
     fontFamily: Typography.fontFamily.bold,
-    color: Colors.textPrimary,
+    color: colors.textPrimary,
   },
   utilitySafeInsight: {
     gap: 5,
     marginTop: 10,
     padding: 12,
     borderRadius: 14,
-    backgroundColor: '#F8FAFC',
+    backgroundColor: colors.background,
   },
   utilitySafeInsightText: {
     fontSize: 12,
     fontFamily: Typography.fontFamily.medium,
-    color: Colors.textSecondary,
+    color: colors.textSecondary,
   },
   utilitySafeAlert: {
     fontSize: 12,
     fontFamily: Typography.fontFamily.bold,
-    color: Colors.danger,
+    color: colors.danger,
   },
   utilitySafeMonthList: {
     gap: 8,
@@ -1600,7 +1804,7 @@ const styles = StyleSheet.create({
   utilitySafeMonthRow: {
     paddingVertical: 8,
     borderBottomWidth: 1,
-    borderBottomColor: Colors.borderLight,
+    borderBottomColor: colors.borderLight,
   },
   utilitySafeMonthTop: {
     flexDirection: 'row',
@@ -1610,29 +1814,29 @@ const styles = StyleSheet.create({
   utilitySafeMonthLabel: {
     fontSize: 12,
     fontFamily: Typography.fontFamily.bold,
-    color: Colors.textPrimary,
+    color: colors.textPrimary,
   },
   utilitySafeMonthValue: {
     fontSize: 12,
     fontFamily: Typography.fontFamily.bold,
-    color: Colors.textSecondary,
+    color: colors.textSecondary,
   },
   utilitySafeMonthTrack: {
     height: 7,
     marginTop: 7,
     borderRadius: 999,
-    backgroundColor: Colors.background,
+    backgroundColor: colors.background,
     overflow: 'hidden',
   },
   utilitySafeMonthFill: {
     height: '100%',
     borderRadius: 999,
-    backgroundColor: Colors.primary,
+    backgroundColor: colors.primary,
   },
   utilityTable: {
     minWidth: 820,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: colors.border,
     borderRadius: 12,
     overflow: 'hidden',
   },
@@ -1641,18 +1845,18 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     borderBottomWidth: 1,
-    borderBottomColor: '#E2E8F0',
-    backgroundColor: '#FFFFFF',
+    borderBottomColor: colors.border,
+    backgroundColor: colors.surface,
   },
   utilityHeaderRow: {
-    backgroundColor: '#F1F5F9',
+    backgroundColor: colors.surfaceMuted,
   },
   utilityHeaderText: {
     width: 130,
     paddingHorizontal: 8,
     fontSize: 11,
     fontFamily: Typography.fontFamily.bold,
-    color: '#475569',
+    color: colors.textSecondary,
     textAlign: 'right',
   },
   utilityMonthCell: {
@@ -1663,14 +1867,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     fontSize: 11,
     fontFamily: Typography.fontFamily.bold,
-    color: '#0F172A',
+    color: colors.textPrimary,
   },
   utilityValue: {
     width: 130,
     paddingHorizontal: 8,
     fontSize: 11,
     fontFamily: Typography.fontFamily.semibold,
-    color: '#059669',
+    color: colors.success,
     textAlign: 'right',
   },
   utilityExpense: {
@@ -1678,7 +1882,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     fontSize: 11,
     fontFamily: Typography.fontFamily.semibold,
-    color: '#D97706',
+    color: colors.warning,
     textAlign: 'right',
   },
   utilityMargin: {
@@ -1686,21 +1890,22 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     fontSize: 11,
     fontFamily: Typography.fontFamily.bold,
-    color: '#059669',
+    color: colors.success,
     textAlign: 'right',
   },
   utilityMarginNegative: {
-    color: '#DC2626',
+    color: colors.danger,
   },
   barChartContainer3D: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'flex-end',
-    height: 140,
-    paddingTop: 10,
+    minHeight: 184,
+    paddingTop: 14,
+    marginTop: 6,
     paddingHorizontal: 4,
     borderBottomWidth: 1,
-    borderBottomColor: '#EAEAEF',
+    borderBottomColor: colors.border,
   },
   bar3DGroup: {
     alignItems: 'center',
@@ -1765,7 +1970,7 @@ const styles = StyleSheet.create({
   bar3DLabel: {
     fontSize: 9,
     fontFamily: Typography.fontFamily.semibold,
-    color: '#64748B',
+    color: colors.textMuted,
     marginTop: 4,
   },
   chartLegendsRow: {
@@ -1787,7 +1992,7 @@ const styles = StyleSheet.create({
   legendLabel: {
     fontSize: 11,
     fontFamily: Typography.fontFamily.medium,
-    color: '#475569',
+    color: colors.textSecondary,
   },
 
   /* Stacked Segment Tube */
@@ -1797,9 +2002,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     overflow: 'hidden',
     marginBottom: 12,
-    backgroundColor: '#F1F5F9',
+    backgroundColor: colors.surfaceMuted,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: colors.border,
   },
   glossOverlay: {
     position: 'absolute',
@@ -1820,7 +2025,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingVertical: 7,
     borderBottomWidth: 1,
-    borderBottomColor: '#F1F5F9',
+    borderBottomColor: colors.borderLight,
   },
   breakdownLeft: {
     flexDirection: 'row',
@@ -1835,7 +2040,7 @@ const styles = StyleSheet.create({
   breakdownName: {
     fontSize: 12,
     fontFamily: Typography.fontFamily.medium,
-    color: '#475569',
+    color: colors.textSecondary,
   },
   breakdownRight: {
     flexDirection: 'row',
@@ -1845,19 +2050,19 @@ const styles = StyleSheet.create({
   breakdownVal: {
     fontSize: 12,
     fontFamily: Typography.fontFamily.bold,
-    color: '#0F172A',
+    color: colors.textPrimary,
   },
   breakdownPct: {
     fontSize: 10,
     fontFamily: Typography.fontFamily.semibold,
-    color: '#64748B',
+    color: colors.textMuted,
     width: 38,
     textAlign: 'right',
   },
   noDataText: {
     fontSize: 11,
     fontFamily: Typography.fontFamily.regular,
-    color: '#64748B',
+    color: colors.textMuted,
     textAlign: 'center',
     paddingVertical: 14,
   },
@@ -1872,7 +2077,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingVertical: 10,
     borderBottomWidth: 1,
-    borderBottomColor: '#F1F5F9',
+    borderBottomColor: colors.borderLight,
   },
   yearlyLabelCol: {
     gap: 2,
@@ -1880,12 +2085,12 @@ const styles = StyleSheet.create({
   yearlyValueYear: {
     fontSize: 14,
     fontFamily: Typography.fontFamily.bold,
-    color: '#0F172A',
+    color: colors.textPrimary,
   },
   yearlyValueSub: {
     fontSize: 10,
     fontFamily: Typography.fontFamily.regular,
-    color: '#94A3B8',
+    color: colors.textMuted,
   },
   yearlyDataCol: {
     flex: 1,
@@ -1900,7 +2105,7 @@ const styles = StyleSheet.create({
   moneyLabel: {
     fontSize: 10,
     fontFamily: Typography.fontFamily.medium,
-    color: '#64748B',
+    color: colors.textMuted,
   },
   moneyVal: {
     fontSize: 11,
@@ -1908,13 +2113,13 @@ const styles = StyleSheet.create({
   },
   dividerDot: {
     height: 1,
-    backgroundColor: '#EAEAEF',
+    backgroundColor: colors.border,
     marginVertical: 2,
   },
   moneyLabelBold: {
     fontSize: 10,
     fontFamily: Typography.fontFamily.bold,
-    color: '#0F172A',
+    color: colors.textPrimary,
   },
   moneyValBold: {
     fontSize: 11,
@@ -1926,7 +2131,7 @@ const styles = StyleSheet.create({
   },
   accuItem: {
     flex: 1,
-    backgroundColor: '#F1F5F9',
+    backgroundColor: colors.surfaceMuted,
     padding: 10,
     borderRadius: 12,
     gap: 3,
@@ -1934,7 +2139,7 @@ const styles = StyleSheet.create({
   accuLabel: {
     fontSize: 9,
     fontFamily: Typography.fontFamily.bold,
-    color: '#64748B',
+    color: colors.textMuted,
     textTransform: 'uppercase',
   },
   accuVal: {
@@ -1952,13 +2157,13 @@ const styles = StyleSheet.create({
   emptyTitle: {
     fontSize: 14,
     fontFamily: Typography.fontFamily.bold,
-    color: '#1E293B',
+    color: colors.textPrimary,
     marginTop: 4,
   },
   emptyDesc: {
     fontSize: 11,
     fontFamily: Typography.fontFamily.regular,
-    color: '#64748B',
+    color: colors.textMuted,
     textAlign: 'center',
     lineHeight: 16,
   },
@@ -1973,17 +2178,17 @@ const styles = StyleSheet.create({
   statusPercentageText: {
     fontSize: 15,
     fontFamily: Typography.fontFamily.bold,
-    color: '#2563EB',
+    color: colors.primary,
   },
   progressBarBg: {
     height: 8,
-    backgroundColor: '#E2E8F0',
+    backgroundColor: colors.surfaceMuted,
     borderRadius: 4,
     overflow: 'hidden',
   },
   progressBarFill: {
     height: '100%',
-    backgroundColor: '#2563EB',
+    backgroundColor: colors.primary,
     borderRadius: 4,
   },
   statusCountersRow: {
@@ -2004,7 +2209,7 @@ const styles = StyleSheet.create({
   counterLabel: {
     fontSize: 11,
     fontFamily: Typography.fontFamily.medium,
-    color: '#475569',
+    color: colors.textSecondary,
   },
 
   /* Ledger section */
@@ -2021,23 +2226,18 @@ const styles = StyleSheet.create({
   sectionTitleText: {
     fontSize: 14,
     fontFamily: Typography.fontFamily.bold,
-    color: '#1E293B',
+    color: colors.textPrimary,
   },
   ledgerList: {
     gap: 10,
   },
   ledgerCard: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.surface,
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: '#EAEAEF',
-    padding: 12,
+    borderColor: colors.border,
+    padding: 14,
     gap: 10,
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.03,
-    shadowRadius: 6,
-    elevation: 2,
   },
   ledgerCardHeader: {
     flexDirection: 'row',
@@ -2047,7 +2247,7 @@ const styles = StyleSheet.create({
   ledgerRoomName: {
     fontSize: 15,
     fontFamily: Typography.fontFamily.bold,
-    color: '#1E293B',
+    color: colors.textPrimary,
   },
   tenantMetaRow: {
     flexDirection: 'row',
@@ -2058,7 +2258,7 @@ const styles = StyleSheet.create({
   ledgerTenantName: {
     fontSize: 11,
     fontFamily: Typography.fontFamily.medium,
-    color: '#6B7280',
+    color: colors.textMuted,
   },
   ledgerDebtInfo: {
     alignItems: 'flex-end',
@@ -2066,18 +2266,18 @@ const styles = StyleSheet.create({
   ledgerDebtLabel: {
     fontSize: 9,
     fontFamily: Typography.fontFamily.bold,
-    color: '#94A3B8',
+    color: colors.textMuted,
     textTransform: 'uppercase',
   },
   ledgerDebtValue: {
     fontSize: 13,
     fontFamily: Typography.fontFamily.bold,
-    color: '#D97706',
+    color: colors.warning,
   },
   ledgerPaidBadge: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#ECFDF5',
+    backgroundColor: colors.successLight,
     paddingHorizontal: 8,
     paddingVertical: 4,
     borderRadius: 12,
@@ -2086,24 +2286,24 @@ const styles = StyleSheet.create({
   ledgerPaidText: {
     fontSize: 10,
     fontFamily: Typography.fontFamily.bold,
-    color: '#10B981',
+    color: colors.success,
   },
   paidMetadata: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    backgroundColor: '#F8FAFC',
+    backgroundColor: colors.background,
     padding: 8,
     borderRadius: 8,
   },
   paidLabel: {
     fontSize: 11,
     fontFamily: Typography.fontFamily.medium,
-    color: '#64748B',
+    color: colors.textMuted,
   },
   paidValue: {
     fontSize: 11,
     fontFamily: Typography.fontFamily.bold,
-    color: '#1E293B',
+    color: colors.textPrimary,
   },
   ledgerActions: {
     flexDirection: 'row',
@@ -2113,7 +2313,7 @@ const styles = StyleSheet.create({
   actionBtnCall: {
     flex: 1,
     flexDirection: 'row',
-    backgroundColor: '#2563EB',
+    backgroundColor: colors.primary,
     paddingVertical: 8,
     borderRadius: 8,
     alignItems: 'center',
@@ -2127,9 +2327,9 @@ const styles = StyleSheet.create({
   },
   actionBtnDetail: {
     flex: 1.2,
-    backgroundColor: '#F1F5F9',
+    backgroundColor: colors.surfaceMuted,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: colors.border,
     paddingVertical: 8,
     borderRadius: 8,
     alignItems: 'center',
@@ -2137,9 +2337,9 @@ const styles = StyleSheet.create({
   },
   actionBtnDetailFull: {
     flex: 1,
-    backgroundColor: '#F1F5F9',
+    backgroundColor: colors.surfaceMuted,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: colors.border,
     paddingVertical: 8,
     borderRadius: 8,
     alignItems: 'center',
@@ -2148,6 +2348,6 @@ const styles = StyleSheet.create({
   actionBtnDetailText: {
     fontSize: 11,
     fontFamily: Typography.fontFamily.bold,
-    color: '#475569',
+    color: colors.textSecondary,
   },
 });

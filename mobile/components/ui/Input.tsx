@@ -1,11 +1,31 @@
 /**
- * TrọCare Mobile — Form Input Component
- * Includes focus ring, inline error display, and disabled state (for readonly fields like email).
+ * TrọCare Mobile — Standardized Theme-Aware Form Input (Light & Dark Mode)
  */
 
-import React, { useState } from 'react';
-import { View, TextInput, Text, StyleSheet, ViewStyle, TextInputProps } from 'react-native';
-import Colors from '@/constants/Colors';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Platform,
+  StyleProp,
+  StyleSheet,
+  Text,
+  TextInput,
+  TextInputProps,
+  TextStyle,
+  TouchableOpacity,
+  View,
+  ViewStyle,
+} from 'react-native';
+import Animated, {
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withSequence,
+  withTiming,
+} from 'react-native-reanimated';
+import AppIcon from '@/components/ui/AppIcon';
+import { useThemeColors } from '@/constants/Colors';
+import { MotionTokens } from '@/constants/DesignSystem';
+import { useThemeStore } from '@/store/themeStore';
 import Typography from '@/constants/Typography';
 
 interface InputProps extends Omit<TextInputProps, 'style'> {
@@ -14,7 +34,10 @@ interface InputProps extends Omit<TextInputProps, 'style'> {
   hint?: string;
   required?: boolean;
   disabled?: boolean;
-  containerStyle?: ViewStyle;
+  clearable?: boolean;
+  onClear?: () => void;
+  containerStyle?: StyleProp<ViewStyle>;
+  inputStyle?: StyleProp<TextStyle>;
   icon?: React.ReactNode;
   leftIcon?: React.ReactNode;
   rightIcon?: React.ReactNode;
@@ -26,117 +49,135 @@ export default function Input({
   hint,
   required = false,
   disabled = false,
+  clearable = false,
+  onClear,
   containerStyle,
+  inputStyle,
   icon,
   leftIcon,
   rightIcon,
+  onFocus,
+  onBlur,
   ...inputProps
 }: InputProps) {
+  const colors = useThemeColors();
+  const isDark = useThemeStore((s) => s.isDark);
+  const reducedMotion = useReducedMotion();
   const [isFocused, setIsFocused] = useState(false);
+  const shakeX = useSharedValue(0);
+  const prevErrorRef = useRef<string | undefined>(error);
+
+  useEffect(() => {
+    if (error && error !== prevErrorRef.current && !reducedMotion) {
+      shakeX.value = withSequence(
+        withTiming(-5, { duration: 45, easing: MotionTokens.easing.outQuart }),
+        withTiming(5, { duration: 55, easing: MotionTokens.easing.outQuart }),
+        withTiming(-3, { duration: 45, easing: MotionTokens.easing.outQuart }),
+        withTiming(0, { duration: 55, easing: MotionTokens.easing.outQuart }),
+      );
+    }
+    prevErrorRef.current = error;
+  }, [error, reducedMotion, shakeX]);
+
+  const shakeStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: shakeX.value }],
+  }));
+
   const activeLeftIcon = leftIcon || icon;
+  const showClear = clearable && !disabled && Boolean(inputProps.value && String(inputProps.value).length > 0);
 
   return (
     <View style={[styles.container, containerStyle]}>
-      {label && (
-        <Text style={styles.label}>
+      {label ? (
+        <Text style={[styles.label, { color: colors.textSecondary }]}>
           {label}
-          {required && <Text style={styles.required}> *</Text>}
+          {required ? <Text style={{ color: colors.danger }}> *</Text> : null}
         </Text>
-      )}
-      <View
+      ) : null}
+      <Animated.View
         style={[
           styles.inputWrapper,
-          isFocused && styles.inputFocused,
-          error && styles.inputError,
-          disabled && styles.inputDisabled,
+          { backgroundColor: colors.inputBg, borderColor: colors.borderStrong },
+          isFocused && !error && { borderColor: colors.primary, borderWidth: 1.5, backgroundColor: colors.surface },
+          error ? { borderColor: colors.danger, borderWidth: 1.5 } : null,
+          disabled && { backgroundColor: colors.surfaceMuted, borderColor: colors.border },
+          shakeStyle,
         ]}
       >
-        {activeLeftIcon && <View style={styles.leftIcon}>{activeLeftIcon}</View>}
+        {activeLeftIcon ? <View style={styles.leftIcon}>{activeLeftIcon}</View> : null}
         <TextInput
-          style={[styles.input, disabled && styles.textDisabled]}
-          placeholderTextColor={Colors.textMuted}
+          style={[
+            styles.input,
+            { color: disabled ? colors.textMuted : colors.textPrimary },
+            inputStyle,
+          ]}
+          placeholderTextColor={colors.textMuted}
           editable={!disabled}
           accessibilityLabel={label}
           accessibilityState={{ disabled }}
-          onFocus={() => setIsFocused(true)}
-          onBlur={() => setIsFocused(false)}
           {...inputProps}
+          onFocus={(e) => {
+            setIsFocused(true);
+            onFocus?.(e);
+          }}
+          onBlur={(e) => {
+            setIsFocused(false);
+            onBlur?.(e);
+          }}
         />
-        {rightIcon && <View style={styles.rightIcon}>{rightIcon}</View>}
-      </View>
-      {error && <Text style={styles.error}>{error}</Text>}
-      {hint && !error && <Text style={styles.hint}>{hint}</Text>}
+        {showClear ? (
+          <TouchableOpacity
+            onPress={() => {
+              if (onClear) onClear();
+              else inputProps.onChangeText?.('');
+            }}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel="Xóa nội dung"
+            style={styles.clearBtn}
+          >
+            <AppIcon name="close-circle" size={18} color={colors.textMuted} />
+          </TouchableOpacity>
+        ) : null}
+        {rightIcon ? <View style={styles.rightIcon}>{rightIcon}</View> : null}
+      </Animated.View>
+      {error ? <Text style={[styles.error, { color: colors.danger }]}>{error}</Text> : null}
+      {hint && !error ? <Text style={[styles.hint, { color: colors.textMuted }]}>{hint}</Text> : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    marginBottom: 16,
-  },
+  container: { marginBottom: 14 },
   label: {
-    fontSize: 13,
-    fontFamily: Typography.fontFamily.medium,
-    color: Colors.textSecondary,
+    fontSize: 12.5,
+    fontFamily: Typography.fontFamily.semibold,
     marginBottom: 6,
     letterSpacing: -0.1,
-  },
-  required: {
-    color: Colors.danger,
   },
   inputWrapper: {
     flexDirection: 'row',
     alignItems: 'center',
+    minHeight: 46,
+    minWidth: 0,
     borderWidth: 1,
-    borderColor: '#cbd5e1',
-    borderRadius: 10,
-    backgroundColor: Colors.surface,
+    borderRadius: 12,
     overflow: 'hidden',
   },
-  inputFocused: {
-    borderColor: Colors.primary,
-  },
-  inputError: {
-    borderColor: Colors.danger,
-  },
-  inputDisabled: {
-    backgroundColor: '#f1f5f9',
-    borderColor: '#e2e8f0',
-  },
-  leftIcon: {
-    paddingLeft: 12,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  rightIcon: {
-    paddingRight: 12,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
+  leftIcon: { paddingLeft: 12, justifyContent: 'center', alignItems: 'center' },
+  clearBtn: { width: 30, height: 30, marginRight: 6, justifyContent: 'center', alignItems: 'center' },
+  rightIcon: { paddingRight: 12, justifyContent: 'center', alignItems: 'center' },
   input: {
     flex: 1,
-    paddingVertical: 12,
-    paddingHorizontal: 14,
+    minWidth: 0,
+    width: '100%',
+    paddingVertical: 11,
+    paddingHorizontal: 13,
     fontSize: 14,
     fontFamily: Typography.fontFamily.regular,
-    color: Colors.textPrimary,
-    letterSpacing: -0.15,
-  },
-  textDisabled: {
-    color: Colors.textMuted,
-  },
-  error: {
-    marginTop: 4,
-    fontSize: 12,
-    fontFamily: Typography.fontFamily.regular,
-    color: Colors.danger,
     letterSpacing: -0.1,
+    ...(Platform.OS === 'web' ? ({ outlineStyle: 'none' } as any) : {}),
   },
-  hint: {
-    marginTop: 4,
-    fontSize: 12,
-    fontFamily: Typography.fontFamily.regular,
-    color: Colors.textMuted,
-    letterSpacing: -0.1,
-  },
+  error: { marginTop: 5, fontSize: 12, fontFamily: Typography.fontFamily.medium },
+  hint: { marginTop: 5, fontSize: 12, fontFamily: Typography.fontFamily.regular },
 });

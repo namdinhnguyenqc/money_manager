@@ -3,7 +3,7 @@
  * CRUD interface for transaction categories.
  */
 
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import {
   View,
   Text,
@@ -17,8 +17,8 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, Stack } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
-import Colors from '@/constants/Colors';
+import AppIcon from '@/components/ui/AppIcon';
+import { useThemeColors, type ThemePalette } from '@/constants/Colors';
 import Typography from '@/constants/Typography';
 import Button from '@/components/ui/Button';
 import Card from '@/components/ui/Card';
@@ -49,6 +49,8 @@ const COLOR_PALETTE = [
 ];
 
 export default function CategoriesScreen() {
+  const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const router = useRouter();
   const { showSuccess, showError } = useAppToast();
 
@@ -68,18 +70,18 @@ export default function CategoriesScreen() {
   const [color, setColor] = useState('#6366f1');
   const [walletId, setWalletId] = useState('');
 
-  const fetchData = useCallback(async () => {
+  const fetchData = useCallback(async (force = false) => {
     try {
-      setLoading(true);
+      if (!force) setLoading(true);
       const [cRes, wRes] = await Promise.all([
-        apiGet<any>('/categories'),
-        loadWallets(),
+        apiGet<any>('/categories', force ? { forceRefresh: true } : undefined),
+        loadWallets(force ? { forceRefresh: true } : undefined),
       ]);
 
       setCategories(cRes?.data ?? []);
       setWallets(wRes);
       if (wRes.length > 0) {
-        setWalletId(wRes[0].id);
+        setWalletId((prev) => prev || wRes[0].id);
       }
     } catch (e: any) {
       showError(e?.message || 'Không thể tải danh sách danh mục.', 'Không tải được danh mục');
@@ -115,7 +117,7 @@ export default function CategoriesScreen() {
       showSuccess('Danh mục mới đã được thêm.', 'Đã tạo danh mục');
       setName('');
       setShowAddForm(false);
-      fetchData();
+      await fetchData(true);
     } catch (e: any) {
       showError(e?.message || 'Không thể tạo danh mục.', 'Tạo danh mục chưa thành công');
     } finally {
@@ -136,7 +138,7 @@ export default function CategoriesScreen() {
             try {
               await apiDelete<any>(`/categories/${id}`);
               showSuccess('Danh mục đã được xóa.', 'Đã xóa danh mục');
-              fetchData();
+              await fetchData(true);
             } catch (e: any) {
               showError(e?.message || 'Không thể xóa danh mục.', 'Xóa danh mục chưa thành công');
             }
@@ -184,10 +186,9 @@ export default function CategoriesScreen() {
                   }}
                   activeOpacity={0.8}
                 >
-                  <Ionicons
-                    name="arrow-down-circle"
+                  <AppIcon                    name="arrow-down-circle"
                     size={16}
-                    color={activeTab === 'income' ? '#fff' : Colors.successDark}
+                    color={activeTab === 'income' ? '#fff' : colors.successDark}
                   />
                   <Text style={[styles.tabText, activeTab === 'income' && styles.tabTextActive]}>
                     Danh mục Thu
@@ -202,10 +203,9 @@ export default function CategoriesScreen() {
                   }}
                   activeOpacity={0.8}
                 >
-                  <Ionicons
-                    name="arrow-up-circle"
+                  <AppIcon                    name="arrow-up-circle"
                     size={16}
-                    color={activeTab === 'expense' ? '#fff' : Colors.danger}
+                    color={activeTab === 'expense' ? '#fff' : colors.danger}
                   />
                   <Text style={[styles.tabText, activeTab === 'expense' && styles.tabTextActive]}>
                     Danh mục Chi
@@ -220,19 +220,17 @@ export default function CategoriesScreen() {
                 activeOpacity={0.7}
               >
                 <View style={styles.toggleFormLeft}>
-                  <Ionicons
-                    name={showAddForm ? 'close-circle-outline' : 'add-circle-outline'}
+                  <AppIcon                    name={showAddForm ? 'close-circle-outline' : 'add-circle-outline'}
                     size={20}
-                    color={Colors.primary}
+                    color={colors.primary}
                   />
                   <Text style={styles.toggleFormText}>
                     {showAddForm ? 'Đóng trình tạo danh mục' : 'Tạo thêm danh mục mới'}
                   </Text>
                 </View>
-                <Ionicons
-                  name={showAddForm ? 'chevron-up' : 'chevron-down'}
+                <AppIcon                  name={showAddForm ? 'chevron-up' : 'chevron-down'}
                   size={16}
-                  color={Colors.textMuted}
+                  color={colors.textMuted}
                 />
               </TouchableOpacity>
 
@@ -250,7 +248,7 @@ export default function CategoriesScreen() {
                         value={name}
                         onChangeText={setName}
                         placeholder="Ví dụ: Tiền điện, Mua sắm nội thất, Quỹ đen..."
-                        placeholderTextColor={Colors.textMuted}
+                        placeholderTextColor={colors.textMuted}
                       />
                     </View>
                   </View>
@@ -289,7 +287,7 @@ export default function CategoriesScreen() {
                           onPress={() => setColor(c)}
                         >
                           {color === c && (
-                            <Ionicons name="checkmark" size={14} color="#fff" />
+                            <AppIcon name="checkmark" size={14} color="#fff" />
                           )}
                         </TouchableOpacity>
                       ))}
@@ -316,10 +314,9 @@ export default function CategoriesScreen() {
                               ]}
                               onPress={() => setWalletId(w.id)}
                             >
-                              <Ionicons
-                                name="wallet-outline"
+                              <AppIcon                                name="wallet-outline"
                                 size={14}
-                                color={isSelected ? Colors.primary : Colors.textSecondary}
+                                color={isSelected ? colors.primary : colors.textSecondary}
                               />
                               <Text
                                 style={[
@@ -343,7 +340,7 @@ export default function CategoriesScreen() {
                     loading={submitting}
                     variant="primary"
                     fullWidth
-                    icon={<Ionicons name="checkmark-circle-outline" size={18} color="#fff" />}
+                    icon={<AppIcon name="checkmark-circle-outline" size={18} color="#fff" />}
                   />
                 </Card>
               )}
@@ -356,7 +353,7 @@ export default function CategoriesScreen() {
 
                 {filteredCategories.length === 0 ? (
                   <Card style={styles.emptyCard}>
-                    <Ionicons name="folder-open-outline" size={40} color={Colors.textMuted} />
+                    <AppIcon name="folder-open-outline" size={40} color={colors.textMuted} />
                     <Text style={styles.emptyText}>Chưa có danh mục nào được tạo.</Text>
                     <Text style={styles.emptySubtext}>
                       Bấm vào nút "Tạo thêm danh mục mới" ở trên để bắt đầu thêm cấu hình.
@@ -365,20 +362,29 @@ export default function CategoriesScreen() {
                 ) : (
                   <View style={styles.listContainer}>
                     {filteredCategories.map((cat: any) => {
-                      const catColor = cat.color || (activeTab === 'income' ? Colors.successDark : Colors.danger);
+                      const catColor = cat.color || (activeTab === 'income' ? colors.successDark : colors.danger);
                       const catBg = `${catColor}15`;
 
                       return (
                         <Card key={cat.id} style={styles.catRow}>
                           <View style={styles.catInfo}>
                             <View style={[styles.catIconWrapper, { backgroundColor: catBg }]}>
-                              <Text style={styles.catIconText}>{cat.icon || '💬'}</Text>
+                              {typeof cat.icon === 'string' && /^[a-z0-9-]+$/i.test(cat.icon) ? (
+                                <AppIcon                                  name={`${cat.icon}-outline` as any}
+                                  size={20}
+                                  color={catColor}
+                                />
+                              ) : (
+                                <Text style={styles.catIconText}>{cat.icon || '💬'}</Text>
+                              )}
                             </View>
                             <View>
                               <Text style={styles.catName}>{cat.name}</Text>
                               <Text style={styles.catSubtext}>
-                                {cat.wallet_name || 'Ví liên kết'} ·{' '}
-                                {activeTab === 'income' ? 'Khoản thu' : 'Khoản chi'}
+                                {cat.wallet_name ||
+                                  wallets.find((w: any) => String(w.id) === String(cat.wallet_id))?.name ||
+                                  'Ví liên kết'}{' '}
+                                · {activeTab === 'income' ? 'Khoản thu' : 'Khoản chi'}
                               </Text>
                             </View>
                           </View>
@@ -388,7 +394,7 @@ export default function CategoriesScreen() {
                             onPress={() => handleDeleteCategory(cat.id, cat.name)}
                             activeOpacity={0.7}
                           >
-                            <Ionicons name="trash-outline" size={18} color={Colors.danger} />
+                            <AppIcon name="trash-outline" size={18} color={colors.danger} />
                           </TouchableOpacity>
                         </Card>
                       );
@@ -404,10 +410,10 @@ export default function CategoriesScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: ThemePalette) => StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: Colors.background,
+    backgroundColor: colors.background,
   },
   stateBox: {
     flex: 1,
@@ -423,11 +429,11 @@ const styles = StyleSheet.create({
   },
   tabContainer: {
     flexDirection: 'row',
-    backgroundColor: Colors.surface,
+    backgroundColor: colors.surface,
     padding: 4,
     borderRadius: 14,
     borderWidth: 1,
-    borderColor: Colors.borderLight,
+    borderColor: colors.borderLight,
   },
   tabBtn: {
     flex: 1,
@@ -439,15 +445,15 @@ const styles = StyleSheet.create({
     borderRadius: 10,
   },
   tabBtnActiveIncome: {
-    backgroundColor: Colors.successDark,
+    backgroundColor: colors.successDark,
   },
   tabBtnActiveExpense: {
-    backgroundColor: Colors.danger,
+    backgroundColor: colors.danger,
   },
   tabText: {
     fontSize: 13,
     fontFamily: Typography.fontFamily.medium,
-    color: Colors.textSecondary,
+    color: colors.textSecondary,
   },
   tabTextActive: {
     color: '#fff',
@@ -457,12 +463,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    backgroundColor: Colors.surface,
+    backgroundColor: colors.surface,
     paddingHorizontal: 16,
     paddingVertical: 14,
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: Colors.borderLight,
+    borderColor: colors.borderLight,
   },
   toggleFormLeft: {
     flexDirection: 'row',
@@ -472,18 +478,18 @@ const styles = StyleSheet.create({
   toggleFormText: {
     fontSize: 13,
     fontFamily: Typography.fontFamily.semibold,
-    color: Colors.primary,
+    color: colors.primary,
   },
   formCard: {
     padding: 18,
     gap: 14,
     borderWidth: 1,
-    borderColor: Colors.primaryAlpha20,
+    borderColor: colors.primaryAlpha20,
   },
   formTitle: {
     fontSize: 15,
     fontFamily: Typography.fontFamily.bold,
-    color: Colors.textPrimary,
+    color: colors.textPrimary,
     marginBottom: 4,
   },
   formField: {
@@ -492,14 +498,14 @@ const styles = StyleSheet.create({
   fieldLabel: {
     fontSize: 12,
     fontFamily: Typography.fontFamily.semibold,
-    color: Colors.textSecondary,
+    color: colors.textSecondary,
   },
   inputContainer: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#f8fafc',
+    backgroundColor: colors.background,
     borderWidth: 1,
-    borderColor: Colors.border,
+    borderColor: colors.border,
     borderRadius: 10,
     paddingHorizontal: 12,
   },
@@ -508,7 +514,7 @@ const styles = StyleSheet.create({
     height: 44,
     fontSize: 14,
     fontFamily: Typography.fontFamily.medium,
-    color: Colors.textPrimary,
+    color: colors.textPrimary,
   },
   emojiGrid: {
     flexDirection: 'row',
@@ -519,15 +525,15 @@ const styles = StyleSheet.create({
     width: 38,
     height: 38,
     borderRadius: 10,
-    backgroundColor: '#f8fafc',
+    backgroundColor: colors.background,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
-    borderColor: Colors.border,
+    borderColor: colors.border,
   },
   emojiBtnActive: {
-    borderColor: Colors.primary,
-    backgroundColor: Colors.primaryLight,
+    borderColor: colors.primary,
+    backgroundColor: colors.primaryLight,
   },
   emojiText: {
     fontSize: 18,
@@ -565,21 +571,21 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: Colors.border,
-    backgroundColor: Colors.surface,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
     marginRight: 6,
   },
   walletChipActive: {
-    borderColor: Colors.primary,
-    backgroundColor: Colors.primaryLight,
+    borderColor: colors.primary,
+    backgroundColor: colors.primaryLight,
   },
   walletLabel: {
     fontSize: 12,
     fontFamily: Typography.fontFamily.medium,
-    color: Colors.textSecondary,
+    color: colors.textSecondary,
   },
   walletLabelActive: {
-    color: Colors.primary,
+    color: colors.primary,
     fontFamily: Typography.fontFamily.bold,
   },
   listSection: {
@@ -588,7 +594,7 @@ const styles = StyleSheet.create({
   sectionHeader: {
     fontSize: 14,
     fontFamily: Typography.fontFamily.bold,
-    color: Colors.textPrimary,
+    color: colors.textPrimary,
   },
   emptyCard: {
     alignItems: 'center',
@@ -599,13 +605,13 @@ const styles = StyleSheet.create({
   emptyText: {
     fontSize: 14,
     fontFamily: Typography.fontFamily.semibold,
-    color: Colors.textPrimary,
+    color: colors.textPrimary,
     marginTop: 4,
   },
   emptySubtext: {
     fontSize: 12,
     fontFamily: Typography.fontFamily.regular,
-    color: Colors.textMuted,
+    color: colors.textMuted,
     textAlign: 'center',
     lineHeight: 18,
   },
@@ -637,19 +643,19 @@ const styles = StyleSheet.create({
   catName: {
     fontSize: 14,
     fontFamily: Typography.fontFamily.bold,
-    color: Colors.textPrimary,
+    color: colors.textPrimary,
   },
   catSubtext: {
     fontSize: 11,
     fontFamily: Typography.fontFamily.regular,
-    color: Colors.textMuted,
+    color: colors.textMuted,
     marginTop: 1,
   },
   deleteBtn: {
     width: 32,
     height: 32,
     borderRadius: 8,
-    backgroundColor: Colors.dangerLight,
+    backgroundColor: colors.dangerLight,
     alignItems: 'center',
     justifyContent: 'center',
   },

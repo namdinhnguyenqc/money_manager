@@ -123,13 +123,91 @@ export async function loginWithGoogle(
 }
 
 /**
+ * Login via Email + Password.
+ * Uses POST /auth/owner-login (shared with web-admin).
+ */
+export async function loginWithPassword(
+  email: string,
+  password: string,
+): Promise<LoginResponse> {
+  markLoginTimeline('LOGIN_API_START', { provider: 'email' });
+  let res: any;
+  try {
+    res = await apiPost<any>(
+      '/auth/owner-login',
+      {
+        email: email.trim().toLowerCase(),
+        password,
+      },
+      { auth: false, retry: false, silentError: true },
+    );
+    markLoginTimeline('LOGIN_API_DONE', { success: true, provider: 'email' });
+  } catch (error: any) {
+    markLoginTimeline('LOGIN_API_DONE', {
+      success: false,
+      provider: 'email',
+      status: error?.status ?? null,
+      message: String(error?.message || error),
+    });
+    throw error;
+  }
+
+  const data = res?.data ?? res;
+  await Promise.all([
+    data.accessToken ? setAccessToken(data.accessToken) : Promise.resolve(),
+    data.refreshToken ? setRefreshToken(data.refreshToken) : Promise.resolve(),
+  ]);
+  return data as LoginResponse;
+}
+
+/**
+ * Register a new owner account via Name + Email + Password (min 8 chars).
+ * Uses POST /auth/owner-register (shared with web-admin).
+ */
+export async function registerWithPassword(input: {
+  name: string;
+  email: string;
+  password: string;
+}): Promise<LoginResponse> {
+  markLoginTimeline('LOGIN_API_START', { provider: 'email_register' });
+  let res: any;
+  try {
+    res = await apiPost<any>(
+      '/auth/owner-register',
+      {
+        name: input.name.trim(),
+        email: input.email.trim().toLowerCase(),
+        password: input.password,
+      },
+      { auth: false, retry: false, silentError: true },
+    );
+    markLoginTimeline('LOGIN_API_DONE', { success: true, provider: 'email_register' });
+  } catch (error: any) {
+    markLoginTimeline('LOGIN_API_DONE', {
+      success: false,
+      provider: 'email_register',
+      status: error?.status ?? null,
+      message: String(error?.message || error),
+    });
+    throw error;
+  }
+
+  const data = res?.data ?? res;
+  await Promise.all([
+    data.accessToken ? setAccessToken(data.accessToken) : Promise.resolve(),
+    data.refreshToken ? setRefreshToken(data.refreshToken) : Promise.resolve(),
+  ]);
+  return data as LoginResponse;
+}
+
+/**
  * Check current authentication status.
  */
 export async function checkAuth(): Promise<AuthUser | null> {
   markLoginTimeline("AUTH_ME_START");
   logPerfEvent("AUTH_ME_START");
   try {
-    const res = await apiGet<any>('/auth/me');
+    const res = await apiGet<any>('/auth/me', { silentError: true });
     const data = res?.data ?? res;
     markLoginTimeline("AUTH_ME_DONE", { success: true });
     logPerfEvent("AUTH_ME_DONE", { success: true });
@@ -143,10 +221,12 @@ export async function checkAuth(): Promise<AuthUser | null> {
       success: false,
       status: error instanceof ApiClientError ? error.status : null,
     });
-    if (!(error instanceof ApiClientError) || ![400, 401, 403].includes(error.status)) {
-      throw error;
+    // Only an explicit 401 (after refresh already failed) proves the session is dead.
+    // 403/400/5xx/network errors must NOT wipe stored tokens on app boot.
+    if (error instanceof ApiClientError && error.status === 401) {
+      return null;
     }
-    return null;
+    throw error;
   }
 }
 
@@ -159,18 +239,21 @@ export async function logout(fcmToken?: string): Promise<void> {
       import('./pushNotifications'),
       import('./api'),
     ]);
-    const [refreshToken, storedPush] = await Promise.all([
+    const [accessToken, refreshToken, storedPush] = await Promise.all([
+      apiMod.getAccessToken(),
       getRefreshToken(),
       fcmToken ? Promise.resolve(fcmToken) : getStoredPushToken(),
     ]);
-    await apiPost<any>(
-      '/auth/logout',
-      {
-        refreshToken,
-        fcmToken: storedPush || undefined,
-      },
-      { retry: false },
-    ).catch(() => {});
+    if (accessToken || refreshToken) {
+      await apiPost<any>(
+        '/auth/logout',
+        {
+          refreshToken,
+          fcmToken: storedPush || undefined,
+        },
+        { retry: false },
+      ).catch(() => {});
+    }
     await unregisterPushNotifications().catch(() => {});
     await apiMod.clearApiCache().catch(() => {});
   } catch {

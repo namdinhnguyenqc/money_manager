@@ -1,7 +1,13 @@
+/**
+ * TrọCare Mobile — Cashflow Ledger Screen (Blue & White Redesign)
+ * - Seamless Luminous Royal Blue Balance Header (ZERO dark navy!)
+ * - 1-tap "Báo cáo" & "+ Ghi" right inside the top header
+ * - Compact 1-row Search + Filter trigger with active count badge
+ * - 2-line readable descriptions (never cuts off room/utility notes mid-word!)
+ */
+
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
-  Alert,
   FlatList,
   RefreshControl,
   ScrollView,
@@ -11,19 +17,29 @@ import {
   View,
   Modal,
   TextInput,
+  Platform,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { Tabs, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
-import Colors from '@/constants/Colors';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import AppIcon, { type AppIconName } from '@/components/ui/AppIcon';
+import { useThemeColors, type ThemePalette } from '@/constants/Colors';
+import { useThemeStore } from '@/store/themeStore';
 import Typography from '@/constants/Typography';
 import Button from '@/components/ui/Button';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
-import Toast from '@/components/ui/Toast';
-import Card from '@/components/ui/Card';
+import DataErrorState from '@/components/ui/DataErrorState';
+import BottomSheetModal from '@/components/ui/BottomSheetModal';
+import PeriodStepper from '@/components/ui/PeriodStepper';
+import MercuryTopStage, { StageGlassSelector, StageIconBtn, StagePrimaryBtn } from '@/components/ui/MercuryTopStage';
+import { TabScreenTransition } from '@/components/ui/Motion';
+import { ListItemSkeleton, TopLoadingBar } from '@/components/ui/Skeleton';
+import { useAppToast } from '@/components/ui/ToastProvider';
+import { useAuthStore } from '@/store/authStore';
+import { useAppResume } from '@/lib/appLifecycle';
 import {
   deleteTransaction,
   formatMoney,
+  isDepositTransactionRow,
   loadTransactions,
   loadWallets,
   loadBoardingHouses,
@@ -35,12 +51,26 @@ type TxTypeFilter = 'all' | 'income' | 'expense';
 type DateFilter = 'all' | 'today' | '7d' | 'month' | 'custom';
 type SortBy = 'newest' | 'oldest' | 'amount_asc' | 'amount_desc';
 
+function getCardShadow(isDark: boolean) {
+  if (isDark) return {};
+  return Platform.select({
+    web: { boxShadow: '0 2px 10px rgba(7, 22, 51, 0.055)' } as any,
+    ios: {
+      shadowColor: '#071633',
+      shadowOffset: { width: 0, height: 2 },
+      shadowOpacity: 0.055,
+      shadowRadius: 8,
+    },
+    android: { elevation: 2 },
+  });
+}
+
 const dateFilters: Array<{ value: DateFilter; label: string }> = [
   { value: 'all', label: 'Tất cả' },
   { value: 'today', label: 'Hôm nay' },
   { value: '7d', label: '7 ngày' },
   { value: 'month', label: 'Tháng này' },
-  { value: 'custom', label: 'Tùy chọn...' },
+  { value: 'custom', label: 'Tùy chọn' },
 ];
 
 const typeFilters: Array<{ value: TxTypeFilter; label: string }> = [
@@ -52,8 +82,8 @@ const typeFilters: Array<{ value: TxTypeFilter; label: string }> = [
 const sortFilters: Array<{ value: SortBy; label: string }> = [
   { value: 'newest', label: 'Mới nhất' },
   { value: 'oldest', label: 'Cũ nhất' },
-  { value: 'amount_asc', label: 'Số tiền tăng dần' },
-  { value: 'amount_desc', label: 'Số tiền giảm dần' },
+  { value: 'amount_asc', label: 'Số tiền tăng' },
+  { value: 'amount_desc', label: 'Số tiền giảm' },
 ];
 
 function parseTxDate(value?: string | null) {
@@ -129,9 +159,14 @@ function transactionSourceLabel(source?: string | null) {
 
 export default function TransactionsScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const colors = useThemeColors();
+  const isDark = useThemeStore((s) => s.isDark);
+  const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
+  const isDemo = useAuthStore((s) => s.isDemo);
+  const { showSuccess, showError } = useAppToast();
   const { walletId, walletName } = useLocalSearchParams<{ walletId?: string; walletName?: string }>();
-  
-  // Data States
+
   const [transactions, setTransactions] = useState<any[]>([]);
   const [wallets, setWallets] = useState<any[]>([]);
   const [boardingHouses, setBoardingHouses] = useState<any[]>([]);
@@ -139,76 +174,112 @@ export default function TransactionsScreen() {
   const [invoices, setInvoices] = useState<any[]>([]);
   const [contracts, setContracts] = useState<any[]>([]);
 
-  // Filter & Sort States
   const [activeWalletId, setActiveWalletId] = useState<string | null>(walletId || null);
   const [typeFilter, setTypeFilter] = useState<TxTypeFilter>('all');
   const [dateFilter, setDateFilter] = useState<DateFilter>('month');
+  const [selectedPeriod, setSelectedPeriod] = useState(() => {
+    const now = new Date();
+    return { month: now.getMonth() + 1, year: now.getFullYear() };
+  });
   const [customDate, setCustomDate] = useState({ start: '', end: '' });
   const [selectedBhId, setSelectedBhId] = useState<string>('all');
   const [sortBy, setSortBy] = useState<SortBy>('newest');
 
-  // UI States
   const [showFilterModal, setShowFilterModal] = useState(false);
+  const [walletSheetOpen, setWalletSheetOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+
+  const nowRef = useMemo(() => {
+    const d = new Date();
+    return { month: d.getMonth() + 1, year: d.getFullYear() };
+  }, []);
+  const isCurrentPeriod =
+    selectedPeriod.month === nowRef.month && selectedPeriod.year === nowRef.year;
+
+  const shiftPeriod = (delta: number) => {
+    setDateFilter('month');
+    setSelectedPeriod((prev) => {
+      const d = new Date(prev.year, prev.month - 1 + delta, 1);
+      return { month: d.getMonth() + 1, year: d.getFullYear() };
+    });
+  };
+  const [loadError, setLoadError] = useState('');
   const [loading, setLoading] = useState(true);
+  const [revalidating, setRevalidating] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
   const [deletingTx, setDeletingTx] = useState<any | null>(null);
   const [selectedTx, setSelectedTx] = useState<any | null>(null);
   const [actionLoading, setActionLoading] = useState(false);
   const hasLoadedRef = useRef(false);
 
-  const fetchData = useCallback(async (isRef = false) => {
-    const tab = "transactions";
-    logPerfEvent("SECONDARY_DATA_START", { tab, forceRefresh: isRef, walletId: activeWalletId || null });
-    try {
-      if (isRef) setRefreshing(true);
-      // Returning to this tab should retain its usable ledger instead of
-      // replacing it with a full-screen loader. A mutation clears API cache,
-      // while explicit pull-to-refresh remains available for an immediate read.
-      else if (!hasLoadedRef.current) setLoading(true);
-
-      // Start filter-only requests in parallel, but never block the ledger UI on them.
-      const supplementalDataPromise = Promise.all([
-        loadBoardingHouses({ forceRefresh: isRef }).catch(() => null),
-        apiGet<any>('/rental/rooms', { forceRefresh: isRef }).catch(() => null),
-        apiGet<any>('/invoices', { forceRefresh: isRef }).catch(() => null),
-        apiGet<any>('/rental/contracts', { forceRefresh: isRef }).catch(() => null),
-      ]);
-
-      // Transactions and wallets are the only data required for the first useful paint.
-      const [txList, walletList] = await Promise.all([
-        loadTransactions(activeWalletId || undefined, { forceRefresh: isRef }),
-        loadWallets({ forceRefresh: isRef }),
-      ]);
-
-      setTransactions(txList);
-      setWallets(walletList);
-      setLoading(false);
-      setRefreshing(false);
-      logPerfEvent("TAB_DATA_READY_TRANSACTIONS", {
-        success: true,
-        itemCount: txList.length,
-        wallets: walletList.length,
+  const fetchData = useCallback(
+    async (isRef = false) => {
+      const tab = 'transactions';
+      logPerfEvent('SECONDARY_DATA_START', {
+        tab,
+        forceRefresh: isRef,
+        walletId: activeWalletId || null,
       });
-      logPerfEvent("SECONDARY_DATA_READY", { tab, success: true });
+      try {
+        setLoadError('');
+        if (isRef) setRefreshing(true);
+        else if (!hasLoadedRef.current) setLoading(true);
+        else setRevalidating(true);
 
-      // Enrich the filter sheet after the main content is already interactive.
-      const [bhList, roomsRes, invRes, conRes] = await supplementalDataPromise;
-      setBoardingHouses(bhList ?? []);
-      setRooms(roomsRes?.data ?? []);
-      setInvoices(invRes?.data ?? []);
-      setContracts(conRes?.data ?? []);
-      logPerfEvent("TRANSACTIONS_FILTER_DATA_READY", { facilities: (bhList ?? []).length });
-    } catch (e: any) {
-      setToast({ message: e?.message || 'Không tải được sổ quỹ.', type: 'error' });
-      logPerfEvent("TAB_DATA_READY_TRANSACTIONS", { success: false, message: String(e?.message || e) });
-      logPerfEvent("SECONDARY_DATA_READY", { tab, success: false });
-    } finally {
-      hasLoadedRef.current = true;
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, [activeWalletId]);
+        const supplementalDataPromise = Promise.all([
+          loadBoardingHouses({ forceRefresh: isRef }).catch(() => null),
+          apiGet<any>('/rental/rooms', { forceRefresh: isRef }).catch(() => null),
+          apiGet<any>('/invoices', { forceRefresh: isRef }).catch(() => null),
+          apiGet<any>('/rental/contracts', { forceRefresh: isRef }).catch(() => null),
+        ]);
+
+        const [txList, walletList] = await Promise.all([
+          loadTransactions(activeWalletId || undefined, { forceRefresh: isRef }),
+          loadWallets({ forceRefresh: isRef }),
+        ]);
+
+        setTransactions(txList);
+        setWallets(walletList);
+        setLoading(false);
+        setRefreshing(false);
+        logPerfEvent('TAB_DATA_READY_TRANSACTIONS', {
+          success: true,
+          itemCount: txList.length,
+          wallets: walletList.length,
+        });
+        logPerfEvent('SECONDARY_DATA_READY', { tab, success: true });
+
+        const [bhList, roomsRes, invRes, conRes] = await supplementalDataPromise;
+        setBoardingHouses(bhList ?? []);
+        setRooms(roomsRes?.data ?? []);
+        setInvoices(invRes?.data ?? []);
+        setContracts(conRes?.data ?? []);
+      } catch (e: any) {
+        const msg = e?.message || 'Không tải được sổ quỹ.';
+        setLoadError(msg);
+        showError(msg);
+        logPerfEvent('TAB_DATA_READY_TRANSACTIONS', {
+          success: false,
+          message: String(e?.message || e),
+        });
+      } finally {
+        hasLoadedRef.current = true;
+        setLoading(false);
+        setRevalidating(false);
+        setRefreshing(false);
+      }
+    },
+    [activeWalletId, showError],
+  );
+
+  useAppResume(
+    () => {
+      setRevalidating(true);
+      void fetchData(true);
+    },
+    { minAwayMs: 5000 },
+  );
 
   useEffect(() => {
     setActiveWalletId(walletId || null);
@@ -217,18 +288,21 @@ export default function TransactionsScreen() {
   useFocusEffect(
     useCallback(() => {
       fetchData(false);
-    }, [fetchData])
+    }, [fetchData]),
   );
 
   const filtered = useMemo(() => {
     let result = [...transactions];
+    if (typeFilter !== 'all') result = result.filter((tx) => tx.type === typeFilter);
 
-    // 1. Filter by Type
-    if (typeFilter !== 'all') {
-      result = result.filter((tx) => tx.type === typeFilter);
+    const q = searchQuery.trim().toLowerCase();
+    if (q) {
+      result = result.filter((tx) => {
+        const hay = `${tx.description || ''} ${tx.wallet_name || ''} ${tx.category_name || ''}`.toLowerCase();
+        return hay.includes(q);
+      });
     }
 
-    // 2. Filter by Date range
     if (dateFilter === 'today') {
       const todayStr = localDateKey(new Date().toISOString());
       result = result.filter((tx) => localDateKey(tx.date) === todayStr);
@@ -240,10 +314,11 @@ export default function TransactionsScreen() {
         return d ? d >= sevenDaysAgo && d <= today : false;
       });
     } else if (dateFilter === 'month') {
-      const today = new Date();
       result = result.filter((tx) => {
         const d = parseTxDate(tx.date);
-        return d ? d.getMonth() === today.getMonth() && d.getFullYear() === today.getFullYear() : false;
+        return d
+          ? d.getMonth() + 1 === selectedPeriod.month && d.getFullYear() === selectedPeriod.year
+          : false;
       });
     } else if (dateFilter === 'custom' && customDate.start && customDate.end) {
       const start = parseIsoDate(customDate.start);
@@ -256,21 +331,22 @@ export default function TransactionsScreen() {
       }
     }
 
-    // 3. Filter by Boarding House (O(1) Map lookups)
     if (selectedBhId && selectedBhId !== 'all') {
       const bhRooms = rooms.filter(
-        (r: any) => String(r.boarding_house_id || r.boardingHouseId) === String(selectedBhId)
+        (r: any) => String(r.boarding_house_id || r.boardingHouseId) === String(selectedBhId),
       );
       const roomIds = new Set(bhRooms.map((r: any) => String(r.id)));
       const invoicesById = new Map(invoices.map((i: any) => [String(i.id), i]));
       const contractsById = new Map(contracts.map((c: any) => [String(c.id), c]));
       result = result.filter((tx) => {
-        const txBhId = tx.metadata?.boarding_house_id
-          ?? tx.metadata?.boardingHouseId
-          ?? tx.boarding_house_id
-          ?? tx.boardingHouseId
-          ?? tx.facility_id
-          ?? tx.facilityId;
+        const txBhId =
+          tx.metadata?.facilityId ??
+          tx.metadata?.boarding_house_id ??
+          tx.metadata?.boardingHouseId ??
+          tx.boarding_house_id ??
+          tx.boardingHouseId ??
+          tx.facility_id ??
+          tx.facilityId;
         if (txBhId && String(txBhId) === String(selectedBhId)) return true;
         if (tx.invoice_id) {
           const inv = invoicesById.get(String(tx.invoice_id));
@@ -284,47 +360,60 @@ export default function TransactionsScreen() {
       });
     }
 
-    // 4. Sort
     result.sort((a, b) => {
       const dateA = parseTxDate(a.date) || new Date(0);
       const dateB = parseTxDate(b.date) || new Date(0);
       const amountA = Number(a.amount || 0);
       const amountB = Number(b.amount || 0);
-
-      if (sortBy === 'newest') {
-        return dateB.getTime() - dateA.getTime();
-      } else if (sortBy === 'oldest') {
-        return dateA.getTime() - dateB.getTime();
-      } else if (sortBy === 'amount_asc') {
-        return amountA - amountB;
-      } else if (sortBy === 'amount_desc') {
-        return amountB - amountA;
-      }
-      return 0;
+      if (sortBy === 'newest') return dateB.getTime() - dateA.getTime();
+      if (sortBy === 'oldest') return dateA.getTime() - dateB.getTime();
+      if (sortBy === 'amount_asc') return amountA - amountB;
+      return amountB - amountA;
     });
 
     return result;
-  }, [transactions, typeFilter, dateFilter, customDate, selectedBhId, sortBy, rooms, invoices, contracts]);
+  }, [
+    transactions,
+    typeFilter,
+    searchQuery,
+    dateFilter,
+    selectedPeriod.month,
+    selectedPeriod.year,
+    customDate,
+    selectedBhId,
+    sortBy,
+    rooms,
+    invoices,
+    contracts,
+  ]);
 
   const metrics = useMemo(() => {
     return filtered.reduce(
       (acc, tx) => {
+        if (isDepositTransactionRow(tx)) return acc;
         const amount = Math.round(Number(tx.amount || 0));
         if (tx.type === 'income') acc.income += amount;
         if (tx.type === 'expense') acc.expense += amount;
         return acc;
       },
-      { income: 0, expense: 0 }
+      { income: 0, expense: 0 },
     );
   }, [filtered]);
 
   const totalBalance = useMemo(
     () => wallets.reduce((sum, wallet) => sum + Number(wallet.balance || 0), 0),
-    [wallets]
+    [wallets],
   );
   const netFlow = metrics.income - metrics.expense;
   const activeWallet = wallets.find((wallet) => wallet.id === activeWalletId);
+  const displayedBalance = activeWallet ? Number(activeWallet.balance || 0) : totalBalance;
   const activeWalletLabel = activeWallet?.name || (activeWalletId ? walletName : 'Tất cả ví');
+
+  const activeFilterCount =
+    (typeFilter !== 'all' ? 1 : 0) +
+    (dateFilter !== 'month' ? 1 : 0) +
+    (selectedBhId !== 'all' ? 1 : 0) +
+    (sortBy !== 'newest' ? 1 : 0);
 
   const groupedTransactions = useMemo(() => {
     const groups: Record<
@@ -339,9 +428,11 @@ export default function TransactionsScreen() {
         groups[key] = { key, title: formatGroupDate(key), items: [], income: 0, expense: 0 };
       }
       groups[key].items.push(tx);
-      const amount = Math.round(Number(tx.amount || 0));
-      if (tx.type === 'income') groups[key].income += amount;
-      if (tx.type === 'expense') groups[key].expense += amount;
+      if (!isDepositTransactionRow(tx)) {
+        const amount = Math.round(Number(tx.amount || 0));
+        if (tx.type === 'income') groups[key].income += amount;
+        if (tx.type === 'expense') groups[key].expense += amount;
+      }
     });
 
     return Object.keys(groups)
@@ -355,132 +446,212 @@ export default function TransactionsScreen() {
       setActionLoading(true);
       await deleteTransaction(deletingTx.id);
       setDeletingTx(null);
-      setToast({ message: 'Đã xóa giao dịch.', type: 'success' });
+      showSuccess('Đã xóa giao dịch.');
       fetchData(true);
     } catch (e: any) {
-      setToast({ message: e?.message || 'Không thể xóa giao dịch.', type: 'error' });
+      showError(e?.message || 'Không thể xóa giao dịch.');
     } finally {
       setActionLoading(false);
     }
   };
 
-  return (
-    <SafeAreaView style={styles.safe}>
-      <Tabs.Screen options={{ title: 'Thu/Chi', headerTitle: 'Sổ quỹ thu chi' }} />
+  const topPad = isDemo ? 12 : Math.max(insets.top + 8, 16);
 
-      {/* Financial summary aligned with Home */}
-      <View style={styles.summaryBand}>
-        <View style={styles.balanceRow}>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.eyebrow}>Số dư khả dụng</Text>
-            <Text style={styles.balanceValue} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.66}>
-              {formatMoney(totalBalance)}
-            </Text>
-            <Text style={styles.balanceMeta} numberOfLines={1}>
-              {activeWalletLabel}
-            </Text>
-          </View>
+  return (
+    <TabScreenTransition style={styles.safe}>
+      <TopLoadingBar visible={revalidating && !refreshing} />
+
+      {/* ─── Seamless Full-Bleed Obsidian-Indigo Top Stage ─── */}
+      <MercuryTopStage
+        title="Thu chi"
+        right={
+          <>
+            <StageIconBtn
+              icon={searchOpen || searchQuery ? 'close' : 'search-outline'}
+              active={searchOpen || Boolean(searchQuery)}
+              onPress={() => {
+                if (searchOpen || searchQuery) {
+                  setSearchQuery('');
+                  setSearchOpen(false);
+                } else {
+                  setSearchOpen(true);
+                }
+              }}
+              accessibilityLabel="Tìm kiếm giao dịch"
+            />
+            <StageIconBtn
+              icon="sliders"
+              active={activeFilterCount > 0}
+              badgeCount={activeFilterCount}
+              onPress={() => setShowFilterModal(true)}
+              accessibilityLabel="Mở bộ lọc giao dịch"
+            />
+            <StageIconBtn
+              icon="bar-chart"
+              onPress={() => router.push('/(tabs)/reports')}
+              accessibilityLabel="Mở báo cáo tài chính"
+            />
+            <StagePrimaryBtn
+              label="Ghi"
+              onPress={() => router.push('/transactions/new')}
+              accessibilityLabel="Ghi thu chi mới"
+            />
+          </>
+        }
+      >
+        <View style={styles.heroControlsRow}>
+          <StageGlassSelector
+            icon="wallet"
+            label={String(activeWalletLabel)}
+            onPress={() => setWalletSheetOpen(true)}
+            accessibilityLabel="Chọn ví quỹ"
+          />
+          <PeriodStepper
+            variant="hero"
+            month={selectedPeriod.month}
+            year={selectedPeriod.year}
+            onPrev={() => shiftPeriod(-1)}
+            onNext={() => shiftPeriod(1)}
+            disableNext={isCurrentPeriod}
+          />
         </View>
 
-        <View style={styles.metricSection}>
-          <View style={styles.metricRow}>
-            <MetricCell label="Tổng thu" value={`+${formatMoney(metrics.income)}`} color={Colors.success} />
-            <View style={styles.metricDivider} />
-            <MetricCell label="Tổng chi" value={`-${formatMoney(metrics.expense)}`} color={Colors.danger} />
-          </View>
-          <View style={styles.netMetricRow}>
-            <Text style={styles.netMetricLabel}>Chênh lệch kỳ này</Text>
+        <View style={styles.balanceRow}>
+          <View style={{ flex: 1 }}>
             <Text
-              style={[styles.netMetricValue, { color: netFlow >= 0 ? Colors.success : Colors.danger }]}
+              style={styles.balanceValue}
               numberOfLines={1}
               adjustsFontSizeToFit
-              minimumFontScale={0.82}
+              minimumFontScale={0.7}
+            >
+              {formatMoney(displayedBalance)}
+            </Text>
+          </View>
+          <View style={styles.netInline}>
+            <Text style={styles.netPillLabel}>
+              {dateFilter === 'month' ? `Ròng T${selectedPeriod.month}` : 'Thu chi ròng'}
+            </Text>
+            <Text
+              style={[
+                styles.netPillValue,
+                netFlow < 0 && { color: '#FCA5A5' },
+              ]}
+              numberOfLines={1}
             >
               {`${netFlow >= 0 ? '+' : ''}${formatMoney(netFlow)}`}
             </Text>
           </View>
         </View>
-      </View>
 
-      {/* Scrollable active filters display bar */}
-      <View style={styles.activeFiltersRow}>
+        <View style={styles.balanceDivider} />
+
+        <View style={styles.metricStrip}>
+          <MetricCell
+            label="Tổng thu"
+            value={`+${formatMoney(metrics.income)}`}
+            styles={styles}
+          />
+          <View style={styles.metricSep} />
+          <MetricCell
+            label="Tổng chi"
+            value={`-${formatMoney(metrics.expense)}`}
+            muted
+            styles={styles}
+          />
+        </View>
+      </MercuryTopStage>
+
+      {searchOpen || searchQuery ? (
+        <View style={styles.balanceShell}>
+          <View style={styles.searchWrapFlat}>
+            <AppIcon name="search-outline" size={16} color={colors.textMuted} />
+            <TextInput
+              value={searchQuery}
+              onChangeText={setSearchQuery}
+              placeholder="Tìm nội dung, ví, hạng mục..."
+              placeholderTextColor={colors.textMuted}
+              style={styles.searchInput}
+              autoFocus={searchOpen}
+            />
+            {searchQuery ? (
+              <TouchableOpacity onPress={() => setSearchQuery('')} hitSlop={8}>
+                <AppIcon name="close-circle" size={17} color={colors.textMuted} />
+              </TouchableOpacity>
+            ) : null}
+          </View>
+        </View>
+      ) : null}
+
+      {/* Removable Active Chips (Only shown when non-default filter is applied) */}
+      {activeFilterCount > 0 ? (
         <ScrollView
           horizontal
-          style={styles.activeFiltersViewport}
           showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.activeFiltersScroll}
+          style={styles.chipsScroll}
+          contentContainerStyle={styles.chipsContent}
         >
-          {typeFilter !== 'all' && (
-            <View style={styles.activeChip}>
-              <Text style={styles.activeChipText}>
-                {typeFilter === 'income' ? 'Khoản thu' : 'Khoản chi'}
-              </Text>
-              <TouchableOpacity onPress={() => setTypeFilter('all')}>
-                <Ionicons name="close-circle" size={13} color={Colors.primary} />
-              </TouchableOpacity>
-            </View>
-          )}
-
-          {dateFilter !== 'all' && (
-            <View style={styles.activeChip}>
-              <Text style={styles.activeChipText}>
-                {dateFilter === 'today'
+          {dateFilter !== 'month' ? (
+            <ActiveFilterChip
+              label={
+                dateFilter === 'all'
+                  ? 'Tất cả thời gian'
+                  : dateFilter === 'today'
                   ? 'Hôm nay'
                   : dateFilter === '7d'
                   ? '7 ngày'
-                  : dateFilter === 'month'
-                  ? 'Tháng này'
-                  : 'Tùy chọn'}
-              </Text>
-              <TouchableOpacity onPress={() => setDateFilter('all')}>
-                <Ionicons name="close-circle" size={13} color={Colors.primary} />
-              </TouchableOpacity>
-            </View>
-          )}
-
-          {selectedBhId !== 'all' && (
-            <View style={styles.activeChip}>
-              <Text style={styles.activeChipText} numberOfLines={1}>
-                {boardingHouses.find((h) => h.id === selectedBhId)?.name || 'Dãy trọ'}
-              </Text>
-              <TouchableOpacity onPress={() => setSelectedBhId('all')}>
-                <Ionicons name="close-circle" size={13} color={Colors.primary} />
-              </TouchableOpacity>
-            </View>
-          )}
-
-          {sortBy !== 'newest' && (
-            <View style={styles.activeChip}>
-              <Text style={styles.activeChipText}>
-                {sortBy === 'oldest'
+                  : 'Tùy chọn'
+              }
+              onClear={() => setDateFilter('month')}
+              colors={colors}
+              styles={styles}
+            />
+          ) : null}
+          {typeFilter !== 'all' ? (
+            <ActiveFilterChip
+              label={typeFilter === 'income' ? 'Khoản thu' : 'Khoản chi'}
+              onClear={() => setTypeFilter('all')}
+              colors={colors}
+              styles={styles}
+            />
+          ) : null}
+          {selectedBhId !== 'all' ? (
+            <ActiveFilterChip
+              label={boardingHouses.find((h) => h.id === selectedBhId)?.name || 'Cơ sở'}
+              onClear={() => setSelectedBhId('all')}
+              colors={colors}
+              styles={styles}
+            />
+          ) : null}
+          {sortBy !== 'newest' ? (
+            <ActiveFilterChip
+              label={
+                sortBy === 'oldest'
                   ? 'Cũ nhất'
                   : sortBy === 'amount_asc'
-                  ? 'Số tiền tăng'
-                  : 'Số tiền giảm'}
-              </Text>
-              <TouchableOpacity onPress={() => setSortBy('newest')}>
-                <Ionicons name="close-circle" size={13} color={Colors.primary} />
-              </TouchableOpacity>
-            </View>
-          )}
+                  ? 'Tiền tăng'
+                  : 'Tiền giảm'
+              }
+              onClear={() => setSortBy('newest')}
+              colors={colors}
+              styles={styles}
+            />
+          ) : null}
         </ScrollView>
-        <TouchableOpacity
-          style={styles.filterButton}
-          onPress={() => setShowFilterModal(true)}
-          activeOpacity={0.72}
-          accessibilityRole="button"
-          accessibilityLabel="Mở bộ lọc giao dịch"
-        >
-          <Ionicons name="options-outline" size={17} color={Colors.primary} />
-          <Text style={styles.filterButtonText}>Bộ lọc</Text>
-        </TouchableOpacity>
-      </View>
+      ) : null}
 
       {loading ? (
-        <View style={styles.loadingContainer}>
-          <ActivityIndicator size="large" color={Colors.primary} />
-          <Text style={styles.loadingText}>Đang tải sổ quỹ...</Text>
+        <View style={styles.skeletonWrap}>
+          <ListItemSkeleton />
+          <ListItemSkeleton />
+          <ListItemSkeleton />
+          <ListItemSkeleton />
         </View>
+      ) : loadError && transactions.length === 0 ? (
+        <DataErrorState
+          title="Chưa tải được sổ quỹ"
+          message={loadError}
+          onRetry={() => fetchData(true)}
+        />
       ) : (
         <FlatList
           data={groupedTransactions}
@@ -489,17 +660,30 @@ export default function TransactionsScreen() {
           windowSize={7}
           maxToRenderPerBatch={8}
           updateCellsBatchingPeriod={50}
-          removeClippedSubviews
-          onContentSizeChange={() => logPerfEvent("LIST_RENDER_DONE", { screen: "transactions", groupCount: groupedTransactions.length, itemCount: filtered.length })}
+          onContentSizeChange={() =>
+            logPerfEvent('LIST_RENDER_DONE', {
+              screen: 'transactions',
+              groupCount: groupedTransactions.length,
+              itemCount: filtered.length,
+            })
+          }
           refreshControl={
-            <RefreshControl refreshing={refreshing} onRefresh={() => fetchData(true)} tintColor={Colors.primary} />
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => fetchData(true)}
+              tintColor={colors.primary}
+            />
           }
           contentContainerStyle={styles.list}
           ListEmptyComponent={
             <View style={styles.emptyState}>
-              <Ionicons name="receipt-outline" size={42} color={Colors.textMuted} />
-              <Text style={styles.emptyTitle}>Không tìm thấy giao dịch nào</Text>
-              <Text style={styles.emptyDesc}>Hãy chỉnh sửa bộ lọc hoặc lập một phiếu thu/chi mới.</Text>
+              <View style={styles.emptyIconBox}>
+                <AppIcon name="wallet-outline" size={28} color={colors.primary} />
+              </View>
+              <Text style={styles.emptyTitle}>Chưa có giao dịch nào</Text>
+              <Text style={styles.emptyDesc}>
+                Thử đổi bộ lọc thời gian hoặc ghi một phiếu thu/chi mới.
+              </Text>
               <Button
                 title="Ghi thu chi"
                 size="sm"
@@ -512,57 +696,81 @@ export default function TransactionsScreen() {
             <View style={styles.group}>
               <View style={styles.groupHeader}>
                 <Text style={styles.groupTitle}>{group.title}</Text>
-                <Text style={styles.groupTotal}>
-                  {group.income > 0 ? `+${formatMoney(group.income)}` : ''}
-                  {group.income > 0 && group.expense > 0 ? '  ' : ''}
-                  {group.expense > 0 ? `-${formatMoney(group.expense)}` : ''}
-                </Text>
+                <View style={styles.groupTotals}>
+                  {group.income > 0 ? (
+                    <Text style={[styles.groupTotalText, { color: colors.textPrimary }]}>
+                      +{formatMoney(group.income)}
+                    </Text>
+                  ) : null}
+                  {group.expense > 0 ? (
+                    <Text style={[styles.groupTotalText, { color: colors.textSecondary }]}>
+                      -{formatMoney(group.expense)}
+                    </Text>
+                  ) : null}
+                </View>
               </View>
 
               <View style={styles.txPanel}>
                 {group.items.map((item, index) => {
                   const isIncome = item.type === 'income';
-                  const color = isIncome ? Colors.success : Colors.danger;
+                  const isDeposit = isDepositTransactionRow(item);
+                  const amountColor = isIncome ? colors.success : colors.textPrimary;
                   return (
                     <View key={item.id}>
                       <TouchableOpacity
                         style={styles.txRow}
-                        activeOpacity={0.72}
+                        activeOpacity={0.74}
                         onPress={() => setSelectedTx(item)}
                         onLongPress={() => setDeletingTx(item)}
                       >
                         <View
                           style={[
                             styles.txIcon,
-                            { backgroundColor: isIncome ? Colors.successLight : Colors.dangerLight },
+                            {
+                              backgroundColor: isDeposit
+                                ? colors.primarySoft
+                                : isIncome
+                                ? colors.successLight
+                                : colors.surfaceMuted,
+                            },
                           ]}
                         >
-                          <Ionicons
-                            name={isIncome ? 'arrow-down-outline' : 'arrow-up-outline'}
+                          <AppIcon
+                            name={isDeposit ? 'shield-check' : isIncome ? 'arrow-down-left' : 'arrow-up-right'}
                             size={16}
-                            color={color}
+                            color={
+                              isDeposit
+                                ? colors.primary
+                                : isIncome
+                                ? colors.success
+                                : colors.textSecondary
+                            }
+                            weight="bold"
                           />
                         </View>
                         <View style={styles.txContent}>
-                          <Text style={styles.txDesc} numberOfLines={1}>
-                            {item.description || (isIncome ? 'Khoản thu' : 'Khoản chi')}
-                          </Text>
-                          <Text style={styles.txMeta} numberOfLines={1}>
-                            {item.wallet_name || 'Ví quỹ'}
-                            {item.category_name ? ` · ${item.category_name}` : ''}
-                          </Text>
+                          <View style={styles.txTitleLine}>
+                            <Text style={styles.txDesc} numberOfLines={2}>
+                              {item.description || (isIncome ? 'Khoản thu' : 'Khoản chi')}
+                            </Text>
+                          </View>
+                          <View style={styles.txMetaLine}>
+                            {isDeposit ? (
+                              <Text style={[styles.depositInlineNote, { color: colors.textSecondary }]}>
+                                Tiền cọc · tách doanh thu  ·
+                              </Text>
+                            ) : null}
+                            <Text style={styles.txMeta} numberOfLines={1}>
+                              {item.wallet_name || 'Ví quỹ'}
+                              {item.category_name ? ` · ${item.category_name}` : ''}
+                            </Text>
+                          </View>
                         </View>
                         <View style={styles.txRight}>
-                          <Text style={[styles.txAmount, { color }]}>
+                          <Text style={[styles.txAmount, { color: amountColor }]} numberOfLines={1}>
                             {isIncome ? '+' : '-'}
                             {formatMoney(item.amount)}
                           </Text>
-                          <TouchableOpacity
-                            style={styles.trashBtn}
-                            onPress={() => setDeletingTx(item)}
-                          >
-                            <Ionicons name="trash-outline" size={14} color={Colors.textMuted} />
-                          </TouchableOpacity>
                         </View>
                       </TouchableOpacity>
                       {index < group.items.length - 1 ? <View style={styles.separator} /> : null}
@@ -575,35 +783,29 @@ export default function TransactionsScreen() {
         />
       )}
 
-      <TouchableOpacity
-        style={styles.floatingAddButton}
-        onPress={() => router.push('/transactions/new')}
-        activeOpacity={0.82}
-        accessibilityRole="button"
-        accessibilityLabel="Tạo phiếu thu chi"
-      >
-        <Ionicons name="create-outline" size={19} color={Colors.textWhite} />
-        <Text style={styles.floatingAddLabel}>Ghi thu chi</Text>
-      </TouchableOpacity>
-
       {/* FILTER & SORT MODAL */}
       <Modal
         visible={showFilterModal}
         animationType="slide"
-        transparent={true}
+        transparent
         onRequestClose={() => setShowFilterModal(false)}
       >
         <View style={styles.modalOverlay}>
           <View style={styles.modalContent}>
+            <View style={styles.modalHandle} />
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>Bộ lọc & Sắp xếp</Text>
-              <TouchableOpacity onPress={() => setShowFilterModal(false)}>
-                <Ionicons name="close" size={24} color={Colors.textPrimary} />
+              <TouchableOpacity
+                style={styles.modalCloseCircle}
+                onPress={() => setShowFilterModal(false)}
+                accessibilityRole="button"
+                accessibilityLabel="Đóng"
+              >
+                <AppIcon name="close" size={20} color={colors.textSecondary} />
               </TouchableOpacity>
             </View>
 
             <ScrollView style={styles.modalForm} contentContainerStyle={{ paddingBottom: 24 }}>
-              {/* Type Filter */}
               <Text style={styles.modalSectionLabel}>Loại giao dịch</Text>
               <View style={styles.modalOptionsRow}>
                 {typeFilters.map((t) => (
@@ -613,7 +815,10 @@ export default function TransactionsScreen() {
                     onPress={() => setTypeFilter(t.value)}
                   >
                     <Text
-                      style={[styles.modalOptionText, typeFilter === t.value && styles.modalOptionTextActive]}
+                      style={[
+                        styles.modalOptionText,
+                        typeFilter === t.value && styles.modalOptionTextActive,
+                      ]}
                     >
                       {t.label}
                     </Text>
@@ -621,7 +826,6 @@ export default function TransactionsScreen() {
                 ))}
               </View>
 
-              {/* Time Period Filter */}
               <Text style={styles.modalSectionLabel}>Thời gian</Text>
               <View style={styles.modalOptionsRow}>
                 {dateFilters.map((d) => (
@@ -631,7 +835,10 @@ export default function TransactionsScreen() {
                     onPress={() => setDateFilter(d.value)}
                   >
                     <Text
-                      style={[styles.modalOptionText, dateFilter === d.value && styles.modalOptionTextActive]}
+                      style={[
+                        styles.modalOptionText,
+                        dateFilter === d.value && styles.modalOptionTextActive,
+                      ]}
                     >
                       {d.label}
                     </Text>
@@ -639,7 +846,6 @@ export default function TransactionsScreen() {
                 ))}
               </View>
 
-              {/* Custom Date selection inputs */}
               {dateFilter === 'custom' && (
                 <View style={styles.customDateContainer}>
                   <View style={{ flex: 1 }}>
@@ -647,6 +853,7 @@ export default function TransactionsScreen() {
                     <TextInput
                       style={styles.dateInput}
                       placeholder="YYYY-MM-DD"
+                      placeholderTextColor={colors.textMuted}
                       value={customDate.start}
                       onChangeText={(txt) => setCustomDate({ ...customDate, start: txt })}
                     />
@@ -656,20 +863,23 @@ export default function TransactionsScreen() {
                     <TextInput
                       style={styles.dateInput}
                       placeholder="YYYY-MM-DD"
+                      placeholderTextColor={colors.textMuted}
                       value={customDate.end}
                       onChangeText={(txt) => setCustomDate({ ...customDate, end: txt })}
                     />
                   </View>
-                  {(customDate.start && !parseIsoDate(customDate.start)) || (customDate.end && !parseIsoDate(customDate.end)) ? (
-                    <Text style={styles.dateError}>Ngày cần có định dạng YYYY-MM-DD, ví dụ 2026-07-18.</Text>
+                  {(customDate.start && !parseIsoDate(customDate.start)) ||
+                  (customDate.end && !parseIsoDate(customDate.end)) ? (
+                    <Text style={styles.dateError}>
+                      Định dạng YYYY-MM-DD, ví dụ 2026-12-16.
+                    </Text>
                   ) : null}
                 </View>
               )}
 
-              {/* Boarding House Filter */}
               {boardingHouses.length > 0 && (
                 <>
-                  <Text style={styles.modalSectionLabel}>Theo Dãy trọ</Text>
+                  <Text style={styles.modalSectionLabel}>Theo cơ sở</Text>
                   <View style={styles.modalOptionsRow}>
                     <TouchableOpacity
                       style={[styles.modalOptionBtn, selectedBhId === 'all' && styles.modalOptionBtnActive]}
@@ -681,7 +891,7 @@ export default function TransactionsScreen() {
                           selectedBhId === 'all' && styles.modalOptionTextActive,
                         ]}
                       >
-                        Tất cả dãy
+                        Tất cả cơ sở
                       </Text>
                     </TouchableOpacity>
                     {boardingHouses.map((bh) => (
@@ -705,7 +915,6 @@ export default function TransactionsScreen() {
                 </>
               )}
 
-              {/* Wallets selection inside modal */}
               {wallets.length > 0 && (
                 <>
                   <Text style={styles.modalSectionLabel}>Theo ví quỹ</Text>
@@ -715,7 +924,10 @@ export default function TransactionsScreen() {
                       onPress={() => setActiveWalletId(null)}
                     >
                       <Text
-                        style={[styles.modalOptionText, !activeWalletId && styles.modalOptionTextActive]}
+                        style={[
+                          styles.modalOptionText,
+                          !activeWalletId && styles.modalOptionTextActive,
+                        ]}
                       >
                         Tất cả ví
                       </Text>
@@ -740,7 +952,6 @@ export default function TransactionsScreen() {
                 </>
               )}
 
-              {/* Sort filter */}
               <Text style={styles.modalSectionLabel}>Sắp xếp</Text>
               <View style={styles.modalOptionsRow}>
                 {sortFilters.map((s) => (
@@ -749,7 +960,12 @@ export default function TransactionsScreen() {
                     style={[styles.modalOptionBtn, sortBy === s.value && styles.modalOptionBtnActive]}
                     onPress={() => setSortBy(s.value)}
                   >
-                    <Text style={[styles.modalOptionText, sortBy === s.value && styles.modalOptionTextActive]}>
+                    <Text
+                      style={[
+                        styles.modalOptionText,
+                        sortBy === s.value && styles.modalOptionTextActive,
+                      ]}
+                    >
                       {s.label}
                     </Text>
                   </TouchableOpacity>
@@ -769,25 +985,86 @@ export default function TransactionsScreen() {
                   setSortBy('newest');
                 }}
               >
-                <Text style={styles.modalResetBtnText}>Thiết lập lại</Text>
+                <Text style={styles.modalResetBtnText}>Đặt lại</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 style={styles.modalApplyBtn}
                 onPress={() => setShowFilterModal(false)}
               >
-                <Text style={styles.modalApplyBtnText}>Xong</Text>
+                <Text style={styles.modalApplyBtnText}>Áp dụng</Text>
               </TouchableOpacity>
             </View>
           </View>
         </View>
       </Modal>
 
+      <BottomSheetModal
+        visible={walletSheetOpen}
+        title="Chọn ví quỹ"
+        subtitle="Xem số dư và dòng tiền theo từng tài khoản"
+        onClose={() => setWalletSheetOpen(false)}
+      >
+        <View style={{ gap: 6 }}>
+          {[
+            { id: null as string | null, name: 'Tất cả ví', balance: totalBalance },
+            ...wallets.map((w) => ({
+              id: String(w.id),
+              name: w.name,
+              balance: Number(w.balance || 0),
+            })),
+          ].map((opt) => {
+            const active = activeWalletId === opt.id;
+            return (
+              <TouchableOpacity
+                key={opt.id ?? 'all'}
+                style={[
+                  styles.walletOptRow,
+                  {
+                    backgroundColor: active ? colors.surfaceMuted : colors.surface,
+                    borderColor: colors.border,
+                  },
+                ]}
+                onPress={() => {
+                  setActiveWalletId(opt.id);
+                  setWalletSheetOpen(false);
+                }}
+                activeOpacity={0.74}
+              >
+                <View style={{ flex: 1 }}>
+                  <Text
+                    style={{
+                      fontSize: 14,
+                      fontFamily: active ? Typography.fontFamily.semibold : Typography.fontFamily.medium,
+                      color: colors.textPrimary,
+                    }}
+                  >
+                    {opt.name}
+                  </Text>
+                  <Text
+                    style={{
+                      marginTop: 2,
+                      fontSize: 12,
+                      fontFamily: Typography.fontFamily.regular,
+                      color: colors.textMuted,
+                      fontVariant: ['tabular-nums'],
+                    }}
+                  >
+                    Số dư: {formatMoney(opt.balance)}
+                  </Text>
+                </View>
+                {active ? <AppIcon name="checkmark-circle" size={19} color={colors.textPrimary} /> : null}
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+      </BottomSheetModal>
+
       <ConfirmDialog
         visible={!!deletingTx}
         title="Xóa giao dịch"
-        message={`Xóa giao dịch ${deletingTx?.description || ''} trị giá ${formatMoney(
-          deletingTx?.amount
-        )}? Số dư ví sẽ được cập nhật lại.`}
+        message={`Xóa giao dịch "${deletingTx?.description || ''}" trị giá ${formatMoney(
+          deletingTx?.amount,
+        )}? Số dư ví sẽ được hoàn lại tương ứng.`}
         onConfirm={confirmDelete}
         onCancel={() => setDeletingTx(null)}
         loading={actionLoading}
@@ -797,34 +1074,52 @@ export default function TransactionsScreen() {
       <Modal
         visible={!!selectedTx}
         animationType="slide"
-        transparent={true}
+        transparent
         onRequestClose={() => setSelectedTx(null)}
       >
         <View style={styles.modalOverlay}>
           <View style={styles.detailModalContent}>
+            <View style={styles.modalHandle} />
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>Chi tiết giao dịch</Text>
-              <TouchableOpacity onPress={() => setSelectedTx(null)}>
-                <Ionicons name="close" size={24} color={Colors.textPrimary} />
+              <TouchableOpacity
+                style={styles.modalCloseCircle}
+                onPress={() => setSelectedTx(null)}
+                accessibilityRole="button"
+                accessibilityLabel="Đóng"
+              >
+                <AppIcon name="close" size={20} color={colors.textSecondary} />
               </TouchableOpacity>
             </View>
 
-            <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.detailBody} showsVerticalScrollIndicator={false}>
-              {/* Styled amount badge */}
+            <ScrollView
+              style={{ flex: 1 }}
+              contentContainerStyle={styles.detailBody}
+              showsVerticalScrollIndicator={false}
+            >
               <View style={styles.detailAmountWrapper}>
                 <View
                   style={[
                     styles.detailIconCircle,
-                    { backgroundColor: selectedTx?.type === 'income' ? Colors.successLight : Colors.dangerLight },
+                    {
+                      backgroundColor:
+                        selectedTx?.type === 'income' ? colors.successLight : colors.dangerLight,
+                    },
                   ]}
                 >
-                  <Ionicons
-                    name={selectedTx?.type === 'income' ? 'arrow-down-outline' : 'arrow-up-outline'}
-                    size={28}
-                    color={selectedTx?.type === 'income' ? Colors.success : Colors.danger}
+                  <AppIcon
+                    name={selectedTx?.type === 'income' ? 'arrow-down-left' : 'arrow-up-right'}
+                    size={26}
+                    color={selectedTx?.type === 'income' ? colors.success : colors.danger}
+                    weight="bold"
                   />
                 </View>
-                <Text style={[styles.detailAmountText, { color: selectedTx?.type === 'income' ? Colors.success : Colors.danger }]}>
+                <Text
+                  style={[
+                    styles.detailAmountText,
+                    { color: selectedTx?.type === 'income' ? colors.success : colors.danger },
+                  ]}
+                >
                   {selectedTx?.type === 'income' ? '+' : '-'}
                   {formatMoney(selectedTx?.amount)}
                 </Text>
@@ -833,576 +1128,707 @@ export default function TransactionsScreen() {
                 </Text>
               </View>
 
-              {/* Grid rows */}
               <View style={styles.detailsList}>
-                <View style={[styles.detailRowItem, { alignItems: 'flex-start' }]}>
-                  <Text style={styles.detailItemLabel}>Nội dung</Text>
-                  <Text style={[styles.detailItemValue, { flex: 1, textAlign: 'right', marginLeft: 16 }]} numberOfLines={4}>
-                    {selectedTx?.description || (selectedTx?.type === 'income' ? 'Khoản thu' : 'Khoản chi')}
-                  </Text>
-                </View>
-
-                <View style={styles.detailRowItem}>
-                  <Text style={styles.detailItemLabel}>Thời gian</Text>
-                  <Text style={[styles.detailItemValue, { flex: 1, textAlign: 'right', marginLeft: 16 }]}>
-                    {formatDetailDate(selectedTx?.date)}
-                  </Text>
-                </View>
-
-                <View style={styles.detailRowItem}>
-                  <Text style={styles.detailItemLabel}>Ví quỹ tài khoản</Text>
-                  <Text style={[styles.detailItemValue, { flex: 1, textAlign: 'right', marginLeft: 16 }]} numberOfLines={2}>
-                    {selectedTx?.wallet_name || 'Ví quỹ'}
-                  </Text>
-                </View>
-
+                <DetailRow
+                  label="Nội dung"
+                  value={selectedTx?.description || (selectedTx?.type === 'income' ? 'Khoản thu' : 'Khoản chi')}
+                  styles={styles}
+                />
+                <DetailRow label="Thời gian" value={formatDetailDate(selectedTx?.date)} styles={styles} />
+                <DetailRow label="Ví quỹ" value={selectedTx?.wallet_name || 'Ví quỹ'} styles={styles} />
                 {selectedTx?.category_name ? (
-                  <View style={styles.detailRowItem}>
-                    <Text style={styles.detailItemLabel}>Danh mục</Text>
-                    <Text style={[styles.detailItemValue, { flex: 1, textAlign: 'right', marginLeft: 16 }]} numberOfLines={2}>
-                      {selectedTx.category_name}
-                    </Text>
-                  </View>
+                  <DetailRow label="Danh mục" value={selectedTx.category_name} styles={styles} />
                 ) : null}
-
-                <View style={styles.detailRowItem}>
-                  <Text style={styles.detailItemLabel}>Nguồn ghi nhận</Text>
-                  <Text style={[styles.detailItemValue, { flex: 1, textAlign: 'right', marginLeft: 16 }]}>
-                    {transactionSourceLabel(selectedTx?.source)}
-                  </Text>
-                </View>
-
-                <View style={styles.detailRowItem}>
-                  <Text style={styles.detailItemLabel}>Mã giao dịch</Text>
-                  <Text
-                    style={[styles.detailItemValue, styles.detailCode]}
-                    numberOfLines={1}
-                    ellipsizeMode="middle"
-                    selectable
-                  >
-                    {selectedTx?.external_ref || selectedTx?.id || 'Không có dữ liệu'}
-                  </Text>
-                </View>
-
+                <DetailRow label="Nguồn" value={transactionSourceLabel(selectedTx?.source)} styles={styles} />
+                <DetailRow
+                  label="Mã giao dịch"
+                  value={selectedTx?.external_ref || selectedTx?.id || '—'}
+                  last={!selectedTx?.created_at}
+                  styles={styles}
+                />
                 {selectedTx?.created_at ? (
-                  <View style={styles.detailRowItem}>
-                    <Text style={styles.detailItemLabel}>Thời điểm tạo</Text>
-                    <Text style={[styles.detailItemValue, { flex: 1, textAlign: 'right', marginLeft: 16 }]}>
-                      {formatDetailDate(selectedTx.created_at)}
-                    </Text>
-                  </View>
+                  <DetailRow label="Thời điểm tạo" value={formatDetailDate(selectedTx.created_at)} last styles={styles} />
                 ) : null}
               </View>
             </ScrollView>
 
             <View style={styles.detailFooter}>
-              <TouchableOpacity
-                style={styles.detailDeleteBtn}
+              <Button
+                title="Xóa giao dịch"
+                variant="danger-outline"
+                size="md"
                 onPress={() => {
                   const tx = selectedTx;
                   setSelectedTx(null);
                   setDeletingTx(tx);
                 }}
-                activeOpacity={0.7}
-              >
-                <Ionicons name="trash-outline" size={16} color="#FFFFFF" />
-                <Text style={styles.detailDeleteBtnText}>Xóa giao dịch</Text>
-              </TouchableOpacity>
-              
-              <TouchableOpacity
-                style={styles.detailCloseBtn}
+                icon={<AppIcon name="trash-outline" size={16} color={colors.dangerDark} />}
+                style={{ flex: 1 }}
+              />
+              <Button
+                title="Đóng"
+                variant="primary"
+                size="md"
                 onPress={() => setSelectedTx(null)}
-                activeOpacity={0.7}
-              >
-                <Text style={styles.detailCloseBtnText}>Đóng</Text>
-              </TouchableOpacity>
+                style={{ flex: 1 }}
+              />
             </View>
           </View>
         </View>
       </Modal>
-
-      <Toast visible={!!toast} message={toast?.message || ''} type={toast?.type} onDismiss={() => setToast(null)} />
-    </SafeAreaView>
+    </TabScreenTransition>
   );
 }
 
-function MetricCell({ label, value, color }: { label: string; value: string; color: string }) {
+function MetricCell({
+  label,
+  value,
+  valueColor,
+  muted,
+  styles,
+}: {
+  label: string;
+  value: string;
+  valueColor?: string;
+  muted?: boolean;
+  styles: ReturnType<typeof createStyles>;
+}) {
   return (
     <View style={styles.metricCell}>
       <Text style={styles.metricLabel}>{label}</Text>
-      <Text style={[styles.metricValue, { color }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.82}>
+      <Text
+        style={[
+          styles.metricValue,
+          muted && styles.metricValueMuted,
+          valueColor ? { color: valueColor } : null,
+        ]}
+        numberOfLines={1}
+        adjustsFontSizeToFit
+        minimumFontScale={0.8}
+      >
         {value}
       </Text>
     </View>
   );
 }
 
-const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: Colors.background },
-  summaryBand: {
-    marginHorizontal: 20,
-    marginTop: 16,
-    backgroundColor: Colors.surface,
-    padding: 18,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-  },
-  balanceRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 16,
-  },
-  eyebrow: {
-    fontSize: 10.5,
-    fontFamily: Typography.fontFamily.bold,
-    color: Colors.primary,
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
-  },
-  balanceValue: {
-    fontSize: 28,
-    lineHeight: 36,
-    fontFamily: Typography.fontFamily.extrabold,
-    color: Colors.textPrimary,
-    marginTop: 2,
-  },
-  balanceMeta: {
-    fontSize: 11,
-    fontFamily: Typography.fontFamily.medium,
-    color: Colors.textSecondary,
-    marginTop: 2,
-  },
-  filterButton: {
-    height: 34,
-    paddingHorizontal: 11,
-    borderRadius: 9,
-    backgroundColor: Colors.primaryLight,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 5,
-    borderWidth: 1,
-    borderColor: 'rgba(0, 113, 227, 0.12)',
-  },
-  filterButtonText: {
-    fontSize: 11,
-    fontFamily: Typography.fontFamily.bold,
-    color: Colors.primary,
-  },
-  metricSection: {
-    paddingTop: 14,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: '#E2E8F0',
-  },
-  metricRow: {
-    flexDirection: 'row',
-    alignItems: 'stretch',
-  },
-  metricCell: {
-    flex: 1,
-    minWidth: 0,
-    paddingHorizontal: 2,
-  },
-  metricDivider: {
-    width: StyleSheet.hairlineWidth,
-    marginHorizontal: 14,
-    backgroundColor: '#E2E8F0',
-  },
-  metricLabel: {
-    fontSize: 10,
-    fontFamily: Typography.fontFamily.bold,
-    color: Colors.textMuted,
-    textTransform: 'uppercase',
-    letterSpacing: 0.25,
-  },
-  metricValue: {
-    fontSize: 15,
-    lineHeight: 21,
-    fontFamily: Typography.fontFamily.extrabold,
-    color: Colors.textPrimary,
-    marginTop: 4,
-  },
-  netMetricRow: {
-    flexDirection: 'column',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 3,
-    marginTop: 14,
-    paddingTop: 12,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: '#E2E8F0',
-  },
-  netMetricLabel: {
-    fontSize: 11,
-    fontFamily: Typography.fontFamily.semibold,
-    color: Colors.textSecondary,
-  },
-  netMetricValue: {
-    width: '100%',
-    textAlign: 'center',
-    fontSize: 17,
-    lineHeight: 23,
-    fontFamily: Typography.fontFamily.extrabold,
-  },
-  activeFiltersRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    paddingVertical: 10,
-    paddingHorizontal: 20,
-    backgroundColor: Colors.background,
-    borderBottomWidth: 0,
-  },
-  activeFiltersViewport: {
-    flex: 1,
-  },
-  activeFiltersScroll: {
-    gap: 8,
-    alignItems: 'center',
-  },
-  floatingAddButton: {
-    position: 'absolute',
-    right: 20,
-    bottom: 18,
-    minWidth: 128,
-    height: 48,
-    paddingHorizontal: 17,
-    borderRadius: 12,
-    backgroundColor: Colors.primary,
-    flexDirection: 'row',
-    gap: 8,
-    alignItems: 'center',
-    justifyContent: 'center',
-    elevation: 3,
-    shadowColor: '#0F172A',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.14,
-    shadowRadius: 4,
-  },
-  floatingAddLabel: {
-    fontSize: 13,
-    fontFamily: Typography.fontFamily.bold,
-    color: Colors.textWhite,
-    letterSpacing: -0.15,
-  },
-  activeChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: Colors.primaryLight,
-    borderWidth: 1,
-    borderColor: Colors.primaryAlpha20,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 8,
-  },
-  activeChipText: {
-    fontSize: 10.5,
-    fontFamily: Typography.fontFamily.bold,
-    color: Colors.primary,
-  },
-  list: { paddingHorizontal: 20, paddingTop: 8, paddingBottom: 104, gap: 16 },
-  loadingContainer: { flex: 1, justifyContent: 'center', alignItems: 'center', gap: 10 },
-  loadingText: { fontSize: 13, fontFamily: Typography.fontFamily.medium, color: Colors.textSecondary },
-  emptyState: { alignItems: 'center', paddingHorizontal: 30, paddingVertical: 56, gap: 8 },
-  emptyTitle: { fontSize: 15, fontFamily: Typography.fontFamily.bold, color: Colors.textPrimary },
-  emptyDesc: { fontSize: 13, fontFamily: Typography.fontFamily.regular, color: Colors.textMuted, textAlign: 'center', lineHeight: 18 },
-  group: { gap: 10 },
-  groupHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingHorizontal: 4,
-  },
-  groupTitle: {
-    fontSize: 13,
-    fontFamily: Typography.fontFamily.bold,
-    color: Colors.textPrimary,
-  },
-  groupTotal: {
-    fontSize: 12,
-    fontFamily: Typography.fontFamily.semibold,
-    color: Colors.textSecondary,
-  },
-  txPanel: {
-    backgroundColor: Colors.surface,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    overflow: 'hidden',
-  },
-  txRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    gap: 12,
-  },
-  txIcon: {
-    width: 32,
-    height: 32,
-    borderRadius: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  txContent: { flex: 1, gap: 2 },
-  txDesc: { fontSize: 13.5, fontFamily: Typography.fontFamily.semibold, color: Colors.textPrimary },
-  txMeta: { fontSize: 11, fontFamily: Typography.fontFamily.regular, color: Colors.textMuted },
-  txRight: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  txAmount: { fontSize: 14, fontFamily: Typography.fontFamily.bold },
-  trashBtn: {
-    width: 44,
-    height: 44,
-    borderRadius: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: Colors.dangerLight,
-  },
-  dateError: { width: '100%', fontSize: 12, lineHeight: 17, fontFamily: Typography.fontFamily.medium, color: Colors.danger },
-  separator: { height: 1, backgroundColor: Colors.borderLight, marginLeft: 56 },
-  
-  // MODAL STYLING
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(15, 23, 42, 0.4)',
-    justifyContent: 'flex-end',
-  },
-  modalContent: {
-    height: '75%',
-    backgroundColor: Colors.surface,
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    shadowColor: Colors.textPrimary,
-    shadowOffset: { width: 0, height: -10 },
-    shadowOpacity: 0.1,
-    shadowRadius: 16,
-    elevation: 20,
-  },
-  modalHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    padding: 16,
-    borderBottomWidth: 1,
-    borderBottomColor: Colors.border,
-  },
-  modalTitle: {
-    fontSize: 16,
-    fontFamily: Typography.fontFamily.bold,
-    color: Colors.textPrimary,
-  },
-  modalForm: {
-    flex: 1,
-    padding: 16,
-  },
-  modalSectionLabel: {
-    fontSize: 12,
-    fontFamily: Typography.fontFamily.bold,
-    color: Colors.textMuted,
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
-    marginTop: 14,
-    marginBottom: 8,
-  },
-  modalOptionsRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-    marginBottom: 6,
-  },
-  modalOptionBtn: {
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    backgroundColor: '#F8FAFC',
-  },
-  modalOptionBtnActive: {
-    backgroundColor: Colors.primaryLight,
-    borderColor: Colors.primary,
-  },
-  modalOptionText: {
-    fontSize: 11.5,
-    fontFamily: Typography.fontFamily.semibold,
-    color: Colors.textSecondary,
-  },
-  modalOptionTextActive: {
-    color: Colors.primary,
-  },
-  customDateContainer: {
-    flexDirection: 'row',
-    gap: 12,
-    marginTop: 6,
-    backgroundColor: '#F8FAFC',
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    padding: 12,
-  },
-  dateInputLabel: {
-    fontSize: 10,
-    fontFamily: Typography.fontFamily.bold,
-    color: Colors.textSecondary,
-    marginBottom: 4,
-  },
-  dateInput: {
-    backgroundColor: Colors.surface,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    fontSize: 12,
-    fontFamily: Typography.fontFamily.regular,
-    color: Colors.textPrimary,
-  },
-  modalFooter: {
-    flexDirection: 'row',
-    borderTopWidth: 1,
-    borderTopColor: Colors.border,
-    padding: 14,
-    gap: 12,
-    backgroundColor: Colors.surface,
-  },
-  modalResetBtn: {
-    flex: 1,
-    paddingVertical: 12,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  modalResetBtnText: {
-    fontSize: 13,
-    fontFamily: Typography.fontFamily.semibold,
-    color: Colors.textSecondary,
-  },
-  modalApplyBtn: {
-    flex: 2,
-    backgroundColor: Colors.primary,
-    paddingVertical: 12,
-    borderRadius: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  modalApplyBtnText: {
-    fontSize: 13,
-    fontFamily: Typography.fontFamily.bold,
-    color: Colors.textWhite,
-  },
+function ActiveFilterChip({
+  label,
+  onClear,
+  colors,
+  styles,
+}: {
+  label: string;
+  onClear: () => void;
+  colors: ThemePalette;
+  styles: ReturnType<typeof createStyles>;
+}) {
+  return (
+    <TouchableOpacity style={styles.activeChip} onPress={onClear} activeOpacity={0.75}>
+      <Text style={styles.activeChipText} numberOfLines={1}>
+        {label}
+      </Text>
+      <AppIcon name="close-circle" size={14} color={colors.textMuted} />
+    </TouchableOpacity>
+  );
+}
 
-  // DETAIL MODAL STYLING
-  detailModalContent: {
-    height: '78%',
-    minHeight: 520,
-    backgroundColor: Colors.surface,
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    shadowColor: Colors.textPrimary,
-    shadowOffset: { width: 0, height: -10 },
-    shadowOpacity: 0.1,
-    shadowRadius: 16,
-    elevation: 20,
-  },
-  detailBody: {
-    flexGrow: 1,
-    padding: 20,
-    alignItems: 'center',
-  },
-  detailAmountWrapper: {
-    alignItems: 'center',
-    marginBottom: 20,
-  },
-  detailIconCircle: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 12,
-  },
-  detailAmountText: {
-    fontSize: 26,
-    fontFamily: Typography.fontFamily.bold,
-    letterSpacing: -0.5,
-  },
-  detailStatusLabel: {
-    fontSize: 11,
-    fontFamily: Typography.fontFamily.medium,
-    color: Colors.textMuted,
-    marginTop: 4,
-  },
-  detailsList: {
-    width: '100%',
-    backgroundColor: '#F8FAFC',
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    padding: 14,
-    gap: 12,
-  },
-  detailRowItem: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingVertical: 4,
-  },
-  detailItemLabel: {
-    fontSize: 12,
-    fontFamily: Typography.fontFamily.medium,
-    color: Colors.textMuted,
-  },
-  detailItemValue: {
-    fontSize: 12.5,
-    fontFamily: Typography.fontFamily.bold,
-    color: Colors.textPrimary,
-  },
-  detailCode: {
-    flex: 1,
-    marginLeft: 16,
-    textAlign: 'right',
-    color: Colors.textSecondary,
-  },
-  detailFooter: {
-    flexDirection: 'row',
-    padding: 16,
-    borderTopWidth: 1,
-    borderColor: Colors.border,
-    gap: 12,
-    backgroundColor: Colors.surface,
-  },
-  detailDeleteBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    backgroundColor: Colors.danger,
-    paddingVertical: 12,
-    borderRadius: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-  },
-  detailDeleteBtnText: {
-    fontSize: 13,
-    fontFamily: Typography.fontFamily.bold,
-    color: '#FFFFFF',
-  },
-  detailCloseBtn: {
-    flex: 1,
-    backgroundColor: '#F1F5F9',
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    paddingVertical: 12,
-    borderRadius: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  detailCloseBtnText: {
-    fontSize: 13,
-    fontFamily: Typography.fontFamily.bold,
-    color: '#475569',
-  },
-});
+function DetailRow({
+  label,
+  value,
+  last,
+  styles,
+}: {
+  label: string;
+  value: string;
+  last?: boolean;
+  styles: ReturnType<typeof createStyles>;
+}) {
+  return (
+    <View style={[styles.detailRowItem, !last && styles.detailRowBorder]}>
+      <Text style={styles.detailItemLabel}>{label}</Text>
+      <Text style={styles.detailItemValue} numberOfLines={3}>
+        {value}
+      </Text>
+    </View>
+  );
+}
+
+const createStyles = (colors: ThemePalette, isDark: boolean) => {
+  const cardShadow = getCardShadow(isDark);
+  return StyleSheet.create({
+    safe: { flex: 1, backgroundColor: colors.background },
+
+    // ─── Minimalist Apple / Stripe Header ───
+    heroTopRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 10,
+      marginBottom: 12,
+    },
+    heroTitle: {
+      fontSize: 21,
+      fontFamily: Typography.fontFamily.bold,
+      color: colors.textPrimary,
+      letterSpacing: -0.45,
+    },
+    heroActions: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+    },
+    heroOutlinePill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+      height: 36,
+      paddingHorizontal: 11,
+      borderRadius: 10,
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    heroOutlinePillText: {
+      fontSize: 12,
+      fontFamily: Typography.fontFamily.semibold,
+      color: colors.textPrimary,
+    },
+    heroPrimaryPill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 3,
+      height: 36,
+      paddingHorizontal: 14,
+      borderRadius: 999,
+      backgroundColor: colors.ctaBg,
+    },
+    heroPrimaryPillText: {
+      fontSize: 12.5,
+      fontFamily: Typography.fontFamily.semibold,
+      color: colors.ctaText,
+    },
+    compactControlRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+    },
+    compactWalletPicker: {
+      flex: 1,
+      height: 34,
+      borderRadius: 17,
+    },
+    balanceShell: {
+      paddingHorizontal: 16,
+      marginTop: 14,
+      gap: 10,
+      marginBottom: 8,
+    },
+    searchWrapFlat: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      height: 40,
+      borderRadius: 12,
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+      paddingHorizontal: 12,
+    },
+    balanceCard: {
+      backgroundColor: colors.surfaceMuted,
+      borderRadius: 16,
+      padding: 16,
+    },
+    heroControlsRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 8,
+      marginBottom: 8,
+    },
+    heroWalletBtn: {
+      flexShrink: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      height: 28,
+      paddingHorizontal: 9,
+      borderRadius: 8,
+      backgroundColor: 'rgba(255, 255, 255, 0.10)',
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: 'rgba(255, 255, 255, 0.16)',
+    },
+    heroWalletText: {
+      flexShrink: 1,
+      fontSize: 12,
+      fontFamily: Typography.fontFamily.medium,
+      color: 'rgba(255, 255, 255, 0.92)',
+    },
+    walletOptRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 12,
+      paddingHorizontal: 14,
+      paddingVertical: 12,
+      borderRadius: 12,
+      borderWidth: 1,
+    },
+    balanceRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 10,
+    },
+    eyebrow: {
+      fontSize: 10.5,
+      fontFamily: Typography.fontFamily.medium,
+      color: 'rgba(255, 255, 255, 0.56)',
+      letterSpacing: 0.5,
+    },
+    balanceValue: {
+      fontSize: 30,
+      lineHeight: 36,
+      fontFamily: Typography.fontFamily.medium,
+      color: '#FFFFFF',
+      marginTop: 6,
+      letterSpacing: -0.9,
+      fontVariant: ['tabular-nums'],
+    },
+    netInline: {
+      alignItems: 'flex-end',
+    },
+    netPillLabel: {
+      fontSize: 11,
+      fontFamily: Typography.fontFamily.regular,
+      color: 'rgba(255, 255, 255, 0.56)',
+    },
+    netPillValue: {
+      marginTop: 2,
+      fontSize: 13.5,
+      fontFamily: Typography.fontFamily.medium,
+      color: '#FFFFFF',
+      fontVariant: ['tabular-nums'],
+    },
+    balanceDivider: {
+      height: StyleSheet.hairlineWidth,
+      backgroundColor: 'rgba(255, 255, 255, 0.14)',
+      marginTop: 14,
+      marginBottom: 12,
+    },
+    metricStrip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+    },
+    metricSep: {
+      width: StyleSheet.hairlineWidth,
+      height: 26,
+      backgroundColor: 'rgba(255, 255, 255, 0.14)',
+      marginHorizontal: 12,
+    },
+    metricCell: {
+      flex: 1,
+      minWidth: 0,
+      gap: 2,
+    },
+    metricLabel: {
+      fontSize: 11,
+      fontFamily: Typography.fontFamily.regular,
+      color: 'rgba(255, 255, 255, 0.56)',
+    },
+    metricValue: {
+      fontSize: 15,
+      fontFamily: Typography.fontFamily.medium,
+      color: '#FFFFFF',
+      letterSpacing: -0.2,
+      fontVariant: ['tabular-nums'],
+    },
+    metricValueMuted: {
+      color: 'rgba(255, 255, 255, 0.78)',
+    },
+
+    // ─── Search + Filter Dock ───
+    floatingDockWrap: {
+      paddingHorizontal: 16,
+      marginTop: 2,
+      marginBottom: 6,
+    },
+    floatingToolbarCard: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      padding: 10,
+      borderRadius: 16,
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+      ...cardShadow,
+    },
+    searchWrap: {
+      flex: 1,
+      minWidth: 0,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      height: 40,
+      borderRadius: 12,
+      backgroundColor: colors.background,
+      borderWidth: 1,
+      borderColor: colors.border,
+      paddingHorizontal: 10,
+    },
+    searchInput: {
+      flex: 1,
+      minWidth: 0,
+      padding: 0,
+      fontSize: 13.5,
+      fontFamily: Typography.fontFamily.medium,
+      color: colors.textPrimary,
+      ...(Platform.OS === 'web' ? ({ outlineStyle: 'none' } as any) : {}),
+    },
+    filterBtn: {
+      height: 40,
+      paddingHorizontal: 12,
+      borderRadius: 12,
+      backgroundColor: colors.surfaceMuted,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+    },
+    filterBtnActive: {
+      backgroundColor: colors.ctaBg,
+    },
+    filterBtnText: {
+      fontSize: 12.5,
+      fontFamily: Typography.fontFamily.semibold,
+      color: colors.textPrimary,
+    },
+    filterBtnTextActive: {
+      color: colors.ctaText,
+    },
+
+    chipsScroll: { flexGrow: 0, maxHeight: 38 },
+    chipsContent: {
+      paddingHorizontal: 16,
+      paddingVertical: 4,
+      gap: 7,
+      alignItems: 'center',
+    },
+    activeChip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+      backgroundColor: colors.surfaceMuted,
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+      borderRadius: 999,
+    },
+    activeChipText: {
+      fontSize: 12,
+      fontFamily: Typography.fontFamily.medium,
+      color: colors.textPrimary,
+    },
+
+    skeletonWrap: { paddingHorizontal: 16, paddingTop: 10, gap: 10 },
+    list: { paddingHorizontal: 16, paddingTop: 8, paddingBottom: 108, gap: 14 },
+
+    emptyState: { alignItems: 'center', paddingHorizontal: 28, paddingVertical: 48, gap: 6 },
+    emptyIconBox: {
+      width: 56,
+      height: 56,
+      borderRadius: 18,
+      backgroundColor: colors.primarySoft,
+      alignItems: 'center',
+      justifyContent: 'center',
+      marginBottom: 6,
+    },
+    emptyTitle: { fontSize: 15.5, fontFamily: Typography.fontFamily.bold, color: colors.textPrimary },
+    emptyDesc: { fontSize: 13, fontFamily: Typography.fontFamily.regular, color: colors.textMuted, textAlign: 'center', lineHeight: 19 },
+
+    group: { gap: 8 },
+    groupHeader: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      paddingHorizontal: 4,
+    },
+    groupTitle: {
+      fontSize: 13,
+      fontFamily: Typography.fontFamily.bold,
+      color: colors.textSecondary,
+    },
+    groupTotals: {
+      flexDirection: 'row',
+      gap: 10,
+    },
+    groupTotalText: {
+      fontSize: 12,
+      fontFamily: Typography.fontFamily.bold,
+      fontVariant: ['tabular-nums'],
+    },
+    txPanel: {
+      backgroundColor: colors.surface,
+      borderRadius: 14,
+      borderWidth: 1,
+      borderColor: colors.border,
+      overflow: 'hidden',
+    },
+    txRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingHorizontal: 14,
+      paddingVertical: 12,
+      gap: 11,
+    },
+    txIcon: {
+      width: 34,
+      height: 34,
+      borderRadius: 10,
+      backgroundColor: colors.background,
+      borderWidth: 1,
+      borderColor: colors.border,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    txContent: { flex: 1, minWidth: 0, gap: 3 },
+    txTitleLine: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+    txMetaLine: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 5 },
+    depositInlineNote: {
+      fontSize: 11,
+      fontFamily: Typography.fontFamily.medium,
+    },
+    txDesc: {
+      fontSize: 13.5,
+      lineHeight: 18.5,
+      fontFamily: Typography.fontFamily.medium,
+      color: colors.textPrimary,
+    },
+    txMeta: {
+      fontSize: 11.5,
+      fontFamily: Typography.fontFamily.regular,
+      color: colors.textMuted,
+    },
+    txRight: { alignItems: 'flex-end', flexShrink: 0 },
+    txAmount: {
+      fontSize: 13.5,
+      fontFamily: Typography.fontFamily.semibold,
+      fontVariant: ['tabular-nums'],
+    },
+    separator: { height: StyleSheet.hairlineWidth, backgroundColor: colors.border, marginLeft: 60 },
+    dateError: { width: '100%', fontSize: 12, fontFamily: Typography.fontFamily.medium, color: colors.danger },
+
+    // ─── Modals ───
+    modalOverlay: {
+      flex: 1,
+      backgroundColor: colors.overlay,
+      justifyContent: 'flex-end',
+    },
+    modalHandle: {
+      alignSelf: 'center',
+      width: 38,
+      height: 4,
+      borderRadius: 2,
+      backgroundColor: colors.borderStrong,
+      marginTop: 10,
+      marginBottom: 4,
+    },
+    modalContent: {
+      height: '76%',
+      backgroundColor: colors.surface,
+      borderTopLeftRadius: 24,
+      borderTopRightRadius: 24,
+    },
+    modalHeader: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      paddingHorizontal: 18,
+      paddingVertical: 12,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: colors.border,
+    },
+    modalTitle: {
+      fontSize: 16.5,
+      fontFamily: Typography.fontFamily.bold,
+      color: colors.textPrimary,
+    },
+    modalCloseCircle: {
+      width: 40,
+      height: 40,
+      borderRadius: 20,
+      backgroundColor: colors.surfaceMuted,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    modalForm: { flex: 1, paddingHorizontal: 18 },
+    modalSectionLabel: {
+      fontSize: 11.5,
+      fontFamily: Typography.fontFamily.bold,
+      color: colors.textMuted,
+      textTransform: 'uppercase',
+      letterSpacing: 0.4,
+      marginTop: 14,
+      marginBottom: 8,
+    },
+    modalOptionsRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 8,
+      marginBottom: 4,
+    },
+    modalOptionBtn: {
+      paddingHorizontal: 13,
+      paddingVertical: 8,
+      borderRadius: 999,
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.surface,
+    },
+    modalOptionBtnActive: {
+      backgroundColor: colors.primary,
+      borderColor: colors.primary,
+    },
+    modalOptionText: {
+      fontSize: 12.5,
+      fontFamily: Typography.fontFamily.semibold,
+      color: colors.textSecondary,
+    },
+    modalOptionTextActive: { color: '#FFFFFF' },
+    customDateContainer: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 10,
+      marginTop: 8,
+      backgroundColor: colors.background,
+      borderRadius: 14,
+      borderWidth: 1,
+      borderColor: colors.border,
+      padding: 12,
+    },
+    dateInputLabel: {
+      fontSize: 11,
+      fontFamily: Typography.fontFamily.semibold,
+      color: colors.textSecondary,
+      marginBottom: 4,
+    },
+    dateInput: {
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.borderStrong,
+      borderRadius: 10,
+      paddingHorizontal: 10,
+      paddingVertical: 7,
+      fontSize: 12.5,
+      fontFamily: Typography.fontFamily.medium,
+      color: colors.textPrimary,
+    },
+    modalFooter: {
+      flexDirection: 'row',
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: colors.border,
+      padding: 16,
+      gap: 10,
+      backgroundColor: colors.surface,
+    },
+    modalResetBtn: {
+      flex: 1,
+      height: 46,
+      borderRadius: 13,
+      borderWidth: 1,
+      borderColor: colors.borderStrong,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    modalResetBtnText: {
+      fontSize: 13.5,
+      fontFamily: Typography.fontFamily.semibold,
+      color: colors.textSecondary,
+    },
+    modalApplyBtn: {
+      flex: 1.6,
+      height: 46,
+      borderRadius: 13,
+      backgroundColor: colors.primary,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    modalApplyBtnText: {
+      fontSize: 14,
+      fontFamily: Typography.fontFamily.bold,
+      color: '#FFFFFF',
+    },
+
+    detailModalContent: {
+      height: '76%',
+      minHeight: 480,
+      backgroundColor: colors.surface,
+      borderTopLeftRadius: 24,
+      borderTopRightRadius: 24,
+    },
+    detailBody: {
+      flexGrow: 1,
+      padding: 20,
+      alignItems: 'center',
+    },
+    detailAmountWrapper: { alignItems: 'center', marginBottom: 18 },
+    detailIconCircle: {
+      width: 54,
+      height: 54,
+      borderRadius: 18,
+      alignItems: 'center',
+      justifyContent: 'center',
+      marginBottom: 10,
+    },
+    detailAmountText: {
+      fontSize: 26,
+      fontFamily: Typography.fontFamily.bold,
+      letterSpacing: -0.5,
+      fontVariant: ['tabular-nums'],
+    },
+    detailStatusLabel: {
+      fontSize: 12,
+      fontFamily: Typography.fontFamily.medium,
+      color: colors.textMuted,
+      marginTop: 4,
+    },
+    detailsList: {
+      width: '100%',
+      backgroundColor: colors.background,
+      borderRadius: 16,
+      borderWidth: 1,
+      borderColor: colors.border,
+      paddingHorizontal: 14,
+    },
+    detailRowItem: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'flex-start',
+      paddingVertical: 11,
+      gap: 14,
+    },
+    detailRowBorder: {
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: colors.border,
+    },
+    detailItemLabel: {
+      fontSize: 12.5,
+      fontFamily: Typography.fontFamily.medium,
+      color: colors.textMuted,
+    },
+    detailItemValue: {
+      flex: 1,
+      textAlign: 'right',
+      fontSize: 13,
+      fontFamily: Typography.fontFamily.semibold,
+      color: colors.textPrimary,
+    },
+    detailFooter: {
+      flexDirection: 'row',
+      padding: 16,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+      gap: 10,
+      backgroundColor: colors.surface,
+    },
+  });
+};

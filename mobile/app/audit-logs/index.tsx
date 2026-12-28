@@ -3,21 +3,22 @@
  * View system activity logs (actors, actions, resources, timestamps).
  */
 
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity,
   RefreshControl, TextInput, Platform,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
-import Colors from '@/constants/Colors';
+import { Stack, useRouter } from 'expo-router';
+import AppIcon from '@/components/ui/AppIcon';
+import { useThemeColors, type ThemePalette } from '@/constants/Colors';
 import Typography from '@/constants/Typography';
 import Card from '@/components/ui/Card';
 import { CardSkeleton } from '@/components/ui/Skeleton';
 import { loadAuditLogs, type AuditLog } from '@/lib/rentalOps';
 
 export default function AuditLogsScreen() {
+  const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const router = useRouter();
   const [logs, setLogs] = useState<AuditLog[]>([]);
   const [loading, setLoading] = useState(true);
@@ -57,18 +58,18 @@ export default function AuditLogsScreen() {
   const getActionIcon = (action: string) => {
     const act = action.toLowerCase();
     if (act.includes('create') || act.includes('add') || act.includes('tạo')) {
-      return { name: 'add-circle-outline' as const, color: Colors.successDark, bg: Colors.successLight };
+      return { name: 'add-circle-outline' as const, color: colors.successDark, bg: colors.successLight };
     }
     if (act.includes('delete') || act.includes('remove') || act.includes('xóa')) {
-      return { name: 'trash-outline' as const, color: Colors.danger, bg: Colors.dangerLight };
+      return { name: 'trash-outline' as const, color: colors.danger, bg: colors.dangerLight };
     }
     if (act.includes('update') || act.includes('edit') || act.includes('sửa')) {
-      return { name: 'create-outline' as const, color: Colors.primary, bg: Colors.primaryLight };
+      return { name: 'create-outline' as const, color: colors.primary, bg: colors.primaryLight };
     }
     if (act.includes('login')) {
-      return { name: 'log-in-outline' as const, color: '#8b5cf6', bg: '#ede9fe' };
+      return { name: 'log-in-outline' as const, color: colors.primary, bg: colors.primarySoft };
     }
-    return { name: 'document-text-outline' as const, color: Colors.textSecondary, bg: Colors.borderLight };
+    return { name: 'document-text-outline' as const, color: colors.textSecondary, bg: colors.borderLight };
   };
 
   const formatLogDate = (dateStr?: string) => {
@@ -89,29 +90,25 @@ export default function AuditLogsScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.safe}>
-      {/* Header */}
-      <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
-          <Ionicons name="chevron-back" size={22} color={Colors.textPrimary} />
-        </TouchableOpacity>
-        <Text style={styles.headerTitle}>Nhật ký thao tác</Text>
-        <View style={{ width: 36 }} />
-      </View>
+    <View style={styles.safe}>
+      <Stack.Screen options={{ headerShown: true, title: 'Nhật ký thao tác' }} />
 
       {/* Search Input */}
-      <View style={styles.searchContainer}>
-        <Ionicons name="search-outline" size={18} color={Colors.textMuted} style={styles.searchIcon} />
+      <View style={[styles.searchContainer, { marginTop: 12 }]}>
+        <AppIcon name="search-outline" size={18} color={colors.textMuted} style={styles.searchIcon} />
         <TextInput
-          style={styles.searchInput}
+          style={[
+            styles.searchInput,
+            Platform.OS === 'web' ? ({ outlineStyle: 'none' } as any) : null,
+          ]}
           placeholder="Tìm theo người thực hiện, thao tác..."
-          placeholderTextColor={Colors.textMuted}
+          placeholderTextColor={colors.textMuted}
           value={search}
           onChangeText={setSearch}
         />
         {search ? (
           <TouchableOpacity onPress={() => setSearch('')}>
-            <Ionicons name="close-circle" size={16} color={Colors.textMuted} />
+            <AppIcon name="close-circle" size={16} color={colors.textMuted} />
           </TouchableOpacity>
         ) : null}
       </View>
@@ -120,7 +117,7 @@ export default function AuditLogsScreen() {
         style={styles.scroll}
         contentContainerStyle={styles.scrollContent}
         refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.primary} />
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} />
         }
       >
         {loading ? (
@@ -132,7 +129,7 @@ export default function AuditLogsScreen() {
           </View>
         ) : filteredLogs.length === 0 ? (
           <Card style={styles.emptyCard}>
-            <Ionicons name="receipt-outline" size={44} color={Colors.textMuted} />
+            <AppIcon name="receipt-outline" size={44} color={colors.textMuted} />
             <Text style={styles.emptyText}>Không tìm thấy hoạt động nào</Text>
             <Text style={styles.emptySubtext}>Kéo xuống để tải lại trang</Text>
           </Card>
@@ -143,7 +140,7 @@ export default function AuditLogsScreen() {
               <Card key={log.id} style={styles.logCard}>
                 <View style={styles.logHeader}>
                   <View style={[styles.actionIconContainer, { backgroundColor: iconConfig.bg }]}>
-                    <Ionicons name={iconConfig.name} size={16} color={iconConfig.color} />
+                    <AppIcon name={iconConfig.name} size={16} color={iconConfig.color} />
                   </View>
                   <View style={{ flex: 1 }}>
                     <Text style={styles.actorName}>{log.actor}</Text>
@@ -154,7 +151,7 @@ export default function AuditLogsScreen() {
 
                 {log.resourceType && (
                   <View style={styles.resourceRow}>
-                    <Ionicons name="cube-outline" size={12} color={Colors.textMuted} />
+                    <AppIcon name="cube-outline" size={12} color={colors.textMuted} />
                     <Text style={styles.resourceText}>
                       Đối tượng: <Text style={styles.resourceHighlight}>{log.resourceType}</Text>
                       {log.resourceId ? ` (${log.resourceId.slice(0, 8)})` : ''}
@@ -166,15 +163,15 @@ export default function AuditLogsScreen() {
           })
         )}
       </ScrollView>
-    </SafeAreaView>
+    </View>
   );
 }
 
-const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: Colors.background },
+const createStyles = (colors: ThemePalette) => StyleSheet.create({
+  safe: { flex: 1, backgroundColor: colors.background },
   container: {
     flex: 1,
-    backgroundColor: Colors.background,
+    backgroundColor: colors.background,
   },
   header: {
     flexDirection: 'row',
@@ -183,34 +180,34 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingTop: 12,
     paddingBottom: 12,
-    backgroundColor: Colors.background,
+    backgroundColor: colors.background,
   },
   backBtn: {
     width: 36,
     height: 36,
     borderRadius: 10,
-    backgroundColor: Colors.surface,
+    backgroundColor: colors.surface,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
-    borderColor: Colors.borderLight,
+    borderColor: colors.borderLight,
   },
   headerTitle: {
     fontSize: 18,
     fontFamily: Typography.fontFamily.bold,
-    color: Colors.textPrimary,
+    color: colors.textPrimary,
     letterSpacing: -0.3,
   },
   searchContainer: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: Colors.surface,
+    backgroundColor: colors.surface,
     marginHorizontal: 16,
     marginBottom: 12,
     paddingHorizontal: 12,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: Colors.borderLight,
+    borderColor: colors.borderLight,
     height: 44,
   },
   searchIcon: {
@@ -220,7 +217,7 @@ const styles = StyleSheet.create({
     flex: 1,
     fontSize: 14,
     fontFamily: Typography.fontFamily.regular,
-    color: Colors.textPrimary,
+    color: colors.textPrimary,
   },
   scroll: {
     flex: 1,
@@ -250,24 +247,24 @@ const styles = StyleSheet.create({
   actorName: {
     fontSize: 14,
     fontFamily: Typography.fontFamily.semibold,
-    color: Colors.textPrimary,
+    color: colors.textPrimary,
   },
   actionText: {
     fontSize: 12,
     fontFamily: Typography.fontFamily.regular,
-    color: Colors.textSecondary,
+    color: colors.textSecondary,
     marginTop: 1,
   },
   logTime: {
     fontSize: 11,
     fontFamily: Typography.fontFamily.regular,
-    color: Colors.textMuted,
+    color: colors.textMuted,
   },
   resourceRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    backgroundColor: Colors.background,
+    backgroundColor: colors.background,
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 8,
@@ -275,11 +272,11 @@ const styles = StyleSheet.create({
   resourceText: {
     fontSize: 12,
     fontFamily: Typography.fontFamily.medium,
-    color: Colors.textSecondary,
+    color: colors.textSecondary,
   },
   resourceHighlight: {
     fontFamily: Typography.fontFamily.semibold,
-    color: Colors.primary,
+    color: colors.primary,
   },
   emptyCard: {
     alignItems: 'center',
@@ -290,11 +287,11 @@ const styles = StyleSheet.create({
   emptyText: {
     fontSize: 15,
     fontFamily: Typography.fontFamily.semibold,
-    color: Colors.textPrimary,
+    color: colors.textPrimary,
   },
   emptySubtext: {
     fontSize: 13,
     fontFamily: Typography.fontFamily.regular,
-    color: Colors.textMuted,
+    color: colors.textMuted,
   },
 });

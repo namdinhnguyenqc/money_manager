@@ -13,34 +13,77 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 import Config from '@/constants/Config';
 import { logPerfEvent } from '@/lib/telemetry/appPerformance';
+import { reportHttpSystemError, reportThrownSystemError } from '@/lib/systemError';
+import { isAppBackgrounded, waitForResumePreparation, wasRecentlyBackgrounded } from '@/lib/appLifecycle';
+import { handleMobileDemoRequest, isMobileDemoMode } from '@/lib/demoMode';
 
 const API_URL = Config.API_URL;
 const REQUEST_TIMEOUT_MS = 30000; // 30s to handle Render.com cold starts
 const DEV_FALLBACK_TIMEOUT_MS = 3000;
 
+// ─── Global Network Activity Tracker (powers RouteTransitionBar) ───
+type NetworkActivityListener = (activeCount: number) => void;
+let activeNetworkRequestCount = 0;
+const networkActivityListeners = new Set<NetworkActivityListener>();
+
+function notifyNetworkActivity() {
+  for (const listener of networkActivityListeners) {
+    try {
+      listener(activeNetworkRequestCount);
+    } catch {
+      // Non-fatal UI listener error
+    }
+  }
+}
+
+export function getActiveRequestCount(): number {
+  return activeNetworkRequestCount;
+}
+
+export function subscribeNetworkActivity(listener: NetworkActivityListener): () => void {
+  networkActivityListeners.add(listener);
+  return () => {
+    networkActivityListeners.delete(listener);
+  };
+}
+
 // ─── Token Storage Keys ───
 const ACCESS_TOKEN_KEY = 'trocare_access_token';
 const REFRESH_TOKEN_KEY = 'trocare_refresh_token';
 
-// ─── Token Helpers ───
+// ─── Token Helpers (SecureStore on native, AsyncStorage fallback for Expo Web preview) ───
 export async function getAccessToken(): Promise<string | null> {
+  if (Platform.OS === 'web') return AsyncStorage.getItem(ACCESS_TOKEN_KEY);
   return SecureStore.getItemAsync(ACCESS_TOKEN_KEY);
 }
 
 export async function setAccessToken(token: string): Promise<void> {
+  if (Platform.OS === 'web') {
+    await AsyncStorage.setItem(ACCESS_TOKEN_KEY, token);
+    return;
+  }
   await SecureStore.setItemAsync(ACCESS_TOKEN_KEY, token);
 }
 
 export async function getRefreshToken(): Promise<string | null> {
+  if (Platform.OS === 'web') return AsyncStorage.getItem(REFRESH_TOKEN_KEY);
   return SecureStore.getItemAsync(REFRESH_TOKEN_KEY);
 }
 
 export async function setRefreshToken(token: string): Promise<void> {
+  if (Platform.OS === 'web') {
+    await AsyncStorage.setItem(REFRESH_TOKEN_KEY, token);
+    return;
+  }
   await SecureStore.setItemAsync(REFRESH_TOKEN_KEY, token);
 }
 
 export async function clearTokens(): Promise<void> {
   clearApiCache();
+  if (Platform.OS === 'web') {
+    await AsyncStorage.multiRemove([ACCESS_TOKEN_KEY, REFRESH_TOKEN_KEY]).catch(() => {});
+    return;
+  }
   await Promise.all([
     SecureStore.deleteItemAsync(ACCESS_TOKEN_KEY),
     SecureStore.deleteItemAsync(REFRESH_TOKEN_KEY),
@@ -64,8 +107,8 @@ export class ApiClientError extends Error {
   }
 }
 
-function getTimeoutMessage(url: string, timeoutMs: number): string {
-  return `Request timed out after ${timeoutMs}ms: ${url}`;
+function getTimeoutMessage(): string {
+  return 'Kết nối quá thời gian chờ. Máy chủ có thể đang khởi động lại, vui lòng thử lại.';
 }
 
 let activeBaseUrl: string | null = null;
@@ -123,7 +166,7 @@ async function fetchSingleUrlWithTimeout(url: string, init: RequestInit, timeout
   } catch (err: any) {
     if (err?.name === 'AbortError') {
       logUrlEvent("URL_TIMEOUT", { url, baseUrl, timeoutMs, durationMs: Date.now() - startedAt });
-      throw new ApiClientError(getTimeoutMessage(url, timeoutMs), 0, { code: 'NETWORK_TIMEOUT' });
+      throw new ApiClientError(getTimeoutMessage(), 0, { code: 'NETWORK_TIMEOUT' });
     }
     logUrlEvent("URL_FAILED", { url, baseUrl, message: String(err?.message || err), durationMs: Date.now() - startedAt });
     if (err instanceof ApiClientError) throw err;
@@ -170,6 +213,14 @@ async function fetchWithTimeout(url: string, init: RequestInit, options: FetchOp
 // ─── Event for auth state changes ───
 type AuthEventListener = (event: 'logout' | 'profile_required' | 'pending_approval') => void;
 let authEventListener: AuthEventListener | null = null;
+let lastLogoutEmitAt = 0;
+
+function emitAuthLogoutOnce() {
+  const now = Date.now();
+  if (now - lastLogoutEmitAt < 4000) return;
+  lastLogoutEmitAt = now;
+  authEventListener?.('logout');
+}
 
 export function setAuthEventListener(listener: AuthEventListener) {
   authEventListener = listener;
@@ -256,12 +307,15 @@ type HttpMethod = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
 export type RequestOptions = {
   auth?: boolean;
   retry?: boolean;
+  socketRetry?: boolean;
   timeoutMs?: number;
   cacheTtlMs?: number;
   forceRefresh?: boolean;
   cacheKey?: string;
   /** Persist selected GET responses so a cold app launch can render instantly. */
   persistCache?: boolean;
+  /** Suppress the global system error modal for passive background polls. */
+  silentError?: boolean;
 };
 
 type CacheEntry = {
@@ -271,8 +325,69 @@ type CacheEntry = {
 };
 
 const responseCache = new Map<string, CacheEntry>();
+// Stale cache preserves last-known-good GET responses across foreground resumes
+// so screens render immediately on frame 0 without flashing a skeleton while
+// quietly fetching fresh data in the background.
+const staleResponseCache = new Map<string, CacheEntry>();
 const inFlightRequests = new Map<string, Promise<any>>();
 const PERSISTENT_CACHE_PREFIX = 'trocare_api_cache_v1:';
+
+function decodeJwtExpSeconds(token: string): number | null {
+  try {
+    const part = token.split('.')[1];
+    if (!part || typeof atob !== 'function') return null;
+    const normalized = part.replace(/-/g, '+').replace(/_/g, '/');
+    const padded = normalized.padEnd(Math.ceil(normalized.length / 4) * 4, '=');
+    const payload = JSON.parse(atob(padded));
+    return typeof payload?.exp === 'number' ? payload.exp : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Proactively refreshes an expiring or expired access token when returning
+ * from background so parallel screen reloads don't bounce off 401 first.
+ */
+export async function ensureFreshAccessToken(
+  leewaySeconds = 90,
+): Promise<'fresh' | 'refreshed' | 'skipped' | 'auth_failed' | 'network_error'> {
+  if (isMobileDemoMode()) return 'fresh';
+  const token = await getAccessToken().catch(() => null);
+  if (!token) return 'skipped';
+  const exp = decodeJwtExpSeconds(token);
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (exp != null && exp - nowSec > leewaySeconds) {
+    return 'fresh';
+  }
+  const result = await tryRefreshToken();
+  if (result === 'ok') return 'refreshed';
+  if (result === 'auth_failed') {
+    emitAuthLogoutOnce();
+    return 'auth_failed';
+  }
+  return 'network_error';
+}
+
+/**
+ * Synchronous memory cache lookup so screens can initialize state on frame 0
+ * with zero skeleton flash when revisiting a screen or returning from background.
+ */
+export function peekApiCache<T>(
+  path: string,
+  options?: { allowStale?: boolean; cacheKey?: string },
+): T | null {
+  const key = options?.cacheKey || `GET:${path}`;
+  const fresh = responseCache.get(key);
+  if (fresh && fresh.expiresAt > Date.now()) {
+    return fresh.value as T;
+  }
+  if (options?.allowStale !== false) {
+    const stale = staleResponseCache.get(key) ?? fresh;
+    if (stale) return stale.value as T;
+  }
+  return null;
+}
 
 type PersistentCacheEntry<T> = {
   value: T;
@@ -364,18 +479,21 @@ function getCacheKey(path: string, method: HttpMethod, options: RequestOptions) 
 
 export async function clearApiCache(): Promise<void> {
   responseCache.clear();
+  staleResponseCache.clear();
   inFlightRequests.clear();
   await clearPersistentApiCache();
   logPerfEvent("CACHE_CLEAR", { scope: "api" });
 }
 
 /**
- * Drop only process-local GET data. This is used when the app returns to the
- * foreground: the next screen request must check the server again, while the
- * persisted cold-start fallback remains available if the device is offline.
+ * Drop fresh TTL entries while preserving stale snapshots for zero-flash
+ * stale-while-revalidate rendering when returning from OS background.
  */
 export function clearApiMemoryCache(reason = 'manual') {
   const entriesCleared = responseCache.size;
+  responseCache.forEach((entry, key) => {
+    staleResponseCache.set(key, entry);
+  });
   responseCache.clear();
   inFlightRequests.clear();
   logPerfEvent('CACHE_CLEAR', { scope: 'memory', reason, entriesCleared });
@@ -385,6 +503,7 @@ function invalidateApiCacheAfterMutation(path: string, method: HttpMethod) {
   if (method === 'GET') return;
   const entriesCleared = responseCache.size;
   responseCache.clear();
+  staleResponseCache.clear();
   inFlightRequests.clear();
   // Also drop persistent cold-start cache so app restart never flashes stale financial totals.
   void clearPersistentApiCache();
@@ -404,11 +523,28 @@ function buildUrl(path: string): string {
 }
 
 async function request<T>(path: string, method: HttpMethod, body?: any, options: RequestOptions = {}): Promise<T> {
-  const url = buildUrl(path);
-  const retry = options.retry !== false;
-  const requestStartedAt = Date.now();
   const cacheKey = getCacheKey(path, method, options);
   const cacheTtlMs = options.cacheTtlMs ?? getDefaultCacheTtlMs(path, method);
+
+  // Client-only Local Demo Mode: intercept BEFORE any network fetch so zero
+  // requests ever reach localhost:8787 or production APIs/databases.
+  if (isMobileDemoMode()) {
+    const demoData = await handleMobileDemoRequest<T>(path, method, body);
+    if (method === 'GET' && cacheTtlMs > 0) {
+      const storedAt = Date.now();
+      const entry: CacheEntry = { value: demoData, expiresAt: storedAt + cacheTtlMs, storedAt };
+      responseCache.set(cacheKey, entry);
+      staleResponseCache.set(cacheKey, entry);
+    } else if (method !== 'GET') {
+      invalidateApiCacheAfterMutation(path, method);
+    }
+    return demoData;
+  }
+
+  const url = buildUrl(path);
+  const retry = options.retry !== false;
+  const socketRetry = options.socketRetry !== false;
+  const requestStartedAt = Date.now();
 
   if (method === 'GET' && cacheTtlMs > 0 && !options.forceRefresh) {
     const cached = responseCache.get(cacheKey);
@@ -427,6 +563,15 @@ async function request<T>(path: string, method: HttpMethod, body?: any, options:
     logPerfEvent("CACHE_MISS", { path, method, reason: options.forceRefresh ? "force_refresh" : "disabled", ttlMs: cacheTtlMs });
   }
 
+  if (options.auth !== false) {
+    // Wait for any proactive foreground resume token refresh or in-flight
+    // 401 refresh so parallel screen calls always attach the fresh JWT.
+    await waitForResumePreparation();
+    if (refreshPromise) {
+      await refreshPromise.catch(() => undefined);
+    }
+  }
+
   const accessToken = options.auth === false ? null : await getAccessToken();
 
   const headers: Record<string, string> = {
@@ -442,6 +587,8 @@ async function request<T>(path: string, method: HttpMethod, body?: any, options:
   }
 
   const executeNetworkRequest = async () => {
+    activeNetworkRequestCount += 1;
+    notifyNetworkActivity();
     logPerfEvent("API_REQUEST_START", { path, method, cacheKey, cacheTtlMs });
     try {
       const res = await fetchWithTimeout(url, {
@@ -483,11 +630,39 @@ async function request<T>(path: string, method: HttpMethod, body?: any, options:
         message: String(error?.message || error),
       });
       throw error;
+    } finally {
+      activeNetworkRequestCount = Math.max(0, activeNetworkRequestCount - 1);
+      notifyNetworkActivity();
     }
   };
 
   const runRequest = async (): Promise<T> => {
-    const { res, data } = await executeNetworkRequest();
+    let res: Response;
+    let data: any;
+    try {
+      const result = await executeNetworkRequest();
+      res = result.res;
+      data = result.data;
+    } catch (error: any) {
+      const isSocketInterruption = error?.status === 0 || error?.code === 'NETWORK_ERROR' || error?.code === 'NETWORK_TIMEOUT';
+      const backgroundInterrupted = method === 'GET' && isSocketInterruption && wasRecentlyBackgrounded(3000);
+
+      // If OS suspended the socket right around a background <-> foreground switch
+      // and the app is now active again, retry silently once after a brief reconnect beat.
+      // Preserve `retry` (401 auth refresh) independently via `socketRetry: false`!
+      if (backgroundInterrupted && !isAppBackgrounded() && socketRetry) {
+        await new Promise((resolve) => setTimeout(resolve, 260));
+        if (!isAppBackgrounded()) {
+          inFlightRequests.delete(cacheKey);
+          return request<T>(path, method, body, { ...options, socketRetry: false });
+        }
+      }
+
+      if (!options.silentError && !backgroundInterrupted) {
+        reportThrownSystemError(error, path);
+      }
+      throw error;
+    }
 
     // Handle 403 PROFILE_REQUIRED
     if (res.status === 403 && data?.code === 'PROFILE_REQUIRED') {
@@ -514,21 +689,25 @@ async function request<T>(path: string, method: HttpMethod, body?: any, options:
       }
       if (result === 'auth_failed') {
         // Refresh token genuinely invalid/expired → sign out.
-        authEventListener?.('logout');
+        emitAuthLogoutOnce();
         throw new ApiClientError('Unauthorized', 401);
       }
       // network_error: backend unreachable (e.g. cold start). Keep the session
       // and surface a transient error so the app can retry — do NOT log out.
-      throw new ApiClientError('Không kết nối được máy chủ, vui lòng thử lại.', 0, { code: 'NETWORK_TIMEOUT' });
+      const netErr = new ApiClientError('Không kết nối được máy chủ, vui lòng thử lại.', 0, { code: 'NETWORK_TIMEOUT' });
+      if (!options.silentError) {
+        reportThrownSystemError(netErr, path);
+      }
+      throw netErr;
     }
 
     if (res.status === 401) {
-      authEventListener?.('logout');
+      emitAuthLogoutOnce();
       throw new ApiClientError('Unauthorized', res.status);
     }
 
     if (res.status === 403 && ['ACCOUNT_REJECTED', 'ACCOUNT_BLOCKED', 'ACCOUNT_DELETED'].includes(String(data?.code || ''))) {
-      authEventListener?.('logout');
+      emitAuthLogoutOnce();
       throw new ApiClientError(data?.message || data?.error || 'Account is not active', res.status, { ...data, code: data?.code });
     }
 
@@ -537,8 +716,12 @@ async function request<T>(path: string, method: HttpMethod, body?: any, options:
       const firstFieldError = fieldErrors
         ? Object.values(fieldErrors).flat().find(Boolean)
         : null;
+      const errMsg = String(firstFieldError || data?.message || data?.error || 'Yêu cầu không thành công, vui lòng thử lại.');
+      if (!options.silentError && (res.status >= 500 || res.status === 429 || res.status === 403)) {
+        reportHttpSystemError(res.status, errMsg, path, data?.code);
+      }
       throw new ApiClientError(
-        String(firstFieldError || data?.message || data?.error || 'Request failed'),
+        errMsg,
         res.status,
         { ...data?.details, code: data?.code }
       );
@@ -546,11 +729,13 @@ async function request<T>(path: string, method: HttpMethod, body?: any, options:
 
     if (method === 'GET' && cacheTtlMs > 0) {
       const storedAt = Date.now();
-      responseCache.set(cacheKey, {
+      const entry: CacheEntry = {
         value: data,
         expiresAt: storedAt + cacheTtlMs,
         storedAt,
-      });
+      };
+      responseCache.set(cacheKey, entry);
+      staleResponseCache.set(cacheKey, entry);
       if (options.persistCache) {
         void AsyncStorage.setItem(
           persistentStorageKey(cacheKey),

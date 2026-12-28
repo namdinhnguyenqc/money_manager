@@ -5,7 +5,7 @@
  * Matches web-admin's complete-profile page behavior.
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   View,
   Text,
@@ -17,8 +17,8 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
-import Colors from '@/constants/Colors';
+import AppIcon from '@/components/ui/AppIcon';
+import { useThemeColors, type ThemePalette } from '@/constants/Colors';
 import Typography from '@/constants/Typography';
 import Input from '@/components/ui/Input';
 import Button from '@/components/ui/Button';
@@ -27,6 +27,8 @@ import { completeProfile, loadProvinces, loadDistricts } from '@/lib/profile';
 import type { Province, District } from '@/lib/profile';
 
 export default function CompleteProfileScreen() {
+  const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const router = useRouter();
   const { user, markProfilePendingApproval, setUser } = useAuthStore();
 
@@ -185,7 +187,7 @@ export default function CompleteProfileScreen() {
             label="Email"
             value={user?.email || ''}
             disabled
-            icon={<Ionicons name="mail-outline" size={18} color={Colors.textMuted} />}
+            icon={<AppIcon name="mail-outline" size={18} color={colors.textMuted} />}
             hint="Email được lấy từ tài khoản Google, không thể thay đổi."
           />
 
@@ -196,7 +198,7 @@ export default function CompleteProfileScreen() {
             placeholder="Nguyễn Văn A"
             error={errors.fullName}
             required
-            icon={<Ionicons name="person-outline" size={18} color={Colors.textMuted} />}
+            icon={<AppIcon name="person-outline" size={18} color={colors.textMuted} />}
           />
 
           <Input
@@ -207,7 +209,7 @@ export default function CompleteProfileScreen() {
             keyboardType="phone-pad"
             error={errors.phone}
             required
-            icon={<Ionicons name="call-outline" size={18} color={Colors.textMuted} />}
+            icon={<AppIcon name="call-outline" size={18} color={colors.textMuted} />}
           />
 
           <Input
@@ -217,7 +219,7 @@ export default function CompleteProfileScreen() {
             placeholder="012345678901"
             keyboardType="number-pad"
             error={errors.idCard}
-            icon={<Ionicons name="card-outline" size={18} color={Colors.textMuted} />}
+            icon={<AppIcon name="card-outline" size={18} color={colors.textMuted} />}
           />
 
           <Input
@@ -227,7 +229,7 @@ export default function CompleteProfileScreen() {
             placeholder="123 Đường ABC, Phường XYZ"
             error={errors.address}
             required
-            icon={<Ionicons name="location-outline" size={18} color={Colors.textMuted} />}
+            icon={<AppIcon name="location-outline" size={18} color={colors.textMuted} />}
           />
 
           {/* Province/District pickers with retry & manual fallback */}
@@ -274,7 +276,7 @@ export default function CompleteProfileScreen() {
                 placeholder="Ví dụ: TP. Hồ Chí Minh"
                 error={errors.provinceCode}
                 required
-                icon={<Ionicons name="map-outline" size={18} color={Colors.textMuted} />}
+                icon={<AppIcon name="map-outline" size={18} color={colors.textMuted} />}
               />
             </View>
           )}
@@ -316,7 +318,7 @@ export default function CompleteProfileScreen() {
                 placeholder="Ví dụ: Quận 1"
                 error={errors.districtCode}
                 required
-                icon={<Ionicons name="navigate-outline" size={18} color={Colors.textMuted} />}
+                icon={<AppIcon name="navigate-outline" size={18} color={colors.textMuted} />}
               />
             </View>
           ) : null}
@@ -336,10 +338,10 @@ export default function CompleteProfileScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: ThemePalette) => StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: Colors.background,
+    backgroundColor: colors.background,
   },
   scroll: {
     padding: 24,
@@ -353,7 +355,7 @@ const styles = StyleSheet.create({
     width: 64,
     height: 64,
     borderRadius: 20,
-    backgroundColor: Colors.primaryLight,
+    backgroundColor: colors.primaryLight,
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 16,
@@ -361,13 +363,13 @@ const styles = StyleSheet.create({
   title: {
     fontSize: 24,
     fontFamily: Typography.fontFamily.bold,
-    color: Colors.textPrimary,
+    color: colors.textPrimary,
     letterSpacing: -0.5,
   },
   subtitle: {
     fontSize: 14,
     fontFamily: Typography.fontFamily.regular,
-    color: Colors.textMuted,
+    color: colors.textMuted,
     textAlign: 'center',
     marginTop: 6,
     lineHeight: 20,
@@ -381,16 +383,16 @@ const styles = StyleSheet.create({
   pickerLabel: {
     fontSize: 13,
     fontFamily: Typography.fontFamily.medium,
-    color: Colors.textSecondary,
+    color: colors.textSecondary,
     marginBottom: 8,
   },
   required: {
-    color: Colors.danger,
+    color: colors.danger,
   },
   errorText: {
     fontSize: 12,
     fontFamily: Typography.fontFamily.regular,
-    color: Colors.danger,
+    color: colors.danger,
     marginTop: 6,
   },
   chipScroll: {
@@ -400,22 +402,22 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 8,
     borderRadius: 20,
-    backgroundColor: '#f1f5f9',
+    backgroundColor: colors.surfaceMuted,
     marginRight: 8,
     borderWidth: 1,
     borderColor: 'transparent',
   },
   chipActive: {
-    backgroundColor: Colors.primaryLight,
-    borderColor: Colors.primary,
+    backgroundColor: colors.primaryLight,
+    borderColor: colors.primary,
   },
   chipText: {
     fontSize: 13,
     fontFamily: Typography.fontFamily.medium,
-    color: Colors.textSecondary,
+    color: colors.textSecondary,
   },
   chipTextActive: {
-    color: Colors.primary,
+    color: colors.primary,
   },
   retryRow: {
     flexDirection: 'row',
@@ -428,17 +430,17 @@ const styles = StyleSheet.create({
     flex: 1,
     fontSize: 12,
     fontFamily: Typography.fontFamily.regular,
-    color: Colors.textMuted,
+    color: colors.textMuted,
   },
   retryBtn: {
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: 8,
-    backgroundColor: Colors.primaryLight,
+    backgroundColor: colors.primaryLight,
   },
   retryBtnText: {
     fontSize: 12,
     fontFamily: Typography.fontFamily.semibold,
-    color: Colors.primary,
+    color: colors.primary,
   },
 });

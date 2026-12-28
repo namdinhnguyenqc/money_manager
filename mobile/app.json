@@ -2,7 +2,7 @@
   "expo": {
     "name": "TrọCare Owner",
     "slug": "trocare-mobile",
-    "version": "1.0.5",
+    "version": "1.0.6",
     "description": "TroCare Owner giúp chủ trọ quản lý dãy trọ, phòng, khách thuê, hợp đồng, hóa đơn, thu chi và thanh toán.",
     "privacyPolicyUrl": "https://trocare-production.vercel.app/privacy",
     "orientation": "portrait",
@@ -27,7 +27,7 @@
       }
     },
     "android": {
-      "versionCode": 6,
+      "versionCode": 7,
       "usesCleartextTraffic": false,
       "permissions": [
         "android.permission.INTERNET",

@@ -4,7 +4,7 @@
  * Supports sharing via Native Share Sheets (Zalo, Gmail, Messages, etc.).
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   View,
   Text,
@@ -13,103 +13,149 @@ import {
   TouchableOpacity,
   Share,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { useLocalSearchParams, useRouter, Stack } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
-import Colors from '@/constants/Colors';
+import { useLocalSearchParams, Stack } from 'expo-router';
+import AppIcon from '@/components/ui/AppIcon';
+import { useThemeColors, type ThemePalette } from '@/constants/Colors';
 import Typography from '@/constants/Typography';
 import { CardSkeleton } from '@/components/ui/Skeleton';
+import DataErrorState from '@/components/ui/DataErrorState';
+import { HeaderIconAction } from '@/components/ui/HeaderActions';
+import StickyActionFooter from '@/components/ui/StickyActionFooter';
+import Button from '@/components/ui/Button';
 import { useAppToast } from '@/components/ui/ToastProvider';
-import { formatMoney, loadContract, loadOwnerProfile } from '@/lib/rentalOps';
+import {
+  describeServiceType,
+  formatDateVN,
+  formatMoney,
+  getServiceUnitLabel,
+  loadBoardingHouse,
+  loadContract,
+  loadOwnerProfile,
+} from '@/lib/rentalOps';
+import { loadProfile } from '@/lib/profile';
 
 export default function ContractPrintScreen() {
+  const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const { id } = useLocalSearchParams<{ id: string }>();
-  const router = useRouter();
   const { showError } = useAppToast();
 
   const [contract, setContract] = useState<any>(null);
   const [owner, setOwner] = useState<any>(null);
+  const [facilityAddress, setFacilityAddress] = useState<string>('');
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+
+  const loadData = React.useCallback(async () => {
+    setLoading(true);
+    setLoadError('');
+    try {
+      const [c, o, fullProf] = await Promise.all([
+        loadContract(String(id)),
+        loadOwnerProfile().catch(() => null),
+        loadProfile().catch(() => null),
+      ]);
+      setContract(c);
+      setOwner({ ...(o || {}), ...(fullProf || {}) });
+      if (c?.facility_id) {
+        const bh = await loadBoardingHouse(String(c.facility_id)).catch(() => null);
+        setFacilityAddress(bh?.address || '');
+      }
+    } catch (err: any) {
+      setLoadError(err?.message || 'Không thể tải thông tin in hợp đồng.');
+    } finally {
+      setLoading(false);
+    }
+  }, [id]);
 
   useEffect(() => {
-    async function load() {
-      try {
-        const [c, o] = await Promise.all([
-          loadContract(String(id)),
-          loadOwnerProfile().catch(() => null),
-        ]);
-        setContract(c);
-        setOwner(o);
-      } catch (err) {
-        showError('Không thể tải thông tin in hợp đồng.', 'Không tải được hợp đồng');
-      } finally {
-        setLoading(false);
-      }
-    }
-    load();
-  }, [id]);
+    loadData();
+  }, [loadData]);
 
   if (loading) {
     return (
-      <SafeAreaView style={styles.safe}>
+      <View style={styles.safe}>
+        <Stack.Screen options={{ headerShown: true, title: 'Bản in hợp đồng' }} />
         <View style={styles.loadingContainer} accessibilityLabel="Đang chuẩn bị mẫu hợp đồng">
           <CardSkeleton />
           <CardSkeleton />
         </View>
-      </SafeAreaView>
+      </View>
     );
   }
 
   if (!contract) {
     return (
-      <SafeAreaView style={styles.safe}>
-        <View style={styles.loadingContainer}>
-          <Text style={styles.errorText}>Không tìm thấy hợp đồng.</Text>
-          <TouchableOpacity onPress={() => router.back()} style={styles.backButtonOutline}>
-            <Text style={styles.backButtonOutlineText}>Quay lại</Text>
-          </TouchableOpacity>
-        </View>
-      </SafeAreaView>
+      <View style={styles.safe}>
+        <Stack.Screen options={{ headerShown: true, title: 'Bản in hợp đồng' }} />
+        <DataErrorState
+          title={loadError ? 'Chưa tải được mẫu hợp đồng' : 'Không tìm thấy hợp đồng'}
+          message={loadError || 'Hợp đồng không tồn tại hoặc đã bị xóa.'}
+          onRetry={loadData}
+        />
+      </View>
     );
   }
 
-  const today = new Date();
-  const day = today.getDate();
-  const month = today.getMonth() + 1;
-  const year = today.getFullYear();
+  const parsedStart = contract.start_date ? new Date(contract.start_date) : null;
+  const signDate = parsedStart && !Number.isNaN(parsedStart.getTime()) ? parsedStart : new Date();
+  const day = signDate.getDate();
+  const month = signDate.getMonth() + 1;
+  const year = signDate.getFullYear();
 
-  const electricity = (contract.applied_services_snapshot || []).find((s: any) => s.name?.toLowerCase().includes("điện"));
-  const water = (contract.applied_services_snapshot || []).find((s: any) => s.name?.toLowerCase().includes("nước"));
-  const garbage = (contract.applied_services_snapshot || []).find((s: any) => s.name?.toLowerCase().includes("rác"));
+  const ownerName = owner?.fullName || owner?.name || owner?.full_name || '………………………………';
+  const ownerPhone = owner?.phone || '…………………';
+  const ownerIdCard = owner?.idCard || owner?.id_card || '…………………';
+  const ownerFullAddress =
+    [owner?.addressLine || owner?.address, owner?.districtName, owner?.provinceName]
+      .filter((p) => p && p !== 'mobile' && p !== 'Chưa cập nhật')
+      .join(', ') || '………………………………………………';
 
-  const contractTextContent = `
-CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM
-Độc lập – Tự do – Hạnh phúc
---------------------
+  const appliedServices: any[] = Array.isArray(contract.applied_services_snapshot)
+    ? contract.applied_services_snapshot
+    : [];
+  const formatServiceLine = (s: any) => {
+    const unitLabel = getServiceUnitLabel(s);
+    const typeLabel = describeServiceType(s);
+    const price = Number(s.applied_unit_price ?? s.unit_price ?? 0);
+    const acSuffix =
+      s.category === 'electricity'
+        ? contract.has_ac
+          ? ' (Có máy lạnh)'
+          : ' (Không máy lạnh)'
+        : '';
+    return `${s.name}: ${price > 0 ? `${formatMoney(price)}${unitLabel}` : 'Theo thỏa thuận'} (${typeLabel})${acSuffix}`;
+  };
 
-HỢP ĐỒNG THUÊ PHÒNG TRỌ
+  const displayAddress = facilityAddress || ownerFullAddress;
 
-Hôm nay ngày ${day} tháng ${month} năm ${year}; tại địa chỉ: ………………………………………………
-Chúng tôi gồm:
-
-1. Đại diện bên cho thuê phòng trọ (Bên A):
-Ông/bà: ${owner?.name || "………………………………"}
-CMND/CCCD số: ${owner?.idCard || "…………………"}
-Số điện thoại: ${owner?.phone || "…………………"}
-
-2. Bên thuê phòng trọ (Bên B):
-Ông/bà: ${contract.tenant_name}
-Số CMND/CCCD: ${contract.tenant_id_card || "Chưa cung cấp"}
-Số điện thoại: ${contract.tenant_phone || "Chưa cung cấp"}
-
-Hai bên cùng thống nhất thỏa thuận thuê phòng trọ tại địa chỉ ……………………………………………… với các điều khoản sau:
-- Giá thuê: ${formatMoney(contract.rent_amount)} VNĐ/tháng
-- Tiền cọc: ${formatMoney(contract.deposit_amount)} VNĐ
-- Tiền điện: ${electricity?.applied_unit_price ? `${formatMoney(electricity.applied_unit_price)} đ/kwh` : "……… đ/kwh (theo thỏa thuận)"} ${contract.has_ac ? "(Có máy lạnh)" : "(Không máy lạnh)"}
-- Tiền nước: ${water?.applied_unit_price ? `${formatMoney(water.applied_unit_price)} đ/người` : "……… đ/người (theo thỏa thuận)"}
-- Tiền rác: ${garbage?.applied_unit_price ? `${formatMoney(garbage.applied_unit_price)} đ/tháng` : "……… đ/tháng (theo thỏa thuận)"}
-- Hạn hợp đồng: Từ ${contract.start_date || "…"} đến ${contract.end_date || "…"}
-  `;
+  const contractTextContent = [
+    'CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM',
+    'Độc lập – Tự do – Hạnh phúc',
+    '--------------------',
+    '',
+    'HỢP ĐỒNG THUÊ PHÒNG TRỌ',
+    '',
+    `Hôm nay ngày ${day} tháng ${month} năm ${year}; tại địa chỉ: ${displayAddress}`,
+    'Chúng tôi gồm:',
+    '',
+    '1. Đại diện bên cho thuê phòng trọ (Bên A):',
+    `Ông/bà: ${ownerName}`,
+    `Địa chỉ: ${ownerFullAddress}`,
+    `CMND/CCCD số: ${ownerIdCard}`,
+    `Số điện thoại: ${ownerPhone}`,
+    '',
+    '2. Bên thuê phòng trọ (Bên B):',
+    `Ông/bà: ${contract.tenant_name}`,
+    `Số CMND/CCCD: ${contract.tenant_id_card || 'Chưa cung cấp'}`,
+    `Số điện thoại: ${contract.tenant_phone || 'Chưa cung cấp'}`,
+    '',
+    `Hai bên cùng thống nhất thỏa thuận thuê phòng ${contract.room_name} tại địa chỉ ${displayAddress} với các điều khoản sau:`,
+    `- Giá thuê: ${formatMoney(contract.rent_amount)} / tháng`,
+    `- Tiền cọc: ${formatMoney(contract.deposit_amount)}`,
+    ...appliedServices.map((s) => `- ${formatServiceLine(s)}`),
+    `- Thời hạn hợp đồng: Từ ${formatDateVN(contract.start_date, '…')} đến ${formatDateVN(contract.end_date, '…')}`,
+  ].join('\n');
 
   const handleShare = async () => {
     try {
@@ -117,28 +163,29 @@ Hai bên cùng thống nhất thỏa thuận thuê phòng trọ tại địa ch�
         message: contractTextContent,
         title: `Hợp đồng thuê phòng ${contract.room_name}`,
       });
-    } catch (e: any) {
+    } catch {
       showError('Không thể chia sẻ hợp đồng.', 'Chia sẻ chưa thành công');
     }
   };
 
   return (
-    <SafeAreaView style={styles.safe}>
-      <Stack.Screen options={{ headerShown: false }} />
-
-      {/* Header */}
-      <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
-          <Ionicons name="chevron-back" size={22} color={Colors.textPrimary} />
-        </TouchableOpacity>
-        <Text style={styles.headerTitle}>In Hợp đồng</Text>
-        <TouchableOpacity onPress={handleShare} style={styles.shareBtn}>
-          <Ionicons name="share-outline" size={22} color={Colors.primary} />
-        </TouchableOpacity>
-      </View>
+    <View style={styles.safe}>
+      <Stack.Screen
+        options={{
+          headerShown: true,
+          title: 'Bản in hợp đồng',
+          headerRight: () => (
+            <HeaderIconAction
+              icon="share-outline"
+              onPress={handleShare}
+              accessibilityLabel="Chia sẻ hợp đồng"
+            />
+          ),
+        }}
+      />
 
       <ScrollView style={styles.container} contentContainerStyle={styles.scroll}>
-        {/* Printable Paper */}
+        {/* Printable Paper (Always crisp white paper for clean Zalo/PDF sharing) */}
         <View style={styles.paper}>
           {/* Header */}
           <Text style={styles.nationalTitle}>CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM</Text>
@@ -149,17 +196,17 @@ Hai bên cùng thống nhất thỏa thuận thuê phòng trọ tại địa ch�
 
           {/* Intro */}
           <Text style={styles.paragraph}>
-            Hôm nay ngày <Text style={styles.boldText}>{day}</Text> tháng <Text style={styles.boldText}>{month}</Text> năm <Text style={styles.boldText}>{year}</Text>; tại địa điểm: <Text style={styles.italicText}>………………………………………………</Text>.
+            Hôm nay ngày <Text style={styles.boldText}>{day}</Text> tháng <Text style={styles.boldText}>{month}</Text> năm <Text style={styles.boldText}>{year}</Text>; tại địa điểm: <Text style={styles.italicText}>{displayAddress}</Text>.
           </Text>
 
           {/* Section A */}
           <Text style={styles.sectionTitle}>Chúng tôi gồm:</Text>
           <Text style={styles.partyTitle}>1. Đại diện bên cho thuê phòng trọ (Bên A):</Text>
           <View style={styles.detailsBlock}>
-            <Text style={styles.paragraph}>Ông/bà: <Text style={styles.boldText}>{owner?.name || "………………………………"}</Text></Text>
-            <Text style={styles.paragraph}>Nơi đăng ký HK: {owner?.address || "………………………………………………"}</Text>
-            <Text style={styles.paragraph}>CMND/CCCD số: {owner?.idCard || "…………………"}</Text>
-            <Text style={styles.paragraph}>Số điện thoại: <Text style={styles.boldText}>{owner?.phone || "…………………"}</Text></Text>
+            <Text style={styles.paragraph}>Ông/bà: <Text style={styles.boldText}>{ownerName}</Text></Text>
+            <Text style={styles.paragraph}>Nơi đăng ký HK: {ownerFullAddress}</Text>
+            <Text style={styles.paragraph}>CMND/CCCD số: {ownerIdCard}</Text>
+            <Text style={styles.paragraph}>Số điện thoại: <Text style={styles.boldText}>{ownerPhone}</Text></Text>
           </View>
 
           {/* Section B */}
@@ -173,7 +220,7 @@ Hai bên cùng thống nhất thỏa thuận thuê phòng trọ tại địa ch�
 
           {/* Specifications */}
           <Text style={styles.paragraph}>
-            Sau khi bàn bạc thống nhất, Bên A đồng ý cho Bên B thuê 01 phòng ở tại địa chỉ ……………………………………………… với các thỏa thuận chi tiết như sau:
+            Sau khi bàn bạc thống nhất, Bên A đồng ý cho Bên B thuê 01 phòng (Phòng <Text style={styles.boldText}>{contract.room_name}</Text>) tại địa chỉ {displayAddress} với các thỏa thuận chi tiết như sau:
           </Text>
 
           <View style={styles.specList}>
@@ -183,19 +230,25 @@ Hai bên cùng thống nhất thỏa thuận thuê phòng trọ tại địa ch�
             <Text style={styles.specItem}>
               · Tiền đặt cọc: <Text style={styles.boldText}>{formatMoney(contract.deposit_amount)}</Text>.
             </Text>
-            <Text style={styles.specItem}>
-              · Tiền điện: <Text style={styles.boldText}>{electricity?.applied_unit_price ? `${formatMoney(electricity.applied_unit_price)} / kwh` : "……… / kwh (theo thỏa thuận)"}</Text> {contract.has_ac ? "(Có máy lạnh)" : "(Không máy lạnh)"} tính theo số đo công tơ.
-            </Text>
-            <Text style={styles.specItem}>
-              · Tiền nước: <Text style={styles.boldText}>{water?.applied_unit_price ? `${formatMoney(water.applied_unit_price)} / người` : "……… / người (theo thỏa thuận)"}</Text>.
-            </Text>
-            {garbage && (
-              <Text style={styles.specItem}>
-                · Tiền rác: <Text style={styles.boldText}>{garbage?.applied_unit_price ? `${formatMoney(garbage.applied_unit_price)} / tháng` : "……… / tháng (theo thỏa thuận)"}</Text>.
+            {appliedServices.map((s, idx) => (
+              <Text key={s.service_id || idx} style={styles.specItem}>
+                · {s.name}:{' '}
+                <Text style={styles.boldText}>
+                  {Number(s.applied_unit_price ?? s.unit_price ?? 0) > 0
+                    ? `${formatMoney(s.applied_unit_price ?? s.unit_price)}${getServiceUnitLabel(s)}`
+                    : 'Theo thỏa thuận'}
+                </Text>{' '}
+                ({describeServiceType(s)}
+                {s.category === 'electricity'
+                  ? contract.has_ac
+                    ? ', có máy lạnh'
+                    : ', không máy lạnh'
+                  : ''}
+                ).
               </Text>
-            )}
+            ))}
             <Text style={styles.specItem}>
-              · Thời hạn hợp đồng: Kể từ ngày <Text style={styles.boldText}>{contract.start_date || "…"}</Text> đến ngày <Text style={styles.boldText}>{contract.end_date || "…"}</Text>.
+              · Thời hạn hợp đồng: Kể từ ngày <Text style={styles.boldText}>{formatDateVN(contract.start_date, '…')}</Text> đến ngày <Text style={styles.boldText}>{formatDateVN(contract.end_date, '…')}</Text>.
             </Text>
           </View>
 
@@ -221,23 +274,28 @@ Hai bên cùng thống nhất thỏa thuận thuê phòng trọ tại địa ch�
             <View style={styles.sigCol}>
               <Text style={styles.sigTitle}>ĐẠI DIỆN BÊN A</Text>
               <Text style={styles.sigSubtitle}>(Ký và ghi rõ họ tên)</Text>
-              <Text style={styles.sigName}>{owner?.name || "………………………………"}</Text>
+              <Text style={styles.sigName}>{ownerName}</Text>
             </View>
           </View>
         </View>
-
-        {/* Share Hint Bar */}
-        <TouchableOpacity style={styles.shareIndicatorBtn} onPress={handleShare} activeOpacity={0.78}>
-          <Ionicons name="share-social-outline" size={18} color="#fff" />
-          <Text style={styles.shareIndicatorText}>Chia sẻ hợp đồng qua Zalo/Email</Text>
-        </TouchableOpacity>
       </ScrollView>
-    </SafeAreaView>
+
+      <StickyActionFooter>
+        <Button
+          title="Chia sẻ hợp đồng qua Zalo / Email"
+          variant="primary"
+          size="md"
+          fullWidth
+          onPress={handleShare}
+          icon={<AppIcon name="share-social-outline" size={18} color={colors.textWhite} />}
+        />
+      </StickyActionFooter>
+    </View>
   );
 }
 
-const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: Colors.background },
+const createStyles = (colors: ThemePalette) => StyleSheet.create({
+  safe: { flex: 1, backgroundColor: colors.background },
   container: { flex: 1 },
   scroll: { padding: 16, paddingBottom: 40, gap: 16 },
   header: {
@@ -247,50 +305,45 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingTop: 12,
     paddingBottom: 12,
-    backgroundColor: Colors.background,
+    backgroundColor: colors.background,
   },
   backBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 10,
-    backgroundColor: Colors.surface,
+    width: 44,
+    height: 44,
+    borderRadius: 12,
+    backgroundColor: colors.surface,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
-    borderColor: Colors.borderLight,
+    borderColor: colors.border,
   },
   shareBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 10,
-    backgroundColor: Colors.primaryLight,
+    width: 44,
+    height: 44,
+    borderRadius: 12,
+    backgroundColor: colors.primaryLight,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
-    borderColor: Colors.primaryAlpha20,
+    borderColor: colors.primaryAlpha20,
   },
   headerTitle: {
     fontSize: 18,
     fontFamily: Typography.fontFamily.bold,
-    color: Colors.textPrimary,
+    color: colors.textPrimary,
     letterSpacing: -0.3,
   },
-  loadingContainer: { flex: 1, padding: 16, gap: 14, backgroundColor: Colors.background },
-  errorText: { fontSize: 14, fontFamily: Typography.fontFamily.regular, color: Colors.danger, textAlign: 'center' },
-  backButtonOutline: { marginTop: 14, paddingHorizontal: 16, paddingVertical: 8, borderRadius: 8, borderWidth: 1, borderColor: Colors.border },
-  backButtonOutlineText: { fontSize: 13, fontFamily: Typography.fontFamily.bold, color: Colors.textSecondary },
+  loadingContainer: { flex: 1, padding: 16, gap: 14, backgroundColor: colors.background },
+  errorText: { fontSize: 14, fontFamily: Typography.fontFamily.regular, color: colors.danger, textAlign: 'center' },
+  backButtonOutline: { marginTop: 14, paddingHorizontal: 16, paddingVertical: 8, borderRadius: 8, borderWidth: 1, borderColor: colors.border },
+  backButtonOutlineText: { fontSize: 13, fontFamily: Typography.fontFamily.bold, color: colors.textSecondary },
   
   paper: {
-    backgroundColor: '#fff',
-    borderRadius: 12,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
     borderWidth: 1,
-    borderColor: Colors.border,
-    padding: 24,
-    shadowColor: Colors.textPrimary,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.02,
-    shadowRadius: 8,
-    elevation: 2,
+    borderColor: colors.border,
+    padding: 20,
   },
   nationalTitle: {
     fontSize: 12,
@@ -411,10 +464,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    backgroundColor: Colors.primary,
+    backgroundColor: colors.primary,
     borderRadius: 12,
     paddingVertical: 14,
-    shadowColor: Colors.primary,
+    shadowColor: colors.primary,
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.1,
     shadowRadius: 6,

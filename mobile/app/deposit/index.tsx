@@ -1,64 +1,71 @@
 /**
- * TrọCare Mobile — Deposits List Screen
- * View all reservation deposits, filter by status, change statuses (cancel/refund/transfer), and create new deposits.
+ * TrọCare Mobile — Deposits List Screen (Full VietQR + Partial/Full Lifecycle)
+ * - 3-column financial summary strip (tabular-nums)
+ * - FilterChips with live counts (Tất cả, Chờ QR, Đang giữ, Đã chuyển HĐ, Mất / Hủy)
+ * - Tap any card to open /deposit/[id] VietQR voucher & auto-reconcile screen
+ * - Quick actions: Xem QR / Thu, Lập HĐ, Mất cọc, Hủy phiếu
  */
 
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
-  View,
-  Text,
-  StyleSheet,
   FlatList,
+  RefreshControl,
+  StyleSheet,
+  Text,
   TouchableOpacity,
-  ActivityIndicator,
-  Modal,
-  ScrollView,
-  KeyboardAvoidingView,
-  Platform,
+  View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import { Stack, useFocusEffect, useRouter } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
-import Colors from '@/constants/Colors';
+import AppIcon from '@/components/ui/AppIcon';
+import { useThemeColors, type ThemePalette } from '@/constants/Colors';
 import Typography from '@/constants/Typography';
 import Card from '@/components/ui/Card';
-import StatusBadge from '@/components/ui/StatusBadge';
 import Button from '@/components/ui/Button';
-import Input from '@/components/ui/Input';
-import { ListItemSkeleton } from '@/components/ui/Skeleton';
+import StatusBadge from '@/components/ui/StatusBadge';
+import DropdownPicker from '@/components/ui/DropdownPicker';
+import EmptyState from '@/components/ui/EmptyState';
 import DataErrorState from '@/components/ui/DataErrorState';
+import ConfirmDialog from '@/components/ui/ConfirmDialog';
+import { CardSkeleton } from '@/components/ui/Skeleton';
 import { useAppToast } from '@/components/ui/ToastProvider';
-import { loadDeposits, updateDepositStatus, formatMoney, DepositStatus } from '@/lib/rentalOps';
+import { HeaderPillAction } from '@/components/ui/HeaderActions';
+import {
+  Deposit,
+  cancelDeposit,
+  depositPaidAmount,
+  depositTargetAmount,
+  forfeitReservationDeposit,
+  formatDateVN,
+  formatMoney,
+  loadDeposits,
+} from '@/lib/rentalOps';
 
-export default function DepositsScreen() {
+type FilterKey = 'all' | 'pending' | 'holding' | 'transferred' | 'closed';
+
+export default function DepositsListScreen() {
   const router = useRouter();
+  const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const { showSuccess, showError } = useAppToast();
-  const hasLoadedRef = useRef(false);
 
-  // State
-  const [deposits, setDeposits] = useState<any[]>([]);
+  const [deposits, setDeposits] = useState<Deposit[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState('');
-  const [filter, setFilter] = useState<'all' | DepositStatus>('all');
+  const [filter, setFilter] = useState<FilterKey>('all');
+  const [confirmAction, setConfirmAction] = useState<{
+    deposit: Deposit;
+    kind: 'forfeit' | 'cancel';
+  } | null>(null);
+  const [actionLoading, setActionLoading] = useState(false);
 
-  // Status Action Modal State
-  const [selectedDeposit, setSelectedDeposit] = useState<any | null>(null);
-  const [actionStatus, setActionStatus] = useState<DepositStatus | null>(null);
-  const [statusNote, setStatusNote] = useState('');
-  const [savingAction, setSavingAction] = useState(false);
-
-  const fetchDeposits = useCallback(async (isRef = false) => {
+  const loadData = useCallback(async (forceRefresh = false) => {
+    setLoadError('');
     try {
-      setLoadError('');
-      if (isRef) setRefreshing(true);
-      else setLoading(true);
-
-      const list = await loadDeposits();
+      const list = await loadDeposits({ forceRefresh });
       setDeposits(list);
-      hasLoadedRef.current = true;
-    } catch (e: any) {
-      setLoadError(e?.message || 'Không tải được danh sách tiền cọc giữ phòng.');
+    } catch (err: any) {
+      setLoadError(err?.message || 'Không thể tải danh sách tiền cọc.');
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -67,341 +74,486 @@ export default function DepositsScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      if (!hasLoadedRef.current) fetchDeposits();
-    }, [fetchDeposits])
+      void loadData(true);
+    }, [loadData]),
   );
 
-  const handleOpenAction = (deposit: any, status: DepositStatus) => {
-    setSelectedDeposit(deposit);
-    setActionStatus(status);
-    setStatusNote('');
-  };
+  const summary = useMemo(() => {
+    let holdingPaid = 0;
+    let holdingCount = 0;
+    let pendingCount = 0;
+    let transferredCount = 0;
+    let closedCount = 0;
 
-  const handleUpdateStatus = async () => {
-    if (!selectedDeposit || !actionStatus) return;
+    for (const d of deposits) {
+      const st = String(d.status || '').toLowerCase();
+      if (st === 'pending') {
+        pendingCount += 1;
+      } else if (st === 'holding' || st === 'held') {
+        holdingCount += 1;
+        holdingPaid += depositPaidAmount(d);
+      } else if (st === 'transferred') {
+        transferredCount += 1;
+      } else {
+        closedCount += 1;
+      }
+    }
 
+    return { holdingPaid, holdingCount, pendingCount, transferredCount, closedCount };
+  }, [deposits]);
+
+  const filterOptions = useMemo(
+    () => [
+      { value: 'all' as FilterKey, label: 'Tất cả trạng thái', count: deposits.length },
+      { value: 'pending' as FilterKey, label: 'Chờ QR', count: summary.pendingCount },
+      { value: 'holding' as FilterKey, label: 'Đang giữ cọc', count: summary.holdingCount },
+      { value: 'transferred' as FilterKey, label: 'Đã chuyển HĐ', count: summary.transferredCount },
+      { value: 'closed' as FilterKey, label: 'Mất / Hủy', count: summary.closedCount },
+    ],
+    [deposits.length, summary],
+  );
+
+  const filtered = useMemo(() => {
+    return deposits.filter((d) => {
+      const st = String(d.status || '').toLowerCase();
+      if (filter === 'all') return true;
+      if (filter === 'pending') return st === 'pending';
+      if (filter === 'holding') return st === 'holding' || st === 'held';
+      if (filter === 'transferred') return st === 'transferred';
+      return ['forfeited', 'refunded', 'cancelled'].includes(st);
+    });
+  }, [deposits, filter]);
+
+  const handleConfirm = async () => {
+    if (!confirmAction) return;
+    setActionLoading(true);
     try {
-      setSavingAction(true);
-      await updateDepositStatus(selectedDeposit.id, actionStatus, statusNote.trim() || undefined);
-      showSuccess('Trạng thái tiền cọc đã được cập nhật.', 'Đã cập nhật tiền cọc');
-      setSelectedDeposit(null);
-      setActionStatus(null);
-      fetchDeposits();
-    } catch (e: any) {
-      showError(e?.message || 'Không thể thay đổi trạng thái tiền cọc.', 'Cập nhật chưa thành công');
+      if (confirmAction.kind === 'forfeit') {
+        await forfeitReservationDeposit(confirmAction.deposit.id);
+        showSuccess('Đã chốt mất cọc và mở trống phòng.');
+      } else {
+        await cancelDeposit(confirmAction.deposit.id);
+        showSuccess('Đã hủy phiếu cọc và trả phòng về trống.');
+      }
+      setConfirmAction(null);
+      await loadData(true);
+    } catch (err: any) {
+      showError(err?.message || 'Không thể cập nhật trạng thái phiếu cọc.');
     } finally {
-      setSavingAction(false);
+      setActionLoading(false);
     }
   };
 
-  // Metrics
-  const holdingCount = deposits.filter((d) => d.status === 'holding').length;
-  const holdingAmount = deposits
-    .filter((d) => d.status === 'holding')
-    .reduce((sum, d) => sum + Math.round(Number(d.amount || 0)), 0);
+  const openConvertContract = (item: Deposit) => {
+    const qs = [
+      `room_id=${encodeURIComponent(item.room_id)}`,
+      `deposit_id=${encodeURIComponent(item.id)}`,
+      `tenant_name=${encodeURIComponent(item.tenant_name || '')}`,
+      item.tenant_phone ? `tenant_phone=${encodeURIComponent(item.tenant_phone)}` : '',
+    ]
+      .filter(Boolean)
+      .join('&');
+    router.push(`/contract/new?${qs}` as any);
+  };
 
-  // Filtering
-  const filtered = deposits.filter((d) => {
-    if (filter === 'all') return true;
-    return d.status === filter;
-  });
+  const renderItem = ({ item }: { item: Deposit }) => {
+    const paid = depositPaidAmount(item);
+    const target = depositTargetAmount(item);
+    const remaining = Math.max(0, target - paid);
+    const pct = target > 0 ? Math.min(100, Math.round((paid / target) * 100)) : 0;
+    const st = String(item.status || '').toLowerCase();
+    const isHolding = st === 'holding' || st === 'held';
+    const isPending = st === 'pending';
 
-  const getStatusMeta = (status: DepositStatus) => {
-    switch (status) {
-      case 'holding':
-        return { label: 'Đang giữ cọc', type: 'warning' as const };
-      case 'transferred':
-        return { label: 'Đã chuyển HĐ', type: 'info' as const };
-      case 'refunded':
-        return { label: 'Đã hoàn trả', type: 'success' as const };
-      case 'cancelled':
-        return { label: 'Đã hủy cọc', type: 'danger' as const };
-      default:
-        return { label: 'Không rõ', type: 'default' as const };
-    }
+    return (
+      <Card style={styles.card}>
+        <TouchableOpacity
+          activeOpacity={0.78}
+          onPress={() => router.push(`/deposit/${item.id}` as any)}
+          accessibilityRole="button"
+          accessibilityLabel={`Phiếu cọc phòng ${item.room_name || ''}`}
+        >
+        <View style={styles.cardTop}>
+          <View style={styles.cardTitleWrap}>
+            <Text style={styles.roomName} numberOfLines={1}>
+              Phòng {item.room_name || '—'}
+            </Text>
+            {item.facility_name ? (
+              <View style={styles.facilityRow}>
+                <AppIcon name="business-outline" size={13} color={colors.textMuted} />
+                <Text style={styles.facilityName} numberOfLines={1}>
+                  {item.facility_name}
+                </Text>
+              </View>
+            ) : null}
+          </View>
+          <StatusBadge status={item.status} type="deposit" />
+        </View>
+
+        <View style={styles.tenantRow}>
+          <AppIcon name="person-outline" size={14} color={colors.textSecondary} />
+          <Text style={styles.tenantName} numberOfLines={1}>
+            {item.tenant_name}
+          </Text>
+          {item.tenant_phone ? (
+            <Text style={styles.tenantPhone}>· {item.tenant_phone}</Text>
+          ) : null}
+        </View>
+
+        {/* Paid vs Target */}
+        <View style={styles.amountBox}>
+          <View style={styles.amountRow}>
+            <Text style={styles.amountLabel}>
+              {isPending ? 'Chờ thanh toán QR' : 'Đã giữ cọc'}
+            </Text>
+            <Text style={styles.amountValue}>
+              {isPending ? formatMoney(item.qr_payable_amount ?? item.amount) : formatMoney(paid)}
+            </Text>
+          </View>
+          {target > paid && (isHolding || isPending) ? (
+            <>
+              <View style={styles.progressTrack}>
+                <View style={[styles.progressFill, { width: `${pct}%` }]} />
+              </View>
+              <View style={styles.progressMetaRow}>
+                <Text style={styles.progressMeta}>
+                  Mục tiêu: {formatMoney(target)}
+                </Text>
+                <Text style={styles.progressRemaining}>
+                  Thiếu {formatMoney(remaining)}
+                </Text>
+              </View>
+            </>
+          ) : null}
+        </View>
+
+        {/* Meta strip: payment code + hold date */}
+        <View style={styles.metaRow}>
+          {item.payment_code ? (
+            <View style={styles.codePill}>
+              <AppIcon name="qr-code-outline" size={12} color={colors.primaryDark} />
+              <Text style={styles.codePillText}>{item.payment_code}</Text>
+            </View>
+          ) : null}
+          {item.hold_until ? (
+            <Text style={styles.holdText}>Giữ đến {formatDateVN(item.hold_until)}</Text>
+          ) : (
+            <Text style={styles.holdText}>Ngày tạo {formatDateVN(item.deposit_date)}</Text>
+          )}
+        </View>
+        </TouchableOpacity>
+
+        {/* Action bar — keep max 2 clear positive actions on list cards (destructive actions live in Detail) */}
+        {isPending || isHolding ? (
+          <View style={styles.actionsRow}>
+            <Button
+              title={isPending ? 'Mở QR / Thu' : 'Phiếu QR'}
+              variant="soft-primary"
+              size="xs"
+              onPress={() => router.push(`/deposit/${item.id}` as any)}
+              style={styles.flex}
+              icon={<AppIcon name="qr-code-outline" size={14} color={colors.primaryDark} />}
+            />
+            {isHolding ? (
+              <Button
+                title="Lập HĐ"
+                variant="primary"
+                size="xs"
+                onPress={() => openConvertContract(item)}
+                style={styles.flex}
+                icon={<AppIcon name="document-text-outline" size={14} color={colors.textWhite} />}
+              />
+            ) : null}
+          </View>
+        ) : null}
+      </Card>
+    );
   };
 
   return (
-    <SafeAreaView style={styles.safe}>
+    <>
       <Stack.Screen
         options={{
           headerShown: true,
-          title: 'Tiền cọc giữ phòng',
-          headerBackTitle: 'Quay lại',
-          headerTitleStyle: { fontFamily: Typography.fontFamily.bold },
+          title: 'Tiền cọc QR',
           headerRight: () => (
-            <TouchableOpacity onPress={() => router.push('/deposit/new')} style={styles.headerAddBtn}>
-              <Ionicons name="add-circle" size={24} color={Colors.primary} />
-            </TouchableOpacity>
+            <HeaderPillAction
+              label="Tạo cọc"
+              icon="add"
+              onPress={() => router.push('/deposit/new' as any)}
+              accessibilityLabel="Tạo phiếu cọc mới"
+            />
           ),
         }}
       />
 
       <View style={styles.container}>
-        {/* Aggregates Card */}
-        <View style={styles.summaryContainer}>
-          <Card style={styles.summaryCard}>
-            <View style={styles.summaryRow}>
-              <View>
-                <Text style={styles.summaryLabel}>Phòng đang giữ cọc</Text>
-                <Text style={styles.summaryValCount}>{holdingCount} phòng</Text>
-              </View>
-              <View style={styles.dividerVertical} />
-              <View>
-                <Text style={styles.summaryLabel}>Tổng tiền cọc giữ phòng</Text>
-                <Text style={styles.summaryValAmount}>{formatMoney(holdingAmount)}</Text>
-              </View>
-            </View>
-          </Card>
-        </View>
-
-        {/* Filter Tabs */}
-        <View style={styles.tabsContainer}>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabsScroll}>
-            <TouchableOpacity
-              style={[styles.tab, filter === 'all' && styles.tabActive]}
-              onPress={() => setFilter('all')}
-            >
-              <Text style={[styles.tabText, filter === 'all' && styles.tabTextActive]}>Tất cả</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={[styles.tab, filter === 'holding' && styles.tabActive]}
-              onPress={() => setFilter('holding')}
-            >
-              <Text style={[styles.tabText, filter === 'holding' && styles.tabTextActive]}>Đang giữ</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={[styles.tab, filter === 'transferred' && styles.tabActive]}
-              onPress={() => setFilter('transferred')}
-            >
-              <Text style={[styles.tabText, filter === 'transferred' && styles.tabTextActive]}>Đã chuyển HĐ</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={[styles.tab, filter === 'refunded' && styles.tabActive]}
-              onPress={() => setFilter('refunded')}
-            >
-              <Text style={[styles.tabText, filter === 'refunded' && styles.tabTextActive]}>Đã hoàn trả</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={[styles.tab, filter === 'cancelled' && styles.tabActive]}
-              onPress={() => setFilter('cancelled')}
-            >
-              <Text style={[styles.tabText, filter === 'cancelled' && styles.tabTextActive]}>Đã hủy cọc</Text>
-            </TouchableOpacity>
-          </ScrollView>
-        </View>
-
         {loading ? (
-          <View style={styles.loadingContainer} accessibilityLabel="Đang tải tiền cọc giữ phòng">
-            <ListItemSkeleton />
-            <ListItemSkeleton />
-            <ListItemSkeleton />
+          <View style={styles.loadingWrap}>
+            <CardSkeleton />
+            <CardSkeleton />
           </View>
-        ) : loadError && deposits.length === 0 ? (
-          <DataErrorState message={loadError} onRetry={() => fetchDeposits()} />
+        ) : loadError ? (
+          <DataErrorState
+            title="Chưa tải được danh sách cọc"
+            message={loadError}
+            onRetry={() => loadData(true)}
+          />
         ) : (
           <FlatList
             data={filtered}
             keyExtractor={(item) => item.id}
-            refreshing={refreshing}
-            onRefresh={() => fetchDeposits(true)}
-            contentContainerStyle={styles.list}
-            ListEmptyComponent={
-              <View style={styles.emptyContainer}>
-                <Ionicons name="cash-outline" size={48} color={Colors.textMuted} />
-                <Text style={styles.emptyTitle}>Không tìm thấy tiền cọc</Text>
-                <Text style={styles.emptyDesc}>Chưa ghi nhận thông tin tiền cọc giữ phòng nào phù hợp.</Text>
-                {filter === 'all' && (
-                  <Button
-                    title="Ghi nhận đặt cọc mới"
-                    variant="primary"
-                    onPress={() => router.push('/deposit/new')}
-                    style={{ marginTop: 14 }}
-                  />
-                )}
+            renderItem={renderItem}
+            contentContainerStyle={styles.listContent}
+            refreshControl={
+              <RefreshControl
+                refreshing={refreshing}
+                onRefresh={() => {
+                  setRefreshing(true);
+                  void loadData(true);
+                }}
+                tintColor={colors.primary}
+              />
+            }
+            ListHeaderComponent={
+              <View style={styles.headerBlock}>
+                {/* 3-column financial strip (per mobile/DESIGN.md:30) */}
+                <View style={styles.metricStrip}>
+                  <View style={styles.metricCol}>
+                    <Text style={styles.metricLabel}>Đang giữ cọc</Text>
+                    <Text style={[styles.metricValue, { color: colors.primaryDark }]} numberOfLines={1}>
+                      {formatMoney(summary.holdingPaid)}
+                    </Text>
+                  </View>
+                  <View style={styles.metricDivider} />
+                  <View style={styles.metricColCompact}>
+                    <Text style={styles.metricLabel}>Chờ QR</Text>
+                    <Text style={[styles.metricValue, { color: colors.warningDark }]}>
+                      {summary.pendingCount}
+                    </Text>
+                  </View>
+                  <View style={styles.metricDivider} />
+                  <View style={styles.metricColCompact}>
+                    <Text style={styles.metricLabel}>Vào HĐ</Text>
+                    <Text style={[styles.metricValue, { color: colors.successDark }]}>
+                      {summary.transferredCount}
+                    </Text>
+                  </View>
+                </View>
+
+                <DropdownPicker
+                  title="Lọc phiếu cọc"
+                  icon="funnel-outline"
+                  options={filterOptions}
+                  value={filter}
+                  defaultValue="all"
+                  onChange={setFilter}
+                />
               </View>
             }
-            renderItem={({ item }) => {
-              const meta = getStatusMeta(item.status);
-              const dateStr = item.deposit_date ? new Date(item.deposit_date).toLocaleDateString('vi-VN') : '---';
-
-              return (
-                <Card style={styles.depositCard}>
-                  <View style={styles.cardHeader}>
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.roomName}>{item.room_name || 'Phòng cọc giữ'}</Text>
-                      {item.facility_name && (
-                        <Text style={styles.facilityName}>🏢 {item.facility_name}</Text>
-                      )}
-                    </View>
-                    <StatusBadge status={item.status} type="deposit" />
-                  </View>
-
-                  <View style={styles.divider} />
-
-                  <View style={styles.metaRows}>
-                    <View style={styles.metaRow}>
-                      <Text style={styles.metaLabel}>Khách cọc:</Text>
-                      <Text style={styles.metaValue}>{item.tenant_name} {item.tenant_phone ? `(${item.tenant_phone})` : ''}</Text>
-                    </View>
-                    <View style={styles.metaRow}>
-                      <Text style={styles.metaLabel}>Số tiền cọc:</Text>
-                      <Text style={[styles.metaValue, styles.amountVal]}>{formatMoney(item.amount)}</Text>
-                    </View>
-                    <View style={styles.metaRow}>
-                      <Text style={styles.metaLabel}>Ngày đặt cọc:</Text>
-                      <Text style={styles.metaValue}>{dateStr}</Text>
-                    </View>
-                    {item.note ? (
-                      <View style={styles.metaRow}>
-                        <Text style={styles.metaLabel}>Ghi chú:</Text>
-                        <Text style={[styles.metaValue, styles.noteVal]}>{item.note}</Text>
-                      </View>
-                    ) : null}
-                  </View>
-
-                  {item.status === 'holding' && (
-                    <View style={styles.actionsRow}>
-                      <TouchableOpacity
-                        style={[styles.actionBtn, styles.actionBtnPrimary]}
-                        onPress={() => router.push(`/contract/new?room_id=${item.room_id}&tenant_name=${item.tenant_name}&tenant_phone=${item.tenant_phone || ''}`)}
-                      >
-                        <Ionicons name="contract" size={14} color={Colors.primary} />
-                        <Text style={styles.actionBtnTextPrimary}>Ký hợp đồng</Text>
-                      </TouchableOpacity>
-                      <TouchableOpacity
-                        style={styles.actionBtn}
-                        onPress={() => handleOpenAction(item, 'refunded')}
-                      >
-                        <Ionicons name="arrow-undo-outline" size={14} color={Colors.textSecondary} />
-                        <Text style={styles.actionBtnText}>Hoàn trả</Text>
-                      </TouchableOpacity>
-                      <TouchableOpacity
-                        style={styles.actionBtn}
-                        onPress={() => handleOpenAction(item, 'cancelled')}
-                      >
-                        <Ionicons name="close-circle-outline" size={14} color={Colors.danger} />
-                        <Text style={[styles.actionBtnText, { color: Colors.danger }]}>Hủy cọc</Text>
-                      </TouchableOpacity>
-                    </View>
-                  )}
-                </Card>
-              );
-            }}
+            ListEmptyComponent={
+              <EmptyState
+                icon="qr-code-outline"
+                title={filter === 'all' ? 'Chưa có phiếu cọc nào' : 'Không có phiếu cọc ở mục này'}
+                description="Tạo phiếu cọc VietQR giữ chỗ 1 phần hoặc cọc đầy đủ để gửi khách quét mã tự đối soát."
+                actionLabel="Tạo phiếu cọc QR"
+                onAction={() => router.push('/deposit/new' as any)}
+              />
+            }
           />
         )}
       </View>
 
-      {/* Action Dialog / Note Picker */}
-      <Modal visible={!!selectedDeposit} transparent animationType="slide">
-        <View style={styles.modalOverlay}>
-          <KeyboardAvoidingView style={styles.modalContent} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>
-                {actionStatus === 'refunded' ? 'Xác nhận hoàn trả cọc' : 'Xác nhận hủy cọc'}
-              </Text>
-              <TouchableOpacity onPress={() => setSelectedDeposit(null)} style={styles.closeBtn}>
-                <Ionicons name="close" size={20} color={Colors.textPrimary} />
-              </TouchableOpacity>
-            </View>
-
-            <View style={styles.modalBody}>
-              <Text style={styles.modalIntro}>
-                Bạn đang thực hiện thay đổi trạng thái tiền cọc giữ phòng{' '}
-                <Text style={{ fontFamily: Typography.fontFamily.bold }}>
-                  {selectedDeposit?.room_name}
-                </Text>{' '}
-                của khách{' '}
-                <Text style={{ fontFamily: Typography.fontFamily.bold }}>
-                  {selectedDeposit?.tenant_name}
-                </Text>{' '}
-                với số tiền{' '}
-                <Text style={{ fontFamily: Typography.fontFamily.bold, color: Colors.primary }}>
-                  {formatMoney(selectedDeposit?.amount)}
-                </Text>
-                .
-              </Text>
-
-              <Input
-                label="Lý do / Ghi chú nội bộ"
-                placeholder="Nhập ghi chú chi tiết..."
-                value={statusNote}
-                onChangeText={setStatusNote}
-                multiline
-                numberOfLines={3}
-              />
-
-              <View style={{ height: 24 }} />
-
-              <Button
-                title={savingAction ? 'Đang thực hiện...' : 'Xác nhận'}
-                variant={actionStatus === 'refunded' ? 'success' : 'danger'}
-                onPress={handleUpdateStatus}
-                disabled={savingAction}
-                icon={savingAction ? <ActivityIndicator size="small" color="#fff" /> : undefined}
-              />
-            </View>
-          </KeyboardAvoidingView>
-        </View>
-      </Modal>
-    </SafeAreaView>
+      <ConfirmDialog
+        visible={confirmAction !== null}
+        title={confirmAction?.kind === 'forfeit' ? 'Chốt khách bỏ cọc?' : 'Hủy phiếu cọc?'}
+        message={
+          confirmAction?.kind === 'forfeit'
+            ? `Phòng ${confirmAction.deposit.room_name || ''} sẽ mở trống lại. Tiền cọc đã thu vẫn được giữ trong sổ quỹ.`
+            : `Phiếu cọc chưa thu của ${confirmAction?.deposit.tenant_name || ''} sẽ bị hủy và phòng quay về trống.`
+        }
+        confirmLabel={confirmAction?.kind === 'forfeit' ? 'Chốt mất cọc' : 'Hủy phiếu'}
+        variant="danger"
+        loading={actionLoading}
+        onCancel={() => setConfirmAction(null)}
+        onConfirm={handleConfirm}
+      />
+    </>
   );
 }
 
-const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: Colors.background },
-  container: { flex: 1 },
-  headerAddBtn: { padding: 4 },
-  summaryContainer: { padding: 16, backgroundColor: '#fff', borderBottomWidth: 1, borderBottomColor: Colors.borderLight },
-  summaryCard: { backgroundColor: Colors.primaryLight + '10', borderColor: Colors.primary + '30', padding: 14 },
-  summaryRow: { flexDirection: 'row', alignItems: 'center' },
-  summaryLabel: { fontSize: 11, fontFamily: Typography.fontFamily.medium, color: Colors.textMuted, textTransform: 'uppercase', letterSpacing: 0.2 },
-  summaryValCount: { fontSize: 18, fontFamily: Typography.fontFamily.bold, color: Colors.textPrimary, marginTop: 4 },
-  summaryValAmount: { fontSize: 18, fontFamily: Typography.fontFamily.bold, color: Colors.primary, marginTop: 4 },
-  dividerVertical: { width: 1, height: 40, backgroundColor: Colors.borderLight, marginHorizontal: 20 },
-  tabsContainer: { backgroundColor: '#fff' },
-  tabsScroll: { paddingHorizontal: 12, paddingVertical: 12, gap: 8 },
-  tab: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 20, backgroundColor: '#f1f5f9' },
-  tabActive: { backgroundColor: Colors.primary },
-  tabText: { fontSize: 11, fontFamily: Typography.fontFamily.medium, color: Colors.textSecondary },
-  tabTextActive: { color: Colors.textWhite },
-  loadingContainer: { flex: 1, padding: 16, gap: 12 },
-  list: { padding: 16, gap: 14 },
-  emptyContainer: { alignItems: 'center', justifyContent: 'center', paddingVertical: 80, gap: 8 },
-  emptyTitle: { fontSize: 16, fontFamily: Typography.fontFamily.bold, color: Colors.textPrimary },
-  emptyDesc: { fontSize: 13, fontFamily: Typography.fontFamily.regular, color: Colors.textMuted, textAlign: 'center', paddingHorizontal: 45 },
-  depositCard: { backgroundColor: Colors.surface, borderRadius: 16, padding: 16 },
-  cardHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' },
-  roomName: { fontSize: 16, fontFamily: Typography.fontFamily.bold, color: Colors.textPrimary, letterSpacing: -0.2 },
-  facilityName: { fontSize: 12, fontFamily: Typography.fontFamily.medium, color: Colors.textSecondary, marginTop: 4 },
-  divider: { height: 1, backgroundColor: Colors.borderLight, marginVertical: 12 },
-  metaRows: { gap: 6 },
-  metaRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  metaLabel: { fontSize: 12, fontFamily: Typography.fontFamily.medium, color: Colors.textMuted },
-  metaValue: { fontSize: 12, fontFamily: Typography.fontFamily.semibold, color: Colors.textPrimary },
-  amountVal: { fontSize: 13, color: Colors.primary },
-  noteVal: { fontFamily: Typography.fontFamily.regular, fontStyle: 'italic', color: Colors.textSecondary },
-  actionsRow: { flexDirection: 'row', gap: 8, marginTop: 14, paddingTop: 8, borderTopWidth: 1, borderTopColor: '#f1f5f9' },
-  actionBtn: {
-    flex: 1,
+const createStyles = (colors: ThemePalette) => StyleSheet.create({
+  flex: { flex: 1 },
+  container: { flex: 1, backgroundColor: colors.background },
+  loadingWrap: { padding: 16, gap: 12 },
+  listContent: { padding: 16, paddingBottom: 40, gap: 12 },
+  headerAddBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
+    gap: 3,
+    height: 34,
+    paddingHorizontal: 12,
+    borderRadius: 999,
+    backgroundColor: colors.primary,
+  },
+  headerAddText: {
+    fontSize: 12.5,
+    fontFamily: Typography.fontFamily.semibold,
+    color: '#FFFFFF',
+  },
+  headerBlock: { gap: 12, marginBottom: 4 },
+  metricStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: colors.surface,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: colors.border,
+    paddingVertical: 14,
+    paddingHorizontal: 14,
+  },
+  metricCol: { flex: 1.5, minWidth: 0 },
+  metricColCompact: { flex: 0.75, alignItems: 'center' },
+  metricDivider: {
+    width: 1,
+    height: 30,
+    backgroundColor: colors.border,
+    marginHorizontal: 10,
+  },
+  metricLabel: {
+    fontSize: 11,
+    fontFamily: Typography.fontFamily.medium,
+    color: colors.textMuted,
+  },
+  metricValue: {
+    marginTop: 4,
+    fontSize: 16,
+    fontFamily: Typography.fontFamily.bold,
+    color: colors.textPrimary,
+    fontVariant: ['tabular-nums'],
+  },
+  card: { gap: 10 },
+  cardTop: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    gap: 10,
+  },
+  cardTitleWrap: { flex: 1, minWidth: 0 },
+  roomName: {
+    fontSize: 16,
+    fontFamily: Typography.fontFamily.semibold,
+    color: colors.textPrimary,
+  },
+  facilityRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: 4,
-    paddingVertical: 8,
+    marginTop: 2,
+  },
+  facilityName: {
+    fontSize: 12,
+    fontFamily: Typography.fontFamily.regular,
+    color: colors.textMuted,
+  },
+  tenantRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  tenantName: {
+    fontSize: 14,
+    fontFamily: Typography.fontFamily.medium,
+    color: colors.textPrimary,
+  },
+  tenantPhone: {
+    fontSize: 13,
+    fontFamily: Typography.fontFamily.regular,
+    color: colors.textMuted,
+    fontVariant: ['tabular-nums'],
+  },
+  amountBox: {
+    backgroundColor: colors.background,
+    borderRadius: 12,
+    padding: 12,
+    gap: 6,
+  },
+  amountRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  amountLabel: {
+    fontSize: 12,
+    fontFamily: Typography.fontFamily.medium,
+    color: colors.textSecondary,
+  },
+  amountValue: {
+    fontSize: 16,
+    fontFamily: Typography.fontFamily.bold,
+    color: colors.textPrimary,
+    fontVariant: ['tabular-nums'],
+  },
+  progressTrack: {
+    height: 6,
+    borderRadius: 9999,
+    backgroundColor: colors.border,
+    overflow: 'hidden',
+  },
+  progressFill: {
+    height: '100%',
+    borderRadius: 9999,
+    backgroundColor: colors.primary,
+  },
+  progressMetaRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  progressMeta: {
+    fontSize: 11,
+    fontFamily: Typography.fontFamily.regular,
+    color: colors.textMuted,
+    fontVariant: ['tabular-nums'],
+  },
+  progressRemaining: {
+    fontSize: 11,
+    fontFamily: Typography.fontFamily.semibold,
+    color: colors.warningDark,
+    fontVariant: ['tabular-nums'],
+  },
+  metaRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 8,
+  },
+  codePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: colors.primarySoft,
     borderRadius: 8,
-    backgroundColor: '#f1f5f9',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
   },
-  actionBtnPrimary: {
-    backgroundColor: Colors.primaryLight,
+  codePillText: {
+    fontSize: 11,
+    fontFamily: Typography.fontFamily.semibold,
+    color: colors.primaryDark,
   },
-  actionBtnText: { fontSize: 11, fontFamily: Typography.fontFamily.bold, color: Colors.textSecondary },
-  actionBtnTextPrimary: { fontSize: 11, fontFamily: Typography.fontFamily.bold, color: Colors.primary },
-  modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' },
-  modalContent: { backgroundColor: '#fff', borderTopLeftRadius: 24, borderTopRightRadius: 24, height: '65%' },
-  modalHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 16, borderBottomWidth: 1, borderBottomColor: Colors.borderLight },
-  modalTitle: { fontSize: 16, fontFamily: Typography.fontFamily.bold, color: Colors.textPrimary },
-  closeBtn: { width: 36, height: 36, borderRadius: 18, backgroundColor: '#f1f5f9', justifyContent: 'center', alignItems: 'center' },
-  modalBody: { padding: 16 },
-  modalIntro: { fontSize: 13, fontFamily: Typography.fontFamily.regular, color: Colors.textSecondary, lineHeight: 18, marginBottom: 16 },
+  holdText: {
+    fontSize: 12,
+    fontFamily: Typography.fontFamily.regular,
+    color: colors.textMuted,
+    fontVariant: ['tabular-nums'],
+  },
+  actionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingTop: 6,
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+  },
 });

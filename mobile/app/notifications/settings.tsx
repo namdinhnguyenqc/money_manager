@@ -1,8 +1,8 @@
-import React, { useEffect, useState } from 'react';
-import { Alert, AppState, Linking, ScrollView, StyleSheet, Switch, Text, TouchableOpacity, View } from 'react-native';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Alert, AppState, Linking, Platform, ScrollView, StyleSheet, Switch, Text, TouchableOpacity, View } from 'react-native';
 import { Stack } from 'expo-router';
 import * as Notifications from 'expo-notifications';
-import Colors from '@/constants/Colors';
+import { useThemeColors, type ThemePalette } from '@/constants/Colors';
 import Typography from '@/constants/Typography';
 import { apiGet, apiPatch } from '@/lib/api';
 import { registerPushNotifications } from '@/lib/pushNotifications';
@@ -27,6 +27,8 @@ const defaults: Preferences = {
 };
 
 export default function NotificationSettingsScreen() {
+  const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const { showError } = useAppToast();
   const [prefs, setPrefs] = useState(defaults);
   const [loading, setLoading] = useState(true);
@@ -35,14 +37,21 @@ export default function NotificationSettingsScreen() {
   const [loadError, setLoadError] = useState(false);
 
   const refreshPermission = async () => {
-    setSystemPermission((await Notifications.getPermissionsAsync()).status);
+    if (Platform.OS === 'web') {
+      setSystemPermission(Notifications.PermissionStatus.GRANTED);
+      return;
+    }
+    try {
+      setSystemPermission((await Notifications.getPermissionsAsync()).status);
+    } catch {
+      // Non-fatal on unsupported environments
+    }
   };
 
   const loadSettings = async () => {
     setLoading(true);
     setLoadError(false);
-    const permission = await Notifications.getPermissionsAsync();
-    setSystemPermission(permission.status);
+    await refreshPermission();
     try {
       const response = await apiGet<any>('/owner/notification-preferences');
       setPrefs({ ...defaults, ...(response?.data || response) });
@@ -66,7 +75,7 @@ export default function NotificationSettingsScreen() {
 
   const update = async (key: keyof Preferences, value: boolean) => {
     if (savingKey) return;
-    if (key === 'pushEnabled' && value) {
+    if (key === 'pushEnabled' && value && Platform.OS !== 'web') {
       try {
         const registration = await registerPushNotifications(true);
         setSystemPermission(registration.permission);
@@ -126,6 +135,8 @@ export default function NotificationSettingsScreen() {
 
         <View style={styles.group}>
           <SettingRow
+            styles={styles}
+            colors={colors}
             title="Cho phép thông báo"
             description="Bật hoặc tắt toàn bộ thông báo từ TrọCare."
             value={prefs.notificationsEnabled}
@@ -137,6 +148,8 @@ export default function NotificationSettingsScreen() {
         <Text style={styles.sectionTitle}>Hình thức nhận</Text>
         <View style={styles.group}>
           <SettingRow
+            styles={styles}
+            colors={colors}
             title="Thông báo đẩy"
             description={permissionBlocked ? 'Đang bị tắt trong cài đặt điện thoại.' : 'Hiển thị ngay cả khi bạn không mở ứng dụng.'}
             value={prefs.pushEnabled && permissionGranted}
@@ -145,6 +158,8 @@ export default function NotificationSettingsScreen() {
           />
           <View style={styles.divider} />
           <SettingRow
+            styles={styles}
+            colors={colors}
             title="Thông báo trong ứng dụng"
             description="Lưu thông báo trong Trung tâm thông báo của TrọCare."
             value={prefs.inAppEnabled}
@@ -156,6 +171,8 @@ export default function NotificationSettingsScreen() {
         <Text style={styles.sectionTitle}>Giao dịch</Text>
         <View style={styles.group}>
           <SettingRow
+            styles={styles}
+            colors={colors}
             title="Nhận tiền thành công"
             description="Thông báo khi SePay hoặc hệ thống xác nhận chủ trọ đã nhận tiền."
             value={prefs.paymentReceivedEnabled}
@@ -164,6 +181,8 @@ export default function NotificationSettingsScreen() {
           />
           <View style={styles.divider} />
           <SettingRow
+            styles={styles}
+            colors={colors}
             title="Thanh toán thành công"
             description="Thông báo xác nhận khoản tiền bạn đã thanh toán thành công."
             value={prefs.paymentSentEnabled}
@@ -172,6 +191,8 @@ export default function NotificationSettingsScreen() {
           />
           <View style={styles.divider} />
           <SettingRow
+            styles={styles}
+            colors={colors}
             title="Nhắc hóa đơn đến hạn"
             description="Nhắc khách trước hạn 3 ngày, đúng hạn và khi quá hạn; tự dừng khi đã thu đủ."
             value={prefs.paymentReminderEnabled}
@@ -184,7 +205,9 @@ export default function NotificationSettingsScreen() {
   );
 }
 
-function SettingRow({ title, description, value, disabled, onChange }: {
+function SettingRow({ styles, colors, title, description, value, disabled, onChange }: {
+  styles: ReturnType<typeof createStyles>;
+  colors: ThemePalette;
   title: string;
   description: string;
   value: boolean;
@@ -201,30 +224,31 @@ function SettingRow({ title, description, value, disabled, onChange }: {
         value={value}
         disabled={disabled}
         onValueChange={onChange}
-        trackColor={{ false: Colors.border, true: Colors.primaryAlpha50 }}
-        thumbColor={value ? Colors.primary : '#FFFFFF'}
+        trackColor={{ false: colors.borderStrong, true: colors.primary }}
+        thumbColor="#FFFFFF"
+        {...(Platform.OS === 'web' ? ({ activeThumbColor: '#FFFFFF' } as any) : {})}
         accessibilityLabel={title}
       />
     </View>
   );
 }
 
-const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: Colors.background },
+const createStyles = (colors: ThemePalette) => StyleSheet.create({
+  screen: { flex: 1, backgroundColor: colors.background },
   content: { padding: 20, paddingBottom: 48 },
-  intro: { fontSize: 14, lineHeight: 21, fontFamily: Typography.fontFamily.regular, color: Colors.textSecondary, marginBottom: 24 },
-  sectionTitle: { fontSize: 14, fontFamily: Typography.fontFamily.semibold, color: Colors.textPrimary, marginTop: 24, marginBottom: 10 },
-  group: { backgroundColor: Colors.surface, borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, borderColor: Colors.border },
-  errorBox: { minHeight: 82, marginBottom: 20, padding: 14, borderRadius: 12, flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: Colors.warningLight },
+  intro: { fontSize: 14, lineHeight: 21, fontFamily: Typography.fontFamily.regular, color: colors.textSecondary, marginBottom: 24 },
+  sectionTitle: { fontSize: 14, fontFamily: Typography.fontFamily.semibold, color: colors.textPrimary, marginTop: 24, marginBottom: 10 },
+  group: { backgroundColor: colors.surface, borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
+  errorBox: { minHeight: 82, marginBottom: 20, padding: 14, borderRadius: 12, flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: colors.warningLight },
   errorCopy: { flex: 1 },
-  errorTitle: { fontSize: 13, lineHeight: 18, fontFamily: Typography.fontFamily.semibold, color: Colors.textPrimary },
-  errorText: { marginTop: 3, fontSize: 11.5, lineHeight: 16, fontFamily: Typography.fontFamily.regular, color: Colors.textSecondary },
+  errorTitle: { fontSize: 13, lineHeight: 18, fontFamily: Typography.fontFamily.semibold, color: colors.textPrimary },
+  errorText: { marginTop: 3, fontSize: 11.5, lineHeight: 16, fontFamily: Typography.fontFamily.regular, color: colors.textSecondary },
   retryButton: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 6 },
-  retryText: { fontSize: 12, fontFamily: Typography.fontFamily.semibold, color: Colors.primary },
+  retryText: { fontSize: 12, fontFamily: Typography.fontFamily.semibold, color: colors.primary },
   row: { minHeight: 76, paddingHorizontal: 16, paddingVertical: 14, flexDirection: 'row', alignItems: 'center', gap: 16 },
   rowText: { flex: 1 },
-  rowTitle: { fontSize: 15, lineHeight: 21, fontFamily: Typography.fontFamily.medium, color: Colors.textPrimary },
-  rowDescription: { marginTop: 3, fontSize: 12, lineHeight: 17, fontFamily: Typography.fontFamily.regular, color: Colors.textSecondary },
-  divider: { height: StyleSheet.hairlineWidth, marginLeft: 16, backgroundColor: Colors.border },
+  rowTitle: { fontSize: 15, lineHeight: 21, fontFamily: Typography.fontFamily.medium, color: colors.textPrimary },
+  rowDescription: { marginTop: 3, fontSize: 12, lineHeight: 17, fontFamily: Typography.fontFamily.regular, color: colors.textSecondary },
+  divider: { height: StyleSheet.hairlineWidth, marginLeft: 16, backgroundColor: colors.border },
   disabled: { opacity: 0.5 },
 });

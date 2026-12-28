@@ -4,7 +4,7 @@
  * Uses collect-payment endpoint matching web-admin's recordPayment flow.
  */
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   View,
   Text,
@@ -14,24 +14,28 @@ import {
   Platform,
   KeyboardAvoidingView,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter, Stack } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
-import Colors from '@/constants/Colors';
+import AppIcon from '@/components/ui/AppIcon';
+import { useThemeColors, type ThemePalette } from '@/constants/Colors';
 import Typography from '@/constants/Typography';
 import Input from '@/components/ui/Input';
 import Button from '@/components/ui/Button';
 import Card from '@/components/ui/Card';
+import EmptyState from '@/components/ui/EmptyState';
+import StickyActionFooter from '@/components/ui/StickyActionFooter';
 import { useAppToast } from '@/components/ui/ToastProvider';
 import { CardSkeleton } from '@/components/ui/Skeleton';
 import DataErrorState from '@/components/ui/DataErrorState';
 import { apiGet } from '@/lib/api';
-import { recordPayment } from '@/lib/rentalOps';
+import { formatMoney, getDisplayInvoiceStatus, isInvoiceUnpaid, recordPayment } from '@/lib/rentalOps';
+import { formatCurrencyInput, parseCurrencyVnd } from '@/lib/numberInput';
+import { isoToDisplayVN, parseFlexibleDateToIso, todayIso, yesterdayIso } from '@/lib/dateInput';
 
-const formatMoney = (v?: number | null) => `${new Intl.NumberFormat('vi-VN').format(Math.round(Number(v || 0)))} ₫`;
 const PAYMENT_METHODS = ['Tiền mặt', 'Chuyển khoản', 'Ví điện tử'];
 
 export default function NewPaymentScreen() {
+  const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const { invoice_id } = useLocalSearchParams<{ invoice_id: string }>();
   const router = useRouter();
   const { showSuccess, showError } = useAppToast();
@@ -41,17 +45,19 @@ export default function NewPaymentScreen() {
   const [amount, setAmount] = useState('');
   const [walletId, setWalletId] = useState('');
   const [method, setMethod] = useState('Tiền mặt');
-  const [date, setDate] = useState(new Date().toISOString().split('T')[0]);
-  const [collector, setCollector] = useState('');
+  const [date, setDate] = useState(isoToDisplayVN(todayIso()));
+  const [collector, setCollector] = useState('Chủ trọ');
   const [transactionCode, setTransactionCode] = useState('');
   const [note, setNote] = useState('');
   const [loading, setLoading] = useState(false);
   const [dataLoading, setDataLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
+  const [allPaidEmpty, setAllPaidEmpty] = useState(false);
 
   useEffect(() => {
     setDataLoading(true);
     setLoadError('');
+    setAllPaidEmpty(false);
     Promise.all([
       invoice_id ? apiGet<any>(`/invoices/${invoice_id}`) : apiGet<any>('/invoices'),
       apiGet<any>('/wallets'),
@@ -63,27 +69,36 @@ export default function NewPaymentScreen() {
       if (invoice_id) {
         const inv = invRes?.data ?? invRes;
         if (inv) {
-          const outstanding = Number(inv.total_amount || 0) - Number(inv.paid_amount || 0);
-          if (outstanding <= 0) {
+          const outstanding = Math.max(0, Number(inv.total_amount || 0) - Number(inv.paid_amount || 0));
+          if (!isInvoiceUnpaid(inv)) {
             setInvoice(null);
-            setLoadError('Hóa đơn này đã được thanh toán đủ, không cần thu thêm.');
+            setAllPaidEmpty(true);
           } else {
             setInvoice(inv);
-            setAmount(String(outstanding));
+            setAmount(formatCurrencyInput(outstanding));
           }
         } else {
           setLoadError('Không tìm thấy hóa đơn cần thu tiền.');
         }
       } else {
         const allInvoices = invRes?.data ?? [];
-        const unpaid = allInvoices.filter((i: any) => {
-          const total = Math.round(Number(i.total_amount || 0));
-          const paid = Math.round(Number(i.paid_amount || 0));
-          return total > paid;
-        });
+        // Prioritize OVERDUE invoices first, then oldest billing period first (FIFO)
+        const unpaid = allInvoices
+          .filter((i: any) => isInvoiceUnpaid(i))
+          .sort((a: any, b: any) => {
+            const aOverdue = getDisplayInvoiceStatus(a) === 'overdue' ? 0 : 1;
+            const bOverdue = getDisplayInvoiceStatus(b) === 'overdue' ? 0 : 1;
+            if (aOverdue !== bOverdue) return aOverdue - bOverdue;
+            return Number(a.year) * 12 + Number(a.month) - (Number(b.year) * 12 + Number(b.month));
+          });
         setOutstandingInvoices(unpaid);
         if (unpaid.length === 0) {
-          setLoadError('Tất cả hóa đơn đã được thanh toán xong! Không có hóa đơn nào cần thu tiền.');
+          setAllPaidEmpty(true);
+        } else {
+          const first = unpaid[0];
+          const outstanding = Math.max(0, Number(first.total_amount || 0) - Number(first.paid_amount || 0));
+          setInvoice(first);
+          setAmount(formatCurrencyInput(outstanding));
         }
       }
     }).catch((error: any) => {
@@ -108,15 +123,29 @@ export default function NewPaymentScreen() {
       showError('Vui lòng chọn hóa đơn cần thu tiền.', 'Thiếu thông tin');
       return;
     }
-    if (!amount || Number(amount) <= 0) {
+    const parsedAmount = parseCurrencyVnd(amount);
+  const currentRemaining = invoice
+    ? Math.max(0, Number(invoice.total_amount || 0) - Number(invoice.paid_amount || 0))
+    : 0;
+  const otherUnpaidSameRoom = useMemo(() => {
+    if (!invoice || outstandingInvoices.length <= 1) return 0;
+    return outstandingInvoices.filter(
+      (i) => String(i.room_id) === String(invoice.room_id) && String(i.id) !== String(invoice.id),
+    ).length;
+  }, [invoice, outstandingInvoices]);
+  const quickAmountChips = useMemo(() => {
+    if (currentRemaining <= 0) return [];
+    const list: Array<{ label: string; value: number }> = [
+      { label: 'Trả đủ', value: currentRemaining },
+    ];
+    const half = Math.round(currentRemaining / 2 / 1000) * 1000;
+    if (half > 0 && half < currentRemaining) list.push({ label: '50%', value: half });
+    if (currentRemaining > 1_000_000) list.push({ label: '1 triệu', value: 1_000_000 });
+    if (currentRemaining > 2_000_000) list.push({ label: '2 triệu', value: 2_000_000 });
+    return list;
+  }, [currentRemaining]);
+    if (!parsedAmount || parsedAmount <= 0) {
       showError('Vui lòng nhập số tiền hợp lệ.', 'Thông tin không hợp lệ');
-      return;
-    }
-    const outstanding = invoice
-      ? Number(invoice.total_amount || 0) - Number(invoice.paid_amount || 0)
-      : 0;
-    if (outstanding > 0 && Number(amount) > outstanding) {
-      showError('Số tiền thu không được lớn hơn số tiền còn lại của hóa đơn.', 'Số tiền vượt quá');
       return;
     }
     if (!walletId) {
@@ -127,28 +156,26 @@ export default function NewPaymentScreen() {
       showError('Không tải được hóa đơn cần thu tiền.', 'Chưa thể thu tiền');
       return;
     }
-    if (!parseIsoDate(date)) {
-      showError('Ngày thu tiền phải có định dạng YYYY-MM-DD hợp lệ.', 'Ngày thu không hợp lệ');
-      return;
-    }
-    if (!collector.trim()) {
-      showError('Vui lòng nhập người thu tiền.', 'Thiếu thông tin');
-      return;
-    }
-    if ((method === 'Chuyển khoản' || method === 'Ví điện tử') && !transactionCode.trim() && !note.trim()) {
-      showError('Vui lòng nhập mã giao dịch hoặc ghi chú cho khoản thu không dùng tiền mặt.', 'Thiếu mã giao dịch');
+    const isoDate = parseFlexibleDateToIso(date);
+    if (!isoDate) {
+      showError('Ngày thu tiền cần theo định dạng DD/MM/YYYY (VD: 24/12/2026).', 'Ngày thu không hợp lệ');
       return;
     }
 
     setLoading(true);
     try {
       await recordPayment(invoice, {
-        amount: Number(amount),
+        amount: parsedAmount,
         walletId,
-        date,
+        date: isoDate,
         method,
         collector: collector.trim(),
-        note: [transactionCode.trim() ? `Mã GD: ${transactionCode.trim()}` : '', note.trim()].filter(Boolean).join(' · ') || undefined,
+        note: [
+          method !== 'Tiền mặt' && transactionCode.trim() ? `Mã GD: ${transactionCode.trim()}` : '',
+          note.trim(),
+        ]
+          .filter(Boolean)
+          .join(' · ') || undefined,
       });
       showSuccess('Thanh toán đã được ghi nhận.');
       router.replace(`/invoice/${activeInvoiceId}`);
@@ -159,16 +186,50 @@ export default function NewPaymentScreen() {
     }
   };
 
+  const parsedAmount = parseCurrencyVnd(amount);
+  const currentRemaining = invoice
+    ? Math.max(0, Number(invoice.total_amount || 0) - Number(invoice.paid_amount || 0))
+    : 0;
+  const otherUnpaidSameRoom = useMemo(() => {
+    if (!invoice || outstandingInvoices.length <= 1) return 0;
+    return outstandingInvoices.filter(
+      (i) => String(i.room_id) === String(invoice.room_id) && String(i.id) !== String(invoice.id),
+    ).length;
+  }, [invoice, outstandingInvoices]);
+  const quickAmountChips = useMemo(() => {
+    if (currentRemaining <= 0) return [];
+    const list: Array<{ label: string; value: number }> = [
+      { label: 'Trả đủ', value: currentRemaining },
+    ];
+    const half = Math.round(currentRemaining / 2 / 1000) * 1000;
+    if (half > 0 && half < currentRemaining) list.push({ label: '50%', value: half });
+    if (currentRemaining > 1_000_000) list.push({ label: '1 triệu', value: 1_000_000 });
+    if (currentRemaining > 2_000_000) list.push({ label: '2 triệu', value: 2_000_000 });
+    return list;
+  }, [currentRemaining]);
+
   return (
     <>
       <Stack.Screen options={{ headerShown: true, title: 'Thu tiền', headerBackTitle: 'Quay lại' }} />
-      <SafeAreaView style={styles.container}>
+      <View style={styles.container}>
         {dataLoading ? (
           <View style={styles.stateBox} accessibilityLabel="Đang chuẩn bị phiếu thu tiền">
             <CardSkeleton />
             <CardSkeleton />
             <CardSkeleton />
           </View>
+        ) : allPaidEmpty ? (
+          <EmptyState
+            icon="checkmark-circle-outline"
+            title="Tất cả hóa đơn đã thu đủ!"
+            description={
+              invoice_id
+                ? 'Hóa đơn này đã được thanh toán xong hoặc đã gộp sang kỳ sau.'
+                : 'Không còn hóa đơn nào đang chờ thu tiền trong hệ thống.'
+            }
+            actionLabel="Xem danh sách hóa đơn"
+            onAction={() => router.replace('/(tabs)/invoices')}
+          />
         ) : loadError ? (
           <DataErrorState title="Không thể thu tiền" message={loadError} onRetry={() => router.replace(`/payment/new?invoice_id=${invoice_id || ''}`)} />
         ) : (
@@ -181,22 +242,36 @@ export default function NewPaymentScreen() {
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.invoicePickerScroll}>
                 {outstandingInvoices.map((inv) => {
                   const isSelected = invoice?.id === inv.id;
+                  const isOverdue = getDisplayInvoiceStatus(inv) === 'overdue';
                   const total = Number(inv.total_amount || 0);
                   const paid = Number(inv.paid_amount || 0);
                   const balance = total - paid;
                   return (
                     <TouchableOpacity
                       key={inv.id}
-                      style={[styles.invoicePickerChip, isSelected && styles.invoicePickerChipActive]}
+                      style={[
+                        styles.invoicePickerChip,
+                        isOverdue && !isSelected && { borderColor: colors.dangerBorder },
+                        isSelected && styles.invoicePickerChipActive,
+                      ]}
                       onPress={() => {
                         setInvoice(inv);
-                        setAmount(String(Math.max(0, balance)));
+                        setAmount(formatCurrencyInput(Math.max(0, balance)));
                       }}
                       activeOpacity={0.8}
                     >
-                      <Text style={[styles.invoicePickerRoom, isSelected && styles.invoicePickerRoomActive]}>
-                        {inv.room_name || 'Phòng'}
-                      </Text>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                        <Text style={[styles.invoicePickerRoom, isSelected && styles.invoicePickerRoomActive]}>
+                          {inv.room_name || 'Phòng'}
+                        </Text>
+                        {isOverdue ? (
+                          <View style={{ backgroundColor: colors.dangerLight, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6 }}>
+                            <Text style={{ fontSize: 10, fontFamily: Typography.fontFamily.bold, color: colors.danger }}>
+                              Quá hạn
+                            </Text>
+                          </View>
+                        ) : null}
+                      </View>
                       <Text style={[styles.invoicePickerMeta, isSelected && styles.invoicePickerMetaActive]}>
                         T{inv.month}/{inv.year} · {inv.tenant_name}
                       </Text>
@@ -220,7 +295,7 @@ export default function NewPaymentScreen() {
               </View>
               <View style={styles.summaryRow}>
                 <Text style={styles.summaryLabel}>Đã thu:</Text>
-                <Text style={[styles.summaryValue, { color: Colors.successDark }]}>{formatMoney(invoice.paid_amount)}</Text>
+                <Text style={[styles.summaryValue, { color: colors.successDark }]}>{formatMoney(invoice.paid_amount)}</Text>
               </View>
               <View style={[styles.summaryRow, styles.outstandingRow]}>
                 <Text style={styles.outstandingLabel}>Còn lại:</Text>
@@ -231,56 +306,156 @@ export default function NewPaymentScreen() {
             </Card>
           )}
 
+          {otherUnpaidSameRoom > 0 ? (
+            <View
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 8,
+                backgroundColor: colors.warningLight,
+                borderWidth: 1,
+                borderColor: colors.warningBorder,
+                borderRadius: 12,
+                paddingHorizontal: 12,
+                paddingVertical: 9,
+                marginBottom: 14,
+              }}
+            >
+              <AppIcon name="information-circle-outline" size={16} color={colors.warningDark} />
+              <Text style={{ flex: 1, fontSize: 12.5, fontFamily: Typography.fontFamily.medium, color: colors.warningDark }}>
+                Phòng {invoice?.room_name} còn {otherUnpaidSameRoom} hóa đơn khác chưa thu (đang ưu tiên kỳ cũ nhất trước).
+              </Text>
+            </View>
+          ) : null}
+
           <Input
-            label="Số tiền thu"
+            label="Số tiền thu (₫)"
             value={amount}
-            onChangeText={setAmount}
+            onChangeText={(v) => setAmount(formatCurrencyInput(v))}
             keyboardType="numeric"
-            placeholder="0"
+            placeholder="VD: 1.000.000"
             required
-            icon={<Ionicons name="cash-outline" size={18} color={Colors.textMuted} />}
+            clearable
+            inputStyle={Typography.tabularNums}
+            icon={<AppIcon name="cash-outline" size={18} color={colors.textMuted} />}
           />
 
-          {/* Wallet selector */}
+          {quickAmountChips.length > 0 ? (
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: -6, marginBottom: 16 }}>
+              {quickAmountChips.map((chip) => {
+                const active = parsedAmount === chip.value;
+                return (
+                  <TouchableOpacity
+                    key={chip.label}
+                    onPress={() => setAmount(formatCurrencyInput(chip.value))}
+                    activeOpacity={0.76}
+                    accessibilityRole="button"
+                    style={{
+                      height: 34,
+                      paddingHorizontal: 12,
+                      borderRadius: 10,
+                      borderWidth: active ? 1.5 : 1,
+                      borderColor: active ? colors.primary : colors.border,
+                      backgroundColor: active ? colors.primarySoft : colors.surface,
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    <Text
+                      style={{
+                        fontSize: 12.5,
+                        fontFamily: Typography.fontFamily.semibold,
+                        color: active ? colors.primaryDark : colors.textSecondary,
+                        fontVariant: ['tabular-nums'],
+                      }}
+                    >
+                      {chip.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          ) : null}
+
+          {/* Wallet selector (Unified chip grammar) */}
           <Text style={styles.fieldLabel}>Ví thanh toán</Text>
           <View style={styles.walletGrid}>
-            {wallets.map((w: any) => (
-              <Button
-                key={w.id}
-                title={w.name}
-                variant={walletId === w.id ? 'primary' : 'outline'}
-                size="sm"
-                onPress={() => setWalletId(w.id)}
-              />
-            ))}
+            {wallets.map((w: any) => {
+              const active = walletId === w.id;
+              return (
+                <TouchableOpacity
+                  key={w.id}
+                  style={[styles.methodChip, active && styles.methodChipActive]}
+                  onPress={() => setWalletId(w.id)}
+                  activeOpacity={0.8}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: active }}
+                >
+                  <AppIcon                    name="wallet-outline"
+                    size={15}
+                    color={active ? colors.primary : colors.textMuted}
+                  />
+                  <Text style={[styles.methodText, active && styles.methodTextActive]} numberOfLines={1}>
+                    {w.name}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
           </View>
 
           <Text style={styles.fieldLabel}>Phương thức</Text>
-          <View style={styles.methodGrid}>
+          <View style={styles.methodRow}>
             {PAYMENT_METHODS.map((item) => (
               <TouchableOpacity
                 key={item}
-                style={[styles.methodChip, method === item && styles.methodChipActive]}
+                style={[styles.methodColChip, method === item && styles.methodChipActive]}
                 onPress={() => setMethod(item)}
                 activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityState={{ selected: method === item }}
               >
-                <Ionicons
-                  name={item === 'Chuyển khoản' ? 'card-outline' : item === 'Ví điện tử' ? 'phone-portrait-outline' : 'cash-outline'}
-                  size={16}
-                  color={method === item ? Colors.primary : Colors.textMuted}
+                <AppIcon                  name={item === 'Chuyển khoản' ? 'card-outline' : item === 'Ví điện tử' ? 'phone-portrait-outline' : 'cash-outline'}
+                  size={15}
+                  color={method === item ? colors.primary : colors.textMuted}
                 />
-                <Text style={[styles.methodText, method === item && styles.methodTextActive]}>{item}</Text>
+                <Text
+                  style={[styles.methodText, method === item && styles.methodTextActive]}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.78}
+                >
+                  {item}
+                </Text>
               </TouchableOpacity>
             ))}
           </View>
 
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
+            <Text style={[styles.fieldLabel, { marginBottom: 0 }]}>Ngày thu tiền *</Text>
+            <View style={{ flexDirection: 'row', gap: 6 }}>
+              <TouchableOpacity
+                onPress={() => setDate(isoToDisplayVN(todayIso()))}
+                style={{ paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8, backgroundColor: colors.primarySoft }}
+              >
+                <Text style={{ fontSize: 11.5, fontFamily: Typography.fontFamily.semibold, color: colors.primaryDark }}>
+                  Hôm nay
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => setDate(isoToDisplayVN(yesterdayIso()))}
+                style={{ paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8, backgroundColor: colors.surfaceMuted }}
+              >
+                <Text style={{ fontSize: 11.5, fontFamily: Typography.fontFamily.semibold, color: colors.textSecondary }}>
+                  Hôm qua
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </View>
           <Input
-            label="Ngày thu"
             value={date}
             onChangeText={setDate}
-            placeholder="YYYY-MM-DD"
-            required
-            icon={<Ionicons name="calendar-outline" size={18} color={Colors.textMuted} />}
+            placeholder="DD/MM/YYYY (VD: 24/12/2026)"
+            icon={<AppIcon name="calendar-outline" size={18} color={colors.textMuted} />}
           />
 
           <Input
@@ -289,16 +464,18 @@ export default function NewPaymentScreen() {
             onChangeText={setCollector}
             placeholder="Tên người thu tiền"
             required
-            icon={<Ionicons name="person-outline" size={18} color={Colors.textMuted} />}
+            icon={<AppIcon name="person-outline" size={18} color={colors.textMuted} />}
           />
 
-          <Input
-            label="Mã giao dịch"
-            value={transactionCode}
-            onChangeText={setTransactionCode}
-            placeholder="Bắt buộc nếu chuyển khoản/ví điện tử"
-            icon={<Ionicons name="receipt-outline" size={18} color={Colors.textMuted} />}
-          />
+          {method !== 'Tiền mặt' ? (
+            <Input
+              label="Mã giao dịch chuyển khoản (tùy chọn)"
+              value={transactionCode}
+              onChangeText={setTransactionCode}
+              placeholder="VD: FT2612098123"
+              icon={<AppIcon name="receipt-outline" size={18} color={colors.textMuted} />}
+            />
+          ) : null}
 
           <Input
             label="Ghi chú"
@@ -309,112 +486,128 @@ export default function NewPaymentScreen() {
           />
 
         </ScrollView>
-        <View style={styles.stickyFooter}>
+        <StickyActionFooter style={styles.stickyFooterRow}>
           <View style={styles.footerSummary}>
-            <Text style={styles.footerLabel}>{invoice?.room_name || 'Hóa đơn'}</Text>
-            <Text style={styles.footerAmount} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72}>
-              {formatMoney(Number(amount || 0))}
+            <Text style={styles.footerLabel}>{invoice?.room_name || 'Số tiền thu'}</Text>
+            <Text style={[styles.footerAmount, { color: colors.success }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72}>
+              {formatMoney(parsedAmount)}
             </Text>
           </View>
           <Button
-            title="Xác nhận thu tiền"
+            title="Xác nhận thu"
             onPress={handleSubmit}
-            variant="success"
-            size="lg"
+            variant="primary"
+            size="md"
             loading={loading}
-            icon={<Ionicons name="checkmark-circle-outline" size={18} color={Colors.textWhite} />}
+            disabled={!invoice || parsedAmount <= 0 || !walletId}
+            icon={<AppIcon name="checkmark-circle-outline" size={18} color={colors.textWhite} />}
             style={styles.footerButton}
           />
-        </View>
+        </StickyActionFooter>
         </KeyboardAvoidingView>
         )}
-      </SafeAreaView>
+      </View>
     </>
   );
 }
 
-const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: Colors.background },
-  stickyFooter: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 20, paddingTop: 12, paddingBottom: Platform.OS === 'ios' ? 8 : 14, backgroundColor: Colors.surface, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: Colors.border },
+const createStyles = (colors: ThemePalette) => StyleSheet.create({
+  container: { flex: 1, backgroundColor: colors.background },
+  stickyFooterRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   footerSummary: { flex: 1, minWidth: 0 },
-  footerLabel: { fontSize: 11, fontFamily: Typography.fontFamily.medium, color: Colors.textSecondary },
-  footerAmount: { marginTop: 2, fontSize: 19, fontFamily: Typography.fontFamily.bold, color: Colors.textPrimary },
-  footerButton: { minWidth: 170, paddingHorizontal: 14 },
+  footerLabel: { fontSize: 11, fontFamily: Typography.fontFamily.medium, color: colors.textSecondary },
+  footerAmount: { marginTop: 2, fontSize: 19, fontFamily: Typography.fontFamily.bold, color: colors.textPrimary, fontVariant: ['tabular-nums'] },
+  footerButton: { minWidth: 168, paddingHorizontal: 14 },
   invoicePickerScroll: {
     flexDirection: 'row',
     gap: 8,
   },
   invoicePickerChip: {
-    backgroundColor: Colors.surface,
+    backgroundColor: colors.surface,
     padding: 12,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: Colors.border,
+    borderColor: colors.border,
     width: 170,
     marginRight: 8,
     gap: 4,
   },
   invoicePickerChipActive: {
-    borderColor: Colors.primary,
-    backgroundColor: Colors.primaryLight,
+    borderColor: colors.primary,
+    backgroundColor: colors.primaryLight,
   },
   invoicePickerRoom: {
     fontSize: 13,
     fontFamily: Typography.fontFamily.bold,
-    color: Colors.textPrimary,
+    color: colors.textPrimary,
   },
   invoicePickerRoomActive: {
-    color: Colors.primary,
+    color: colors.primary,
   },
   invoicePickerMeta: {
     fontSize: 11,
     fontFamily: Typography.fontFamily.regular,
-    color: Colors.textMuted,
+    color: colors.textMuted,
   },
   invoicePickerMetaActive: {
-    color: Colors.primary,
+    color: colors.primary,
     opacity: 0.8,
   },
   invoicePickerBalance: {
     fontSize: 12,
     fontFamily: Typography.fontFamily.bold,
-    color: Colors.danger,
+    color: colors.danger,
     marginTop: 2,
   },
   invoicePickerBalanceActive: {
-    color: Colors.primary,
+    color: colors.primary,
   },
   stateBox: { flex: 1, padding: 16, gap: 14 },
-  stateTitle: { fontSize: 17, fontFamily: Typography.fontFamily.semibold, color: Colors.textPrimary },
-  stateText: { fontSize: 14, fontFamily: Typography.fontFamily.regular, color: Colors.textMuted, textAlign: 'center', lineHeight: 20 },
-  scroll: { padding: 20, paddingBottom: 40 },
-  summaryCard: { padding: 16, marginBottom: 20 },
-  summaryTitle: { fontSize: 16, fontFamily: Typography.fontFamily.semibold, color: Colors.textPrimary, letterSpacing: -0.3 },
-  summaryMeta: { fontSize: 13, fontFamily: Typography.fontFamily.regular, color: Colors.textMuted, marginTop: 2, marginBottom: 12 },
+  stateTitle: { fontSize: 17, fontFamily: Typography.fontFamily.semibold, color: colors.textPrimary },
+  stateText: { fontSize: 14, fontFamily: Typography.fontFamily.regular, color: colors.textMuted, textAlign: 'center', lineHeight: 20 },
+  scroll: { padding: 16, paddingBottom: 36 },
+  summaryCard: { padding: 16, marginBottom: 16 },
+  summaryTitle: { fontSize: 16, fontFamily: Typography.fontFamily.semibold, color: colors.textPrimary, letterSpacing: -0.3 },
+  summaryMeta: { fontSize: 13, fontFamily: Typography.fontFamily.regular, color: colors.textMuted, marginTop: 2, marginBottom: 12 },
   summaryRow: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 4 },
-  summaryLabel: { fontSize: 14, fontFamily: Typography.fontFamily.regular, color: Colors.textSecondary },
-  summaryValue: { fontSize: 14, fontFamily: Typography.fontFamily.semibold, color: Colors.textPrimary },
-  outstandingRow: { borderTopWidth: 1, borderTopColor: Colors.border, marginTop: 8, paddingTop: 10 },
-  outstandingLabel: { fontSize: 15, fontFamily: Typography.fontFamily.semibold, color: Colors.textPrimary },
-  outstandingValue: { fontSize: 18, fontFamily: Typography.fontFamily.bold, color: Colors.danger, letterSpacing: -0.5 },
-  fieldLabel: { fontSize: 13, fontFamily: Typography.fontFamily.medium, color: Colors.textSecondary, marginBottom: 8 },
+  summaryLabel: { fontSize: 14, fontFamily: Typography.fontFamily.regular, color: colors.textSecondary },
+  summaryValue: { fontSize: 14, fontFamily: Typography.fontFamily.semibold, color: colors.textPrimary, fontVariant: ['tabular-nums'] },
+  outstandingRow: { borderTopWidth: 1, borderTopColor: colors.border, marginTop: 8, paddingTop: 10 },
+  outstandingLabel: { fontSize: 15, fontFamily: Typography.fontFamily.semibold, color: colors.textPrimary },
+  outstandingValue: { fontSize: 18, fontFamily: Typography.fontFamily.bold, color: colors.danger, letterSpacing: -0.5, fontVariant: ['tabular-nums'] },
+  fieldLabel: { fontSize: 13, fontFamily: Typography.fontFamily.medium, color: colors.textSecondary, marginBottom: 8 },
   walletGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 16 },
-  methodGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 16 },
+  methodRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 16 },
+  methodColChip: {
+    flexGrow: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    minHeight: 42,
+    paddingHorizontal: 10,
+    paddingVertical: 9,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
   methodChip: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
+    minHeight: 40,
     paddingHorizontal: 12,
     paddingVertical: 9,
-    borderRadius: 10,
+    borderRadius: 12,
     borderWidth: 1,
-    borderColor: Colors.border,
-    backgroundColor: Colors.surface,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
   },
   methodChipActive: {
-    borderColor: Colors.primary,
-    backgroundColor: Colors.primaryLight,
+    borderColor: colors.primary,
+    backgroundColor: colors.primarySoft,
   },
-  methodText: { fontSize: 13, fontFamily: Typography.fontFamily.medium, color: Colors.textSecondary },
-  methodTextActive: { color: Colors.primary },
+  methodText: { fontSize: 12.5, fontFamily: Typography.fontFamily.medium, color: colors.textSecondary },
+  methodTextActive: { color: colors.primaryDark, fontFamily: Typography.fontFamily.semibold },
 });

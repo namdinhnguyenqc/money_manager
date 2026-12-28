@@ -1,4 +1,4 @@
-﻿import React, { useCallback, useState } from 'react';
+﻿import React, { useCallback, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -8,11 +8,14 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { useFocusEffect, useRouter } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
-import Colors from '@/constants/Colors';
+import { Stack, useFocusEffect, useRouter } from 'expo-router';
+import AppIcon from '@/components/ui/AppIcon';
+import { useThemeColors, type ThemePalette } from '@/constants/Colors';
 import Typography from '@/constants/Typography';
+import { HeaderIconAction } from '@/components/ui/HeaderActions';
+import SegmentedControl from '@/components/ui/SegmentedControl';
+import { ListScreenSkeleton } from '@/components/ui/Skeleton';
+import { ScreenReveal } from '@/components/ui/Motion';
 import { apiGet } from '@/lib/api';
 
 type FeedbackReport = {
@@ -27,14 +30,6 @@ type FeedbackReport = {
   comments_count: number;
 };
 
-const statusMap = {
-  new: { label: 'Mới gửi', color: Colors.primary, bg: Colors.primaryLight },
-  in_progress: { label: 'Đang xử lý', color: Colors.warning, bg: Colors.warningLight },
-  resolved: { label: 'Đã xử lý xong', color: Colors.successDark, bg: Colors.successLight },
-  reopened: { label: 'Yêu cầu lại', color: Colors.danger, bg: Colors.dangerLight },
-  closed: { label: 'Đã đóng', color: '#94A3B8', bg: 'rgba(148, 163, 184, 0.08)' },
-};
-
 const typeLabels = {
   bug: 'Báo lỗi',
   suggestion: 'Góp ý',
@@ -42,6 +37,18 @@ const typeLabels = {
 };
 
 export default function FeedbackListScreen() {
+  const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+  const statusMap = useMemo(
+    () => ({
+      new: { label: 'Mới gửi', color: colors.primary, bg: colors.primaryLight },
+      in_progress: { label: 'Đang xử lý', color: colors.warning, bg: colors.warningLight },
+      resolved: { label: 'Đã xử lý xong', color: colors.successDark, bg: colors.successLight },
+      reopened: { label: 'Yêu cầu lại', color: colors.danger, bg: colors.dangerLight },
+      closed: { label: 'Đã đóng', color: colors.textMuted, bg: colors.surfaceMuted },
+    }),
+    [colors],
+  );
   const router = useRouter();
   const [reports, setReports] = useState<FeedbackReport[]>([]);
   const [loading, setLoading] = useState(true);
@@ -78,7 +85,7 @@ export default function FeedbackListScreen() {
   });
 
   const renderItem = ({ item }: { item: FeedbackReport }) => {
-    const config = statusMap[item.status] || { label: item.status, color: Colors.textMuted, bg: Colors.border };
+    const config = statusMap[item.status] || { label: item.status, color: colors.textMuted, bg: colors.border };
     return (
       <TouchableOpacity
         style={styles.card}
@@ -99,11 +106,11 @@ export default function FeedbackListScreen() {
 
         <View style={styles.cardFooter}>
           <View style={styles.meta}>
-            <Ionicons name="time-outline" size={13} color={Colors.textMuted} />
+            <AppIcon name="time-outline" size={13} color={colors.textMuted} />
             <Text style={styles.metaText}>{new Date(item.created_at).toLocaleDateString('vi-VN')}</Text>
           </View>
           <View style={styles.commentsBadge}>
-            <Ionicons name="chatbubble-ellipses-outline" size={13} color={Colors.primary} />
+            <AppIcon name="chatbubble-ellipses-outline" size={13} color={colors.primary} />
             <Text style={styles.commentsText}>{item.comments_count} phản hồi</Text>
           </View>
         </View>
@@ -112,35 +119,39 @@ export default function FeedbackListScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
-      <View style={styles.header}>
-        <TouchableOpacity style={styles.backButton} hitSlop={12} onPress={() => router.back()}>
-          <Ionicons name="chevron-back" size={24} color={Colors.textPrimary} />
-        </TouchableOpacity>
-        <Text style={styles.headerTitle}>Báo cáo lỗi & Góp ý</Text>
-        <TouchableOpacity
-          style={styles.addButton}
-          hitSlop={12}
-          onPress={() => router.push('/feedback/new' as any)}
-        >
-          <Ionicons name="add" size={24} color={Colors.primary} />
-        </TouchableOpacity>
-      </View>
+    <View style={styles.container}>
+      <Stack.Screen
+        options={{
+          headerShown: true,
+          title: 'Báo cáo lỗi & Góp ý',
+          headerRight: () => (
+            <HeaderIconAction
+              icon="add"
+              tone="primary"
+              onPress={() => router.push('/feedback/new' as any)}
+              accessibilityLabel="Tạo báo cáo mới"
+            />
+          ),
+        }}
+      />
 
-      <View style={styles.tabContainer}>
-        <TabButton label="Tất cả" active={activeTab === 'all'} onPress={() => setActiveTab('all')} />
-        <TabButton label="Đang xử lý" active={activeTab === 'active'} onPress={() => setActiveTab('active')} />
-        <TabButton label="Lịch sử" active={activeTab === 'resolved'} onPress={() => setActiveTab('resolved')} />
+      <View style={{ paddingHorizontal: 16, paddingTop: 12, paddingBottom: 6 }}>
+        <SegmentedControl
+          value={activeTab}
+          onChange={setActiveTab}
+          options={[
+            { key: 'all', label: 'Tất cả' },
+            { key: 'active', label: 'Đang xử lý' },
+            { key: 'resolved', label: 'Lịch sử' },
+          ]}
+        />
       </View>
 
       {loading ? (
-        <View style={styles.loading}>
-          <ActivityIndicator size="large" color={Colors.primary} />
-          <Text style={styles.loadingText}>Đang tải phản hồi...</Text>
-        </View>
+        <ListScreenSkeleton rows={4} />
       ) : filteredReports.length === 0 ? (
         <View style={styles.empty}>
-          <Ionicons name="chatbubbles-outline" size={48} color={Colors.textMuted} />
+          <AppIcon name="chatbubbles-outline" size={48} color={colors.textMuted} />
           <Text style={styles.emptyTitle}>Chưa có báo cáo nào</Text>
           <Text style={styles.emptyText}>Bấm nút (+) để gửi góp ý hoặc báo lỗi.</Text>
           <TouchableOpacity
@@ -148,7 +159,7 @@ export default function FeedbackListScreen() {
             onPress={() => router.push('/feedback/new' as any)}
             activeOpacity={0.82}
           >
-            <Ionicons name="add" size={18} color={Colors.textWhite} />
+            <AppIcon name="add" size={18} color={colors.textWhite} />
             <Text style={styles.emptyActionText}>Tạo báo cáo</Text>
           </TouchableOpacity>
         </View>
@@ -158,7 +169,7 @@ export default function FeedbackListScreen() {
           renderItem={renderItem}
           keyExtractor={(item) => item.id}
           contentContainerStyle={styles.list}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.primary} />}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} />}
         />
       )}
 
@@ -167,15 +178,17 @@ export default function FeedbackListScreen() {
           style={styles.fab}
           onPress={() => router.push('/feedback/new' as any)}
           activeOpacity={0.82}
+          accessibilityRole="button"
+          accessibilityLabel="Tạo báo cáo mới"
         >
-          <Ionicons name="add" size={28} color={Colors.textWhite} />
+          <AppIcon name="add" size={28} color={colors.textWhite} />
         </TouchableOpacity>
       )}
-    </SafeAreaView>
+    </View>
   );
 }
 
-function TabButton({ label, active, onPress }: { label: string; active: boolean; onPress: () => void }) {
+function TabButton({ styles, label, active, onPress }: { styles: ReturnType<typeof createStyles>; label: string; active: boolean; onPress: () => void }) {
   return (
     <TouchableOpacity
       style={[styles.tabButton, active && styles.tabButtonActive]}
@@ -187,10 +200,10 @@ function TabButton({ label, active, onPress }: { label: string; active: boolean;
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: ThemePalette) => StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: Colors.background,
+    backgroundColor: colors.background,
   },
   header: {
     height: 56,
@@ -198,9 +211,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 12,
-    backgroundColor: Colors.surface,
+    backgroundColor: colors.surface,
     borderBottomWidth: 1,
-    borderColor: Colors.border,
+    borderColor: colors.border,
   },
   backButton: {
     width: 44,
@@ -214,7 +227,7 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     fontSize: 16,
     fontFamily: Typography.fontFamily.bold,
-    color: Colors.textPrimary,
+    color: colors.textPrimary,
   },
   addButton: {
     width: 44,
@@ -226,9 +239,9 @@ const styles = StyleSheet.create({
   tabContainer: {
     flexDirection: 'row',
     padding: 8,
-    backgroundColor: Colors.surface,
+    backgroundColor: colors.surface,
     borderBottomWidth: 1,
-    borderColor: Colors.border,
+    borderColor: colors.border,
     gap: 8,
   },
   tabButton: {
@@ -237,18 +250,18 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: Colors.background,
+    backgroundColor: colors.background,
   },
   tabButtonActive: {
-    backgroundColor: Colors.primaryAlpha20,
+    backgroundColor: colors.primaryAlpha20,
   },
   tabLabel: {
     fontSize: 13,
     fontFamily: Typography.fontFamily.medium,
-    color: Colors.textSecondary,
+    color: colors.textSecondary,
   },
   tabLabelActive: {
-    color: Colors.primary,
+    color: colors.primary,
     fontFamily: Typography.fontFamily.bold,
   },
   list: {
@@ -259,9 +272,9 @@ const styles = StyleSheet.create({
   card: {
     padding: 14,
     borderRadius: 12,
-    backgroundColor: Colors.surface,
+    backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: Colors.border,
+    borderColor: colors.border,
   },
   cardHeader: {
     flexDirection: 'row',
@@ -273,12 +286,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 6,
-    backgroundColor: Colors.background,
+    backgroundColor: colors.background,
   },
   typeText: {
     fontSize: 11,
     fontFamily: Typography.fontFamily.semibold,
-    color: Colors.textSecondary,
+    color: colors.textSecondary,
   },
   statusBadge: {
     paddingHorizontal: 8,
@@ -292,13 +305,13 @@ const styles = StyleSheet.create({
   title: {
     fontSize: 14,
     fontFamily: Typography.fontFamily.bold,
-    color: Colors.textPrimary,
+    color: colors.textPrimary,
     marginBottom: 4,
   },
   desc: {
     fontSize: 12,
     fontFamily: Typography.fontFamily.regular,
-    color: Colors.textSecondary,
+    color: colors.textSecondary,
     lineHeight: 18,
     marginBottom: 10,
   },
@@ -307,7 +320,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     borderTopWidth: 1,
-    borderColor: Colors.borderLight,
+    borderColor: colors.borderLight,
     paddingTop: 8,
   },
   meta: {
@@ -318,7 +331,7 @@ const styles = StyleSheet.create({
   metaText: {
     fontSize: 11,
     fontFamily: Typography.fontFamily.medium,
-    color: Colors.textMuted,
+    color: colors.textMuted,
   },
   commentsBadge: {
     flexDirection: 'row',
@@ -328,7 +341,7 @@ const styles = StyleSheet.create({
   commentsText: {
     fontSize: 11,
     fontFamily: Typography.fontFamily.semibold,
-    color: Colors.primary,
+    color: colors.primary,
   },
   loading: {
     flex: 1,
@@ -339,7 +352,7 @@ const styles = StyleSheet.create({
   loadingText: {
     fontSize: 13,
     fontFamily: Typography.fontFamily.medium,
-    color: Colors.textMuted,
+    color: colors.textMuted,
   },
   empty: {
     flex: 1,
@@ -351,12 +364,12 @@ const styles = StyleSheet.create({
   emptyTitle: {
     fontSize: 16,
     fontFamily: Typography.fontFamily.bold,
-    color: Colors.textPrimary,
+    color: colors.textPrimary,
   },
   emptyText: {
     fontSize: 13,
     fontFamily: Typography.fontFamily.regular,
-    color: Colors.textMuted,
+    color: colors.textMuted,
     textAlign: 'center',
     lineHeight: 20,
   },
@@ -369,12 +382,12 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     paddingHorizontal: 16,
     paddingVertical: 11,
-    backgroundColor: Colors.primary,
+    backgroundColor: colors.primary,
   },
   emptyActionText: {
     fontSize: 13,
     fontFamily: Typography.fontFamily.bold,
-    color: Colors.textWhite,
+    color: colors.textWhite,
   },
   fab: {
     position: 'absolute',
@@ -383,10 +396,10 @@ const styles = StyleSheet.create({
     width: 56,
     height: 56,
     borderRadius: 28,
-    backgroundColor: Colors.primary,
+    backgroundColor: colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
-    shadowColor: Colors.primary,
+    shadowColor: colors.primary,
     shadowOffset: { width: 0, height: 8 },
     shadowOpacity: 0.24,
     shadowRadius: 14,

@@ -9,14 +9,16 @@ const PUSH_TOKEN_KEY = 'trocare_expo_push_token';
 const LAST_HANDLED_NOTIFICATION_RESPONSE_KEY = 'trocare_last_handled_notification_response';
 const notificationResponsesInProcess = new Set<string>();
 
-Notifications.setNotificationHandler({
-  handleNotification: async () => ({
-    shouldShowBanner: true,
-    shouldShowList: true,
-    shouldPlaySound: true,
-    shouldSetBadge: true,
-  }),
-});
+if (Platform.OS !== 'web') {
+  Notifications.setNotificationHandler({
+    handleNotification: async () => ({
+      shouldShowBanner: true,
+      shouldShowList: true,
+      shouldPlaySound: true,
+      shouldSetBadge: true,
+    }),
+  });
+}
 
 export async function registerPushNotifications(requestPermission: boolean): Promise<{
   enabled: boolean;
@@ -75,6 +77,7 @@ export async function unregisterPushNotifications(): Promise<void> {
 }
 
 export async function registerPushIfAlreadyAllowed(): Promise<void> {
+  if (Platform.OS === 'web') return;
   const permission = await Notifications.getPermissionsAsync();
   if (permission.status === Notifications.PermissionStatus.GRANTED) {
     await registerPushNotifications(false);

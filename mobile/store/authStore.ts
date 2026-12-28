@@ -11,6 +11,13 @@ import { checkAuth, getApprovalStatus, getProfileCompleted, logout as authLogout
 import { logPerfEvent } from '@/lib/telemetry/appPerformance';
 import { markLoginTimeline } from '@/lib/telemetry/loginTimeline';
 import { useFacilityStore } from '@/store/facilityStore';
+import {
+  DEMO_USER,
+  enableMobileDemoMode,
+  exitMobileDemoMode,
+  hydrateDemoModeFlag,
+  isMobileDemoMode,
+} from '@/lib/demoMode';
 
 interface AuthState {
   user: AuthUser | null;
@@ -18,6 +25,7 @@ interface AuthState {
   isProfileCompleted: boolean;
   approvalStatus: string | null;
   onboardingStep: string | null;
+  isDemo: boolean;
   isLoading: boolean;
   isHydrated: boolean;
 
@@ -26,6 +34,9 @@ interface AuthState {
 
   /** Set user after successful login */
   setUser: (user: AuthUser, isProfileCompleted?: boolean) => void;
+
+  /** Enter 100% client-only Local Demo Mode (never touches real DB/API) */
+  loginDemo: () => Promise<void>;
 
   /** Logout and clear all state */
   logout: (fcmToken?: string) => Promise<void>;
@@ -108,20 +119,41 @@ function authenticatedStateFromToken(token: string) {
   } as const;
 }
 
+const initialDemoBoot = isMobileDemoMode();
+let logoutInFlight: Promise<void> | null = null;
+
 export const useAuthStore = create<AuthState>((set) => ({
-  user: null,
-  isAuthenticated: false,
-  isProfileCompleted: false,
-  approvalStatus: null,
-  onboardingStep: null,
-  isLoading: true,
-  isHydrated: false,
+  user: initialDemoBoot ? DEMO_USER : null,
+  isAuthenticated: initialDemoBoot,
+  isProfileCompleted: initialDemoBoot,
+  approvalStatus: initialDemoBoot ? 'ACTIVE' : null,
+  onboardingStep: initialDemoBoot ? 'DONE' : null,
+  isDemo: initialDemoBoot,
+  isLoading: !initialDemoBoot,
+  isHydrated: initialDemoBoot,
 
   hydrate: async () => {
     markLoginTimeline("TOKEN_HYDRATE_START");
     logPerfEvent("TOKEN_HYDRATE_START");
     set({ isLoading: true });
     try {
+      const demoActive = await hydrateDemoModeFlag();
+      if (demoActive) {
+        set({
+          user: DEMO_USER,
+          isAuthenticated: true,
+          isProfileCompleted: true,
+          approvalStatus: 'ACTIVE',
+          onboardingStep: 'DONE',
+          isDemo: true,
+          isLoading: false,
+          isHydrated: true,
+        });
+        markLoginTimeline("TOKEN_HYDRATE_DONE", { hasToken: false, authenticated: true, source: "demo" });
+        logPerfEvent("TOKEN_HYDRATE_DONE", { hasToken: false, authenticated: true, source: "demo" });
+        return;
+      }
+
       const token = await getAccessTokenWithTimeout();
       if (!token) {
         set({ user: null, isAuthenticated: false, isProfileCompleted: false, approvalStatus: null, onboardingStep: null, isLoading: false, isHydrated: true });
@@ -165,7 +197,9 @@ export const useAuthStore = create<AuthState>((set) => ({
           });
         })
         .catch((error) => {
-          if (error instanceof ApiClientError && ![400, 401, 403].includes(error.status)) {
+          // Only sign out on verified 401 after refresh already failed.
+          // Never wipe tokens on network timeouts, 5xx, 403, or unexpected runtime errors.
+          if (!(error instanceof ApiClientError) || error.status !== 401) {
             return;
           }
           clearTokens().finally(() => {
@@ -237,17 +271,51 @@ export const useAuthStore = create<AuthState>((set) => ({
       isProfileCompleted: isProfileCompleted ?? getProfileCompleted(user),
       approvalStatus: getApprovalStatus(user),
       onboardingStep: user.onboardingStep ?? null,
+      isDemo: false,
       isLoading: false,
     });
   },
 
+  loginDemo: async () => {
+    await clearTokens();
+    clearUserCaches();
+    await enableMobileDemoMode();
+    set({
+      user: DEMO_USER,
+      isAuthenticated: true,
+      isProfileCompleted: true,
+      approvalStatus: 'ACTIVE',
+      onboardingStep: 'DONE',
+      isDemo: true,
+      isLoading: false,
+      isHydrated: true,
+    });
+  },
+
   logout: async (fcmToken) => {
-    try {
-      await authLogout(fcmToken);
-    } finally {
-      clearUserCaches();
-      set({ user: null, isAuthenticated: false, isProfileCompleted: false, approvalStatus: null, onboardingStep: null });
-    }
+    if (logoutInFlight) return logoutInFlight;
+    logoutInFlight = (async () => {
+      try {
+        if (isMobileDemoMode()) {
+          await exitMobileDemoMode();
+          await clearTokens();
+        } else {
+          await authLogout(fcmToken);
+        }
+      } finally {
+        clearUserCaches();
+        set({
+          user: null,
+          isAuthenticated: false,
+          isProfileCompleted: false,
+          approvalStatus: null,
+          onboardingStep: null,
+          isDemo: false,
+        });
+        logoutInFlight = null;
+      }
+    })();
+    return logoutInFlight;
   },
 
   markProfilePendingApproval: () => {

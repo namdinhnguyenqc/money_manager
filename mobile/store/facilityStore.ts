@@ -41,6 +41,8 @@ interface Facility {
   vacantCount?: number;
   occupied_count?: number;
   occupiedCount?: number;
+  reserved_count?: number;
+  reservedCount?: number;
   maintenance_count?: number;
   maintenanceCount?: number;
 }
@@ -69,6 +71,7 @@ interface FacilityState {
   fetchFacilities: (forceRefresh?: boolean) => Promise<Facility[]>;
   fetchFacilityDetail: (facilityId: string, forceRefresh?: boolean) => Promise<FacilityDetail>;
   fetchRoomDetail: (roomId: string, forceRefresh?: boolean) => Promise<any>;
+  markStale: () => void;
   clearCache: () => void;
 }
 
@@ -182,9 +185,10 @@ export const useFacilityStore = create<FacilityState>()(
         }
 
         try {
-          const res = await apiGet<any>(`/rental/rooms/${roomId}`);
-          const data = res?.data ?? res;
-          get().setRoomDetail(roomId, data);
+          const res = await apiGet<any>('/rental/rooms', { forceRefresh });
+          const list = Array.isArray(res?.data) ? res.data : [];
+          const data = list.find((r: any) => String(r.id) === String(roomId)) || null;
+          if (data) get().setRoomDetail(roomId, data);
           return data;
         } catch (error) {
           if (cached) {
@@ -192,6 +196,10 @@ export const useFacilityStore = create<FacilityState>()(
           }
           throw error;
         }
+      },
+
+      markStale: () => {
+        set({ lastUpdated: 0 });
       },
 
       clearCache: () => {

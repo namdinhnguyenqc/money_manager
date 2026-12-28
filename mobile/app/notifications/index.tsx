@@ -1,36 +1,40 @@
 /**
  * TrọCare Mobile — Owner Notifications Screen
- * Lists all system notifications for the owner.
- * Highlights unread items and categorizes them with dynamic icons.
+ * Normalized eventType & snake_case/camelCase deep links (including deposit VietQR),
+ * fixed relative-time math, and "Đọc tất cả" action.
  */
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
-  View,
-  Text,
-  StyleSheet,
   FlatList,
+  StyleSheet,
+  Text,
   TouchableOpacity,
+  View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import { Stack, useRouter } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
-import Colors from '@/constants/Colors';
+import AppIcon from '@/components/ui/AppIcon';
+import { useThemeColors, type ThemePalette } from '@/constants/Colors';
 import Typography from '@/constants/Typography';
 import Card from '@/components/ui/Card';
+import { HeaderPillAction } from '@/components/ui/HeaderActions';
 import EmptyState from '@/components/ui/EmptyState';
 import { ListItemSkeleton } from '@/components/ui/Skeleton';
 import DataErrorState from '@/components/ui/DataErrorState';
+import { useAppToast } from '@/components/ui/ToastProvider';
 import { apiGet, apiPost } from '@/lib/api';
 
 export default function NotificationsScreen() {
+  const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const router = useRouter();
+  const { showSuccess, showError } = useAppToast();
 
-  // State
   const [notifications, setNotifications] = useState<any[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [markingAll, setMarkingAll] = useState(false);
   const [loadError, setLoadError] = useState(false);
 
   const fetchNotifications = async (isRef = false) => {
@@ -38,10 +42,12 @@ export default function NotificationsScreen() {
       if (isRef) setRefreshing(true);
       else setLoading(true);
 
-      const res = await apiGet<any>('/owner/notifications');
+      const res = await apiGet<any>('/owner/notifications', isRef ? { forceRefresh: true } : undefined);
       const list = res?.data ?? res ?? [];
-      setNotifications(list);
-      setUnreadCount(Number(res?.unreadCount ?? list.filter((item: any) => !item.readAt).length));
+      setNotifications(Array.isArray(list) ? list : []);
+      setUnreadCount(
+        Number(res?.unreadCount ?? (Array.isArray(list) ? list.filter((item: any) => !item.readAt && !item.read_at).length : 0)),
+      );
       setLoadError(false);
     } catch {
       setLoadError(true);
@@ -54,62 +60,105 @@ export default function NotificationsScreen() {
   };
 
   useEffect(() => {
-    fetchNotifications();
+    fetchNotifications(false);
   }, []);
 
-  const handleNotificationPress = async (item: any) => {
-    // 1. Mark notification as read (if it's not already read)
-    if (!item.readAt) {
-      try {
-        // Optimistically update UI
-        setNotifications((prev) =>
-          prev.map((n) => (n.id === item.id ? { ...n, readAt: new Date().toISOString() } : n))
-        );
-        setUnreadCount((prev) => Math.max(0, prev - 1));
-        await apiPost(`/owner/notifications/${item.id}/read`, {});
-      } catch (e: any) {
-        console.warn('Failed to mark notification as read:', e);
-      }
-    }
-
-    // 2. Route based on notification type and payload
-    const { eventType, payload } = item;
-
-    if (eventType === 'CONTRACT_SIGNED' || eventType === 'CONTRACT_TERMINATED') {
-      if (payload?.contractId) {
-        router.push(`/contract/${payload.contractId}`);
-      } else {
-        router.push('/(tabs)/contracts');
-      }
-    } else if (eventType === 'INVOICE_PAID') {
-      if (payload?.invoiceId) {
-        router.push(`/invoice/${payload.invoiceId}`);
-      } else {
-        router.push('/(tabs)/invoices');
-      }
-    } else if (payload?.roomId) {
-      router.push(`/room/${payload.roomId}`);
-    } else if (payload?.facilityId) {
-      router.push(`/facility/${payload.facilityId}`);
+  const handleMarkAllRead = async () => {
+    if (markingAll || unreadCount <= 0) return;
+    try {
+      setMarkingAll(true);
+      const nowIso = new Date().toISOString();
+      setNotifications((prev) => prev.map((n) => ({ ...n, readAt: n.readAt || nowIso, read_at: n.read_at || nowIso })));
+      setUnreadCount(0);
+      await apiPost('/owner/notifications/read-all', {});
+      showSuccess('Đã đánh dấu tất cả thông báo là đã đọc.');
+    } catch (e: any) {
+      showError(e?.message || 'Chưa thể đánh dấu đã đọc tất cả.');
+      void fetchNotifications(true);
+    } finally {
+      setMarkingAll(false);
     }
   };
 
-  const getNotificationIcon = (eventType?: string) => {
-    switch (eventType) {
-      case 'BOOKING_CREATED':
-      case 'BOOKING_CONFIRMED':
-        return { name: 'calendar-outline', color: '#d97706', bg: '#fef3c7' };
-      case 'CONTRACT_SIGNED':
-      case 'CONTRACT_TERMINATED':
-        return { name: 'document-text-outline', color: Colors.primary, bg: Colors.primaryLight };
-      case 'MEMBER_CHECKIN':
-      case 'MEMBER_CHECKOUT':
-        return { name: 'people-outline', color: '#059669', bg: '#d1fae5' };
-      case 'INVOICE_PAID':
-        return { name: 'cash-outline', color: '#10b981', bg: '#ecfdf5' };
-      default:
-        return { name: 'notifications-outline', color: Colors.textSecondary, bg: '#f1f5f9' };
+  const handleNotificationPress = async (item: any) => {
+    const isUnread = !item.readAt && !item.read_at;
+    if (isUnread) {
+      try {
+        const nowIso = new Date().toISOString();
+        setNotifications((prev) =>
+          prev.map((n) => (n.id === item.id ? { ...n, readAt: nowIso, read_at: nowIso } : n)),
+        );
+        setUnreadCount((prev) => Math.max(0, prev - 1));
+        await apiPost(`/owner/notifications/${item.id}/read`, {}, { silentError: true });
+      } catch {
+        // non-blocking
+      }
     }
+
+    const type = String(item.eventType || item.event_type || '').toLowerCase();
+    const payload = item.payload || {};
+    const invoiceId = payload.invoiceId ?? payload.invoice_id;
+    const contractId = payload.contractId ?? payload.contract_id;
+    const depositId = payload.depositId ?? payload.deposit_id;
+    const roomId = payload.roomId ?? payload.room_id;
+    const facilityId = payload.facilityId ?? payload.facility_id ?? payload.boarding_house_id;
+
+    if (type.includes('deposit')) {
+      if (depositId) router.push(`/deposit/${depositId}` as any);
+      else router.push('/deposit' as any);
+      return;
+    }
+    if (type.includes('contract')) {
+      if (contractId) router.push(`/contract/${contractId}` as any);
+      else router.push('/(tabs)/contracts' as any);
+      return;
+    }
+    if (type.includes('invoice') || type.includes('payment')) {
+      if (invoiceId) router.push(`/invoice/${invoiceId}` as any);
+      else router.push('/(tabs)/invoices' as any);
+      return;
+    }
+    if (invoiceId) {
+      router.push(`/invoice/${invoiceId}` as any);
+    } else if (depositId) {
+      router.push(`/deposit/${depositId}` as any);
+    } else if (contractId) {
+      router.push(`/contract/${contractId}` as any);
+    } else if (roomId) {
+      router.push(`/room/${roomId}` as any);
+    } else if (facilityId) {
+      router.push(`/facility/${facilityId}` as any);
+    }
+  };
+
+  const getNotificationIcon = (item: any) => {
+    const type = String(item?.eventType || item?.event_type || '').toLowerCase();
+    const text = `${item?.title || ''} ${item?.body || ''} ${item?.message || ''}`.toLowerCase();
+    if (
+      type.includes('overdue') ||
+      type.includes('alert') ||
+      type.includes('warning') ||
+      text.includes('quá hạn') ||
+      text.includes('chưa thanh toán')
+    ) {
+      return { name: 'alert-circle-outline' as const, color: colors.danger, bg: colors.dangerLight };
+    }
+    if (type.includes('deposit')) {
+      return { name: 'qr-code-outline' as const, color: colors.primary, bg: colors.primaryLight };
+    }
+    if (type.includes('booking')) {
+      return { name: 'calendar-outline' as const, color: colors.warningDark, bg: colors.warningLight };
+    }
+    if (type.includes('contract')) {
+      return { name: 'document-text-outline' as const, color: colors.primary, bg: colors.primaryLight };
+    }
+    if (type.includes('member') || type.includes('checkin') || type.includes('checkout')) {
+      return { name: 'people-outline' as const, color: colors.successDark, bg: colors.successLight };
+    }
+    if (type.includes('invoice') || type.includes('payment')) {
+      return { name: 'cash-outline' as const, color: colors.successDark, bg: colors.successLight };
+    }
+    return { name: 'notifications-outline' as const, color: colors.textSecondary, bg: colors.background };
   };
 
   const formatTime = (dateStr?: string) => {
@@ -117,13 +166,13 @@ export default function NotificationsScreen() {
     try {
       const date = new Date(dateStr);
       const now = new Date();
-      const diffMs = now.getTime() - date.getTime();
+      const diffMs = Math.max(0, now.getTime() - date.getTime());
       const diffMins = Math.floor(diffMs / 60000);
-      const diffHours = Math.floor(diffMins / 600);
+      const diffHours = Math.floor(diffMins / 60);
 
       if (diffMins < 1) return 'Vừa xong';
       if (diffMins < 60) return `${diffMins} phút trước`;
-      if (diffHours < 24) return `${Math.floor(diffMins / 60)} giờ trước`;
+      if (diffHours < 24) return `${diffHours} giờ trước`;
       return `${String(date.getDate()).padStart(2, '0')}/${String(date.getMonth() + 1).padStart(2, '0')} ${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
     } catch {
       return '';
@@ -131,13 +180,22 @@ export default function NotificationsScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.safe}>
+    <View style={styles.safe}>
       <Stack.Screen
         options={{
           headerShown: true,
-          title: 'Thông báo hệ thống',
-          headerBackTitle: 'Quay lại',
-          headerTitleStyle: { fontFamily: Typography.fontFamily.bold },
+          title: 'Thông báo',
+          headerRight: () =>
+            unreadCount > 0 ? (
+              <HeaderPillAction
+                label="Đọc tất cả"
+                icon="checkmark-done-outline"
+                variant="soft"
+                onPress={handleMarkAllRead}
+                disabled={markingAll}
+                accessibilityLabel="Đánh dấu đọc tất cả"
+              />
+            ) : null,
         }}
       />
 
@@ -149,29 +207,24 @@ export default function NotificationsScreen() {
             <ListItemSkeleton />
           </View>
         ) : loadError && notifications.length === 0 ? (
-          <DataErrorState message="Không tải được thông báo. Vui lòng thử lại." onRetry={() => fetchNotifications()} />
+          <DataErrorState
+            message="Không tải được thông báo. Vui lòng thử lại."
+            onRetry={() => fetchNotifications(true)}
+          />
         ) : (
           <FlatList
             data={notifications}
-            keyExtractor={(item) => item.id}
+            keyExtractor={(item) => String(item.id)}
             refreshing={refreshing}
             onRefresh={() => fetchNotifications(true)}
             contentContainerStyle={styles.list}
             ListHeaderComponent={
               notifications.length > 0 ? (
-                <View style={styles.summaryBar}>
-                  <View>
-                    <Text style={styles.summaryTitle}>Thông báo</Text>
-                    <Text style={styles.summaryText}>
-                      {unreadCount > 0 ? `${unreadCount} thông báo chưa đọc` : 'Tất cả thông báo đã được đọc'}
-                    </Text>
-                  </View>
-                  {unreadCount > 0 ? (
-                    <View style={styles.summaryBadge}>
-                      <Text style={styles.summaryBadgeText}>{unreadCount > 99 ? '99+' : unreadCount}</Text>
-                    </View>
-                  ) : null}
-                </View>
+                <Text style={[styles.summaryText, { paddingHorizontal: 2, marginBottom: 4 }]}>
+                  {unreadCount > 0
+                    ? `${unreadCount} thông báo chưa đọc`
+                    : 'Tất cả thông báo đã được đọc'}
+                </Text>
               ) : null
             }
             ListEmptyComponent={
@@ -180,14 +233,14 @@ export default function NotificationsScreen() {
                 description={
                   loadError
                     ? 'Kéo xuống để thử tải lại.'
-                    : 'Hệ thống sẽ gửi thông báo đến bạn khi có giao dịch, hợp đồng hoặc yêu cầu đặt phòng mới.'
+                    : 'Hệ thống sẽ thông báo khi khách thanh toán hóa đơn, đặt cọc QR hoặc có hợp đồng mới.'
                 }
                 icon={loadError ? 'cloud-offline-outline' : 'notifications-outline'}
               />
             }
             renderItem={({ item }) => {
-              const iconMeta = getNotificationIcon(item.eventType);
-              const isUnread = !item.readAt;
+              const iconMeta = getNotificationIcon(item);
+              const isUnread = !item.readAt && !item.read_at;
 
               return (
                 <Card
@@ -195,7 +248,7 @@ export default function NotificationsScreen() {
                   style={StyleSheet.flatten([styles.card, isUnread && styles.cardUnread])}
                 >
                   <View style={[styles.iconContainer, { backgroundColor: iconMeta.bg }]}>
-                    <Ionicons name={iconMeta.name as any} size={20} color={iconMeta.color} />
+                    <AppIcon name={iconMeta.name} size={20} color={iconMeta.color} />
                   </View>
 
                   <View style={styles.content}>
@@ -207,7 +260,7 @@ export default function NotificationsScreen() {
                     </View>
 
                     <Text style={styles.body}>{item.body}</Text>
-                    <Text style={styles.time}>{formatTime(item.createdAt)}</Text>
+                    <Text style={styles.time}>{formatTime(item.createdAt || item.created_at)}</Text>
                   </View>
                 </Card>
               );
@@ -215,73 +268,68 @@ export default function NotificationsScreen() {
           />
         )}
       </View>
-
-    </SafeAreaView>
+    </View>
   );
 }
 
-const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: Colors.background },
+const createStyles = (colors: ThemePalette) => StyleSheet.create({
+  safe: { flex: 1, backgroundColor: colors.background },
   container: { flex: 1 },
   loadingContainer: { flex: 1, padding: 16, gap: 12 },
-  list: { padding: 16, gap: 12 },
+  list: { padding: 16, gap: 10, paddingBottom: 32 },
   summaryBar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 10,
     padding: 14,
     borderRadius: 16,
-    backgroundColor: Colors.surface,
+    backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: Colors.borderLight,
+    borderColor: colors.border,
   },
   summaryTitle: {
     fontSize: 15,
     fontFamily: Typography.fontFamily.bold,
-    color: Colors.textPrimary,
+    color: colors.textPrimary,
   },
   summaryText: {
     marginTop: 2,
     fontSize: 12,
     fontFamily: Typography.fontFamily.medium,
-    color: Colors.textSecondary,
+    color: colors.textSecondary,
   },
-  summaryBadge: {
-    minWidth: 28,
-    height: 28,
-    paddingHorizontal: 8,
-    borderRadius: 14,
+  readAllBtn: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: Colors.danger,
+    gap: 5,
+    minHeight: 38,
+    paddingHorizontal: 12,
+    borderRadius: 10,
+    backgroundColor: colors.primaryLight,
   },
-  summaryBadgeText: {
-    fontSize: 12,
+  readAllText: {
+    fontSize: 12.5,
     fontFamily: Typography.fontFamily.bold,
-    color: Colors.textWhite,
+    color: colors.primary,
   },
   card: {
     flexDirection: 'row',
     alignItems: 'flex-start',
-    backgroundColor: Colors.surface,
+    backgroundColor: colors.surface,
     borderRadius: 16,
     padding: 14,
     borderWidth: 1,
-    borderColor: Colors.borderLight,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.03,
-    shadowRadius: 6,
-    elevation: 2,
+    borderColor: colors.border,
   },
   cardUnread: {
-    borderColor: Colors.primaryLight,
-    backgroundColor: '#f8fafc',
+    borderColor: colors.primaryAlpha30,
+    backgroundColor: colors.surface,
   },
   iconContainer: {
-    width: 38,
-    height: 38,
-    borderRadius: 10,
+    width: 40,
+    height: 40,
+    borderRadius: 12,
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -298,7 +346,7 @@ const styles = StyleSheet.create({
   title: {
     fontSize: 14,
     fontFamily: Typography.fontFamily.bold,
-    color: Colors.textPrimary,
+    color: colors.textPrimary,
     flex: 1,
     marginRight: 8,
     letterSpacing: -0.15,
@@ -307,18 +355,18 @@ const styles = StyleSheet.create({
     width: 8,
     height: 8,
     borderRadius: 4,
-    backgroundColor: Colors.primary,
+    backgroundColor: colors.primary,
   },
   body: {
     fontSize: 13,
     fontFamily: Typography.fontFamily.regular,
-    color: Colors.textSecondary,
+    color: colors.textSecondary,
     lineHeight: 18,
   },
   time: {
-    fontSize: 10,
+    fontSize: 11,
     fontFamily: Typography.fontFamily.medium,
-    color: Colors.textMuted,
-    marginTop: 4,
+    color: colors.textMuted,
+    marginTop: 2,
   },
 });

@@ -1,17 +1,12 @@
-import { ActivityIndicator, View } from 'react-native';
 import { Redirect } from 'expo-router';
 import { useAuthStore } from '@/store/authStore';
-import Colors from '@/constants/Colors';
+import { BrandBootLoader } from '@/components/ui/Skeleton';
 
 export default function IndexRoute() {
   const { isAuthenticated, isProfileCompleted, approvalStatus, onboardingStep, isHydrated } = useAuthStore();
 
   if (!isHydrated) {
-    return (
-      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: Colors.background }}>
-        <ActivityIndicator size="large" color={Colors.primary} />
-      </View>
-    );
+    return <BrandBootLoader />;
   }
 
   if (!isAuthenticated) {

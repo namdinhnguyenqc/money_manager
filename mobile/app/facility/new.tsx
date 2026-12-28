@@ -2,7 +2,7 @@
  * TrọCare Mobile — Create Facility Screen
  */
 
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   View,
   Text,
@@ -11,17 +11,19 @@ import {
   KeyboardAvoidingView,
   Platform,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, Stack } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
-import Colors from '@/constants/Colors';
+import AppIcon from '@/components/ui/AppIcon';
+import { useThemeColors, type ThemePalette } from '@/constants/Colors';
 import Typography from '@/constants/Typography';
 import Input from '@/components/ui/Input';
 import Button from '@/components/ui/Button';
 import { useAppToast } from '@/components/ui/ToastProvider';
 import { apiPost } from '@/lib/api';
+import { useFacilityStore } from '@/store/facilityStore';
 
 export default function NewFacilityScreen() {
+  const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const router = useRouter();
   const { showSuccess, showError } = useAppToast();
   const [name, setName] = useState('');
@@ -44,6 +46,7 @@ export default function NewFacilityScreen() {
         description: description.trim() || '',
         status: 'ACTIVE',
       });
+      useFacilityStore.getState().clearCache();
       showSuccess('Cơ sở mới đã được tạo.');
       router.back();
     } catch (error: any) {
@@ -55,8 +58,8 @@ export default function NewFacilityScreen() {
 
   return (
     <>
-      <Stack.Screen options={{ headerShown: true, title: 'Thêm dãy trọ', headerBackTitle: 'Quay lại' }} />
-      <SafeAreaView style={styles.container}>
+      <Stack.Screen options={{ headerShown: true, title: 'Thêm dãy trọ' }} />
+      <View style={styles.container}>
         <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
           <Input
@@ -66,14 +69,14 @@ export default function NewFacilityScreen() {
             placeholder="VD: Nhà trọ Phú Quý"
             error={errors.name}
             required
-            icon={<Ionicons name="business-outline" size={18} color={Colors.textMuted} />}
+            icon={<AppIcon name="business-outline" size={18} color={colors.textMuted} />}
           />
           <Input
             label="Địa chỉ"
             value={address}
             onChangeText={setAddress}
             placeholder="VD: 123 Nguyễn Văn Cừ, Q5"
-            icon={<Ionicons name="location-outline" size={18} color={Colors.textMuted} />}
+            icon={<AppIcon name="location-outline" size={18} color={colors.textMuted} />}
           />
           <Input
             label="Mô tả"
@@ -82,18 +85,18 @@ export default function NewFacilityScreen() {
             placeholder="Mô tả thêm về dãy trọ..."
             multiline
             numberOfLines={3}
-            icon={<Ionicons name="information-circle-outline" size={18} color={Colors.textMuted} />}
+            icon={<AppIcon name="information-circle-outline" size={18} color={colors.textMuted} />}
           />
           <Button title="Tạo dãy trọ" onPress={handleSubmit} variant="primary" size="lg" fullWidth loading={loading} />
         </ScrollView>
         </KeyboardAvoidingView>
-      </SafeAreaView>
+      </View>
     </>
   );
 }
 
-const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: Colors.background },
+const createStyles = (colors: ThemePalette) => StyleSheet.create({
+  container: { flex: 1, backgroundColor: colors.background },
   flex: { flex: 1 },
   scroll: { padding: 20, paddingBottom: 40 },
 });

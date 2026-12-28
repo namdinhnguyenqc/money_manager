@@ -3,17 +3,17 @@
  * Import goods, sell, track inventory & profit.
  */
 
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity,
   Alert, RefreshControl, TextInput, KeyboardAvoidingView, Platform,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
-import Colors from '@/constants/Colors';
+import { Stack, useRouter } from 'expo-router';
+import AppIcon from '@/components/ui/AppIcon';
+import { useThemeColors, type ThemePalette } from '@/constants/Colors';
 import Typography from '@/constants/Typography';
 import Card from '@/components/ui/Card';
+import { HeaderIconAction } from '@/components/ui/HeaderActions';
 import { useAppToast } from '@/components/ui/ToastProvider';
 import { CardSkeleton } from '@/components/ui/Skeleton';
 import {
@@ -26,6 +26,8 @@ import {
 type TabKey = 'available' | 'sold';
 
 export default function TradingScreen() {
+  const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const router = useRouter();
   const { showSuccess, showError } = useAppToast();
   const [isPremium, setIsPremium] = useState<boolean | null>(null);
@@ -136,69 +138,66 @@ export default function TradingScreen() {
 
   if (loading) {
     return (
-      <SafeAreaView style={styles.safe}>
+      <View style={styles.safe}>
+        <Stack.Screen options={{ headerShown: true, title: 'Kinh doanh' }} />
         <ScrollView style={styles.container} contentContainerStyle={styles.scroll}>
           <CardSkeleton /><CardSkeleton /><CardSkeleton />
         </ScrollView>
-      </SafeAreaView>
+      </View>
     );
   }
 
   if (isPremium === false) {
     return (
-      <SafeAreaView style={styles.safe}>
+      <View style={styles.safe}>
+        <Stack.Screen options={{ headerShown: true, title: 'Kinh doanh' }} />
         <View style={styles.container}>
-          {/* Header */}
-          <View style={[styles.header, { paddingHorizontal: 16, marginTop: 12 }]}>
-            <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
-              <Ionicons name="chevron-back" size={22} color={Colors.textPrimary} />
-            </TouchableOpacity>
-            <Text style={styles.headerTitle}>Kinh doanh</Text>
-            <View style={{ width: 36 }} />
-          </View>
-
           <ScrollView contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', alignItems: 'center', padding: 24, gap: 16 }}>
-            <View style={{ width: 80, height: 80, borderRadius: 40, backgroundColor: '#fef3c7', alignItems: 'center', justifyContent: 'center', marginBottom: 10 }}>
-              <Ionicons name="lock-closed-outline" size={40} color="#d97706" />
+            <View style={{ width: 80, height: 80, borderRadius: 40, backgroundColor: colors.warningLight, alignItems: 'center', justifyContent: 'center', marginBottom: 10 }}>
+              <AppIcon name="lock-closed-outline" size={40} color={colors.warningDark} />
             </View>
-            <Text style={{ fontSize: 20, fontFamily: Typography.fontFamily.bold, color: Colors.textPrimary, textAlign: 'center' }}>
+            <Text style={{ fontSize: 20, fontFamily: Typography.fontFamily.bold, color: colors.textPrimary, textAlign: 'center' }}>
               Mở khóa gói Premium
             </Text>
-            <Text style={{ fontSize: 14, fontFamily: Typography.fontFamily.regular, color: Colors.textSecondary, textAlign: 'center', lineHeight: 20 }}>
+            <Text style={{ fontSize: 14, fontFamily: Typography.fontFamily.regular, color: colors.textSecondary, textAlign: 'center', lineHeight: 20 }}>
               Tính năng Quản lý Kinh doanh chỉ dành riêng cho tài khoản gói Cao cấp (Premium). Vui lòng nâng cấp tài khoản của bạn trên Cổng quản lý Web Admin để sử dụng.
             </Text>
             <TouchableOpacity 
-              style={{ marginTop: 20, paddingHorizontal: 24, paddingVertical: 12, borderRadius: 12, backgroundColor: Colors.primary, width: '100%', alignItems: 'center' }}
+              style={{ marginTop: 20, paddingHorizontal: 24, paddingVertical: 12, borderRadius: 12, backgroundColor: colors.primary, width: '100%', alignItems: 'center' }}
               onPress={() => router.back()}
             >
-              <Text style={{ color: Colors.textWhite, fontFamily: Typography.fontFamily.bold, fontSize: 15 }}>Quay lại</Text>
+              <Text style={{ color: colors.textWhite, fontFamily: Typography.fontFamily.bold, fontSize: 15 }}>Quay lại</Text>
             </TouchableOpacity>
           </ScrollView>
         </View>
-      </SafeAreaView>
+      </View>
     );
   }
 
   return (
-    <SafeAreaView style={styles.safe}>
+    <View style={styles.safe}>
+      <Stack.Screen
+        options={{
+          headerShown: true,
+          title: 'Kinh doanh',
+          headerRight: () => (
+            <HeaderIconAction
+              icon={showAdd ? 'close' : 'add'}
+              tone={showAdd ? 'soft' : 'primary'}
+              onPress={() => setShowAdd((prev) => !prev)}
+              accessibilityLabel={showAdd ? 'Đóng biểu mẫu' : 'Nhập hàng mới'}
+            />
+          ),
+        }}
+      />
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <ScrollView
         style={styles.container}
         contentContainerStyle={styles.scroll}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.primary} />}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} />}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
       >
-        {/* Header */}
-        <View style={styles.header}>
-          <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
-            <Ionicons name="chevron-back" size={22} color={Colors.textPrimary} />
-          </TouchableOpacity>
-          <Text style={styles.headerTitle}>Kinh doanh</Text>
-          <TouchableOpacity onPress={() => setShowAdd(!showAdd)} style={styles.addBtn}>
-            <Ionicons name={showAdd ? 'close' : 'add'} size={20} color={Colors.textWhite} />
-          </TouchableOpacity>
-        </View>
 
         {/* Wallet Picker */}
         {wallets.length > 1 && (
@@ -220,13 +219,13 @@ export default function TradingScreen() {
         {/* Stats */}
         <View style={styles.statsRow}>
           <Card style={styles.statCard}>
-            <Ionicons name="cube-outline" size={18} color="#ea580c" />
+            <AppIcon name="cube-outline" size={18} color={colors.warning} />
             <Text style={styles.statValue}>{formatMoney(stats.unsoldCapital)}</Text>
             <Text style={styles.statLabel}>Vốn chưa bán ({stats.unsoldCount})</Text>
           </Card>
           <Card style={styles.statCard}>
-            <Ionicons name="trending-up-outline" size={18} color={Colors.successDark} />
-            <Text style={[styles.statValue, { color: stats.realizedProfit >= 0 ? Colors.successDark : Colors.danger }]}>
+            <AppIcon name="trending-up-outline" size={18} color={colors.successDark} />
+            <Text style={[styles.statValue, { color: stats.realizedProfit >= 0 ? colors.successDark : colors.danger }]}>
               {formatMoney(stats.realizedProfit)}
             </Text>
             <Text style={styles.statLabel}>Lợi nhuận ({stats.soldCount})</Text>
@@ -237,15 +236,15 @@ export default function TradingScreen() {
         {showAdd && (
           <Card style={styles.addCard}>
             <Text style={styles.addTitle}>Nhập hàng mới</Text>
-            <TextInput style={styles.input} placeholder="Tên sản phẩm" placeholderTextColor={Colors.textMuted}
+            <TextInput style={styles.input} placeholder="Tên sản phẩm" placeholderTextColor={colors.textMuted}
               value={form.name} onChangeText={(v) => setForm({ ...form, name: v })} />
             <View style={styles.priceRow}>
-              <TextInput style={[styles.input, { flex: 1 }]} placeholder="Giá nhập (VNĐ)" placeholderTextColor={Colors.textMuted}
+              <TextInput style={[styles.input, { flex: 1 }]} placeholder="Giá nhập (VNĐ)" placeholderTextColor={colors.textMuted}
                 keyboardType="number-pad" value={form.importPrice} onChangeText={(v) => setForm({ ...form, importPrice: v })} />
-              <TextInput style={[styles.input, { flex: 1 }]} placeholder="SL" placeholderTextColor={Colors.textMuted}
+              <TextInput style={[styles.input, { flex: 1 }]} placeholder="SL" placeholderTextColor={colors.textMuted}
                 keyboardType="number-pad" value={form.quantity} onChangeText={(v) => setForm({ ...form, quantity: v })} />
             </View>
-            <TextInput style={styles.input} placeholder="Ghi chú (tùy chọn)" placeholderTextColor={Colors.textMuted}
+            <TextInput style={styles.input} placeholder="Ghi chú (tùy chọn)" placeholderTextColor={colors.textMuted}
               value={form.note} onChangeText={(v) => setForm({ ...form, note: v })} />
             <View style={styles.addActions}>
               <TouchableOpacity style={styles.cancelAction} onPress={() => setShowAdd(false)}>
@@ -281,7 +280,7 @@ export default function TradingScreen() {
         {/* Items */}
         {filtered.length === 0 ? (
           <Card style={styles.emptyCard}>
-            <Ionicons name="cube-outline" size={36} color={Colors.textMuted} />
+            <AppIcon name="cube-outline" size={36} color={colors.textMuted} />
             <Text style={styles.emptyText}>{tab === 'available' ? 'Chưa có hàng trong kho' : 'Chưa bán sản phẩm nào'}</Text>
           </Card>
         ) : (
@@ -296,7 +295,7 @@ export default function TradingScreen() {
                   <Text style={styles.itemImportPrice}>Nhập: {formatMoney(item.import_price)}</Text>
                   {item.sell_price != null && (
                     <Text style={[styles.itemSellPrice, {
-                      color: (item.sell_price - item.import_price) >= 0 ? Colors.successDark : Colors.danger
+                      color: (item.sell_price - item.import_price) >= 0 ? colors.successDark : colors.danger
                     }]}>
                       Bán: {formatMoney(item.sell_price)}
                     </Text>
@@ -306,11 +305,11 @@ export default function TradingScreen() {
               {item.status === 'available' && (
                 <View style={styles.itemActions}>
                   <TouchableOpacity style={styles.sellBtn} onPress={() => { setSellItem(item); setSellPrice(''); }}>
-                    <Ionicons name="pricetag-outline" size={14} color={Colors.textWhite} />
+                    <AppIcon name="pricetag-outline" size={14} color={colors.textWhite} />
                     <Text style={styles.sellBtnText}>Bán</Text>
                   </TouchableOpacity>
                   <TouchableOpacity style={styles.deleteItemBtn} onPress={() => handleDelete(item)}>
-                    <Ionicons name="trash-outline" size={14} color={Colors.danger} />
+                    <AppIcon name="trash-outline" size={14} color={colors.danger} />
                   </TouchableOpacity>
                 </View>
               )}
@@ -318,7 +317,7 @@ export default function TradingScreen() {
                 <View style={styles.profitRow}>
                   <Text style={styles.profitLabel}>Lợi nhuận:</Text>
                   <Text style={[styles.profitValue, {
-                    color: (item.sell_price - item.import_price) >= 0 ? Colors.successDark : Colors.danger
+                    color: (item.sell_price - item.import_price) >= 0 ? colors.successDark : colors.danger
                   }]}>
                     {formatMoney(item.sell_price - item.import_price)}
                   </Text>
@@ -336,7 +335,7 @@ export default function TradingScreen() {
             <TextInput
               style={styles.input}
               placeholder="Giá bán (VNĐ)"
-              placeholderTextColor={Colors.textMuted}
+              placeholderTextColor={colors.textMuted}
               keyboardType="number-pad"
               value={sellPrice}
               onChangeText={setSellPrice}
@@ -346,7 +345,7 @@ export default function TradingScreen() {
               <TouchableOpacity style={styles.cancelAction} onPress={() => setSellItem(null)}>
                 <Text style={styles.cancelActionText}>Hủy</Text>
               </TouchableOpacity>
-              <TouchableOpacity style={[styles.saveAction, { backgroundColor: Colors.successDark }]} onPress={handleSell} disabled={saving}>
+              <TouchableOpacity style={[styles.saveAction, { backgroundColor: colors.successDark }]} onPress={handleSell} disabled={saving}>
                 <Text style={styles.saveActionText}>{saving ? 'Đang bán...' : 'Xác nhận bán'}</Text>
               </TouchableOpacity>
             </View>
@@ -354,13 +353,13 @@ export default function TradingScreen() {
         )}
       </ScrollView>
     </KeyboardAvoidingView>
-  </SafeAreaView>
+  </View>
   );
 }
 
-const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: Colors.background },
-  container: { flex: 1, backgroundColor: Colors.background },
+const createStyles = (colors: ThemePalette) => StyleSheet.create({
+  safe: { flex: 1, backgroundColor: colors.background },
+  container: { flex: 1, backgroundColor: colors.background },
   scroll: { padding: 16, paddingBottom: 40, gap: 10 },
   header: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
@@ -368,94 +367,94 @@ const styles = StyleSheet.create({
   },
   backBtn: {
     width: 36, height: 36, borderRadius: 10,
-    backgroundColor: Colors.surface, alignItems: 'center', justifyContent: 'center',
-    borderWidth: 1, borderColor: Colors.borderLight,
+    backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center',
+    borderWidth: 1, borderColor: colors.borderLight,
   },
   headerTitle: {
     fontSize: 18, fontFamily: Typography.fontFamily.bold,
-    color: Colors.textPrimary, letterSpacing: -0.3,
+    color: colors.textPrimary, letterSpacing: -0.3,
   },
   addBtn: {
     width: 36, height: 36, borderRadius: 10,
-    backgroundColor: Colors.primary, alignItems: 'center', justifyContent: 'center',
+    backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center',
   },
   walletChip: {
     paddingHorizontal: 14, paddingVertical: 8, borderRadius: 10, marginRight: 8,
-    borderWidth: 1, borderColor: Colors.border, backgroundColor: Colors.surface,
+    borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface,
   },
-  walletChipActive: { backgroundColor: Colors.primaryLight, borderColor: Colors.primary },
-  walletChipText: { fontSize: 13, fontFamily: Typography.fontFamily.medium, color: Colors.textSecondary },
-  walletChipTextActive: { color: Colors.primary, fontFamily: Typography.fontFamily.semibold },
+  walletChipActive: { backgroundColor: colors.primaryLight, borderColor: colors.primary },
+  walletChipText: { fontSize: 13, fontFamily: Typography.fontFamily.medium, color: colors.textSecondary },
+  walletChipTextActive: { color: colors.primary, fontFamily: Typography.fontFamily.semibold },
   statsRow: { flexDirection: 'row', gap: 10, marginBottom: 8 },
   statCard: { flex: 1, padding: 14, gap: 6, alignItems: 'center' },
   statValue: {
     fontSize: 16, fontFamily: Typography.fontFamily.bold,
-    color: Colors.textPrimary,
+    color: colors.textPrimary,
   },
   statLabel: {
     fontSize: 11, fontFamily: Typography.fontFamily.regular,
-    color: Colors.textMuted, textAlign: 'center',
+    color: colors.textMuted, textAlign: 'center',
   },
   addCard: { padding: 16, gap: 10, marginBottom: 8 },
   addTitle: {
     fontSize: 15, fontFamily: Typography.fontFamily.semibold,
-    color: Colors.textPrimary,
+    color: colors.textPrimary,
   },
   input: {
-    borderWidth: 1, borderColor: Colors.border, borderRadius: 10,
+    borderWidth: 1, borderColor: colors.border, borderRadius: 10,
     paddingHorizontal: 12, paddingVertical: 10,
     fontSize: 14, fontFamily: Typography.fontFamily.regular,
-    color: Colors.textPrimary, backgroundColor: Colors.background,
+    color: colors.textPrimary, backgroundColor: colors.background,
   },
   priceRow: { flexDirection: 'row', gap: 8 },
   addActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 8, marginTop: 4 },
   cancelAction: { padding: 10, borderRadius: 8 },
-  cancelActionText: { fontSize: 14, fontFamily: Typography.fontFamily.medium, color: Colors.textSecondary },
-  saveAction: { padding: 10, paddingHorizontal: 16, borderRadius: 8, backgroundColor: Colors.primary },
-  saveActionText: { fontSize: 14, fontFamily: Typography.fontFamily.semibold, color: Colors.textWhite },
+  cancelActionText: { fontSize: 14, fontFamily: Typography.fontFamily.medium, color: colors.textSecondary },
+  saveAction: { padding: 10, paddingHorizontal: 16, borderRadius: 8, backgroundColor: colors.primary },
+  saveActionText: { fontSize: 14, fontFamily: Typography.fontFamily.semibold, color: colors.textWhite },
   tabRow: {
     flexDirection: 'row', gap: 8, marginBottom: 8,
-    backgroundColor: Colors.surface, borderRadius: 12, padding: 4,
-    borderWidth: 1, borderColor: Colors.borderLight,
+    backgroundColor: colors.surface, borderRadius: 12, padding: 4,
+    borderWidth: 1, borderColor: colors.borderLight,
   },
   tabBtn: { flex: 1, paddingVertical: 8, borderRadius: 8, alignItems: 'center' },
-  tabBtnActive: { backgroundColor: Colors.primary },
-  tabText: { fontSize: 13, fontFamily: Typography.fontFamily.medium, color: Colors.textSecondary },
-  tabTextActive: { color: Colors.textWhite, fontFamily: Typography.fontFamily.semibold },
+  tabBtnActive: { backgroundColor: colors.primary },
+  tabText: { fontSize: 13, fontFamily: Typography.fontFamily.medium, color: colors.textSecondary },
+  tabTextActive: { color: colors.textWhite, fontFamily: Typography.fontFamily.semibold },
   emptyCard: { alignItems: 'center', padding: 40, gap: 8 },
-  emptyText: { fontSize: 14, fontFamily: Typography.fontFamily.medium, color: Colors.textMuted },
+  emptyText: { fontSize: 14, fontFamily: Typography.fontFamily.medium, color: colors.textMuted },
   itemCard: { padding: 14, gap: 8 },
   itemHeader: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  itemName: { fontSize: 15, fontFamily: Typography.fontFamily.semibold, color: Colors.textPrimary },
-  itemDate: { fontSize: 12, fontFamily: Typography.fontFamily.regular, color: Colors.textMuted, marginTop: 2 },
+  itemName: { fontSize: 15, fontFamily: Typography.fontFamily.semibold, color: colors.textPrimary },
+  itemDate: { fontSize: 12, fontFamily: Typography.fontFamily.regular, color: colors.textMuted, marginTop: 2 },
   itemPriceCol: { alignItems: 'flex-end' },
-  itemImportPrice: { fontSize: 13, fontFamily: Typography.fontFamily.medium, color: Colors.textSecondary },
+  itemImportPrice: { fontSize: 13, fontFamily: Typography.fontFamily.medium, color: colors.textSecondary },
   itemSellPrice: { fontSize: 13, fontFamily: Typography.fontFamily.bold, marginTop: 2 },
   itemActions: {
     flexDirection: 'row', justifyContent: 'flex-end', gap: 8,
-    borderTopWidth: 1, borderTopColor: Colors.borderLight, paddingTop: 8,
+    borderTopWidth: 1, borderTopColor: colors.borderLight, paddingTop: 8,
   },
   sellBtn: {
     flexDirection: 'row', alignItems: 'center', gap: 4,
     paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8,
-    backgroundColor: Colors.successDark,
+    backgroundColor: colors.successDark,
   },
-  sellBtnText: { fontSize: 13, fontFamily: Typography.fontFamily.semibold, color: Colors.textWhite },
+  sellBtnText: { fontSize: 13, fontFamily: Typography.fontFamily.semibold, color: colors.textWhite },
   deleteItemBtn: {
     width: 28, height: 28, borderRadius: 8,
     alignItems: 'center', justifyContent: 'center',
-    backgroundColor: Colors.dangerLight,
+    backgroundColor: colors.dangerLight,
   },
   profitRow: {
     flexDirection: 'row', justifyContent: 'space-between',
-    borderTopWidth: 1, borderTopColor: Colors.borderLight, paddingTop: 8,
+    borderTopWidth: 1, borderTopColor: colors.borderLight, paddingTop: 8,
   },
-  profitLabel: { fontSize: 13, fontFamily: Typography.fontFamily.medium, color: Colors.textSecondary },
+  profitLabel: { fontSize: 13, fontFamily: Typography.fontFamily.medium, color: colors.textSecondary },
   profitValue: { fontSize: 14, fontFamily: Typography.fontFamily.bold },
   sellCard: {
     padding: 16, gap: 10, marginTop: 8,
-    borderWidth: 2, borderColor: Colors.successDark,
+    borderWidth: 2, borderColor: colors.successDark,
   },
-  sellTitle: { fontSize: 15, fontFamily: Typography.fontFamily.semibold, color: Colors.textPrimary },
-  sellSubtext: { fontSize: 13, fontFamily: Typography.fontFamily.regular, color: Colors.textMuted },
+  sellTitle: { fontSize: 15, fontFamily: Typography.fontFamily.semibold, color: colors.textPrimary },
+  sellSubtext: { fontSize: 13, fontFamily: Typography.fontFamily.regular, color: colors.textMuted },
 });

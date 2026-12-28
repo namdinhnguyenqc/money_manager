@@ -1,185 +1,245 @@
 /**
- * TrọCare Mobile — Create Deposit Screen
- * Form fields:
- * - Vacant Room selection
- * - Tenant details (name, phone)
- * - Deposit amount & date
- * - Target wallet (to log income balance)
- * - Internal notes
+ * TrọCare Mobile — Create VietQR Deposit Bill Screen
+ * Supports:
+ * - Deposit modes: Partial reservation ("Cọc giữ chỗ 1 phần") vs Full deposit ("Cọc đầy đủ")
+ * - Collection modes: Create VietQR bill for tenant to scan (auto-reconciled via SePay) OR Record paid now
+ * - Any odd VND amount via parseCurrencyVnd / formatCurrencyInput
  */
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  View,
-  Text,
-  StyleSheet,
-  ScrollView,
-  TouchableOpacity,
-  ActivityIndicator,
-  BackHandler,
   KeyboardAvoidingView,
   Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
 } from 'react-native';
-import { Stack, useFocusEffect, useRouter, useLocalSearchParams } from 'expo-router';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
-import Colors from '@/constants/Colors';
+import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
+import AppIcon from '@/components/ui/AppIcon';
+import { useThemeColors, type ThemePalette } from '@/constants/Colors';
 import Typography from '@/constants/Typography';
-import Button from '@/components/ui/Button';
+import Card from '@/components/ui/Card';
 import Input from '@/components/ui/Input';
-import { useAppToast } from '@/components/ui/ToastProvider';
-import DataErrorState from '@/components/ui/DataErrorState';
+import Button from '@/components/ui/Button';
 import { CardSkeleton } from '@/components/ui/Skeleton';
-import { loadRentalRooms, loadWallets, createDeposit, formatMoney } from '@/lib/rentalOps';
+import DataErrorState from '@/components/ui/DataErrorState';
+import { useAppToast } from '@/components/ui/ToastProvider';
+import { useFacilityStore } from '@/store/facilityStore';
+import {
+  BoardingHouse,
+  DepositMode,
+  RentalRoom,
+  Wallet,
+  createDeposit,
+  formatMoney,
+  loadBoardingHouses,
+  loadRentalRooms,
+  loadWallets,
+} from '@/lib/rentalOps';
+import { formatCurrencyInput, onlyDigits, parseCurrencyVnd } from '@/lib/numberInput';
+import { isoToDisplayVN, parseFlexibleDateToIso } from '@/lib/dateInput';
+
+const QUICK_PARTIAL_AMOUNTS = [
+  { value: 500000, label: '500k' },
+  { value: 1000000, label: '1tr' },
+  { value: 1500000, label: '1,5tr' },
+  { value: 2000000, label: '2tr' },
+];
+const QUICK_HOLD_DAYS = [
+  { days: 3, label: '+3 ngày' },
+  { days: 7, label: '+7 ngày' },
+  { days: 14, label: '+14 ngày' },
+];
+
+function defaultHoldUntil(days = 7): string {
+  const d = new Date();
+  d.setDate(d.getDate() + days);
+  return d.toISOString().slice(0, 10);
+}
 
 export default function NewDepositScreen() {
   const router = useRouter();
-  const { showToast, showError, showSuccess } = useAppToast();
-  const { room_id, facility_id } = useLocalSearchParams<{ room_id?: string; facility_id?: string }>();
+  const params = useLocalSearchParams<{ room_id?: string }>();
+  const { showSuccess, showError } = useAppToast();
+  const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+  const scrollRef = useRef<ScrollView>(null);
 
-  // States
   const [loading, setLoading] = useState(true);
-  const [submitting, setSubmitting] = useState(false);
   const [loadError, setLoadError] = useState('');
-  const [retryKey, setRetryKey] = useState(0);
-  const [rooms, setRooms] = useState<any[]>([]);
-  const [wallets, setWallets] = useState<any[]>([]);
+  const [submitting, setSubmitting] = useState(false);
+  const [rooms, setRooms] = useState<RentalRoom[]>([]);
+  const [houses, setHouses] = useState<BoardingHouse[]>([]);
+  const [wallets, setWallets] = useState<Wallet[]>([]);
 
-  // Selection states
-  const [selectedRoom, setSelectedRoom] = useState<any | null>(null);
-  const [selectedWalletId, setSelectedWalletId] = useState<string>('');
+  const [selectedRoomId, setSelectedRoomId] = useState(params.room_id ? String(params.room_id) : '');
+  const [depositMode, setDepositMode] = useState<DepositMode>('partial');
+  const [collectNow, setCollectNow] = useState(false); // default: create VietQR bill for tenant
+  const [paymentMethod, setPaymentMethod] = useState<'bank_transfer' | 'cash'>('bank_transfer');
+  const [tenantName, setTenantName] = useState('');
+  const [tenantPhone, setTenantPhone] = useState('');
+  const [amountText, setAmountText] = useState('500.000');
+  const [targetAmountText, setTargetAmountText] = useState('');
+  const [holdUntil, setHoldUntil] = useState(isoToDisplayVN(defaultHoldUntil(7)));
+  const [walletId, setWalletId] = useState('');
+  const [note, setNote] = useState('');
+  const [errors, setErrors] = useState<Record<string, string>>({});
 
-  // Form Inputs
-  const [form, setForm] = useState({
-    tenantName: '',
-    tenantPhone: '',
-    amount: '',
-    depositDate: '',
-    note: '',
-  });
-
-  const handleBack = useCallback(() => {
-    router.replace('/deposit' as any);
-  }, [router]);
-
-  useFocusEffect(
-    useCallback(() => {
-      const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-        handleBack();
-        return true;
+  const loadData = useCallback(async () => {
+    setLoading(true);
+    setLoadError('');
+    try {
+      const [roomList, walletList, houseList] = await Promise.all([
+        loadRentalRooms(),
+        loadWallets(),
+        loadBoardingHouses().catch(() => [] as BoardingHouse[]),
+      ]);
+      const vacant = roomList.filter((r) => {
+        const s = String(r.status || '').toLowerCase();
+        return s === 'vacant' || s === 'available' || s === '' || (params.room_id && String(r.id) === String(params.room_id));
       });
-
-      return () => subscription.remove();
-    }, [handleBack])
-  );
-
-  const selectedWallet = wallets.find((w) => String(w.id) === String(selectedWalletId));
-  const selectedRoomPrice = Number(selectedRoom?.price || 0);
-  const amountNumber = Number(form.amount || 0);
-  const suggestedAmounts = Array.from(new Set([
-    selectedRoomPrice,
-    Math.round(selectedRoomPrice / 2),
-    amountNumber,
-  ].filter((value) => value > 0)));
-
-  const setAmountDigits = (value: string) => {
-    setForm((prev) => ({ ...prev, amount: value.replace(/\D/g, '') }));
-  };
-
-  const setPhoneDigits = (value: string) => {
-    setForm((prev) => ({ ...prev, tenantPhone: value.replace(/\D/g, '').slice(0, 10) }));
-  };
-
-  const formatDate = (date: Date): string => {
-    const y = date.getFullYear();
-    const m = String(date.getMonth() + 1).padStart(2, '0');
-    const d = String(date.getDate()).padStart(2, '0');
-    return `${y}-${m}-${d}`;
-  };
+      setRooms(vacant);
+      setHouses(houseList);
+      setWallets(walletList);
+      if (walletList.length > 0) {
+        setWalletId((prev) => prev || walletList[0].id);
+      }
+      const matched = params.room_id
+        ? vacant.find((r) => String(r.id) === String(params.room_id))
+        : vacant[0];
+      if (matched) {
+        setSelectedRoomId(matched.id);
+        const roomPrice = Math.round(Number(matched.price || 0));
+        if (roomPrice > 0) {
+          setTargetAmountText(formatCurrencyInput(roomPrice));
+        }
+      }
+    } catch (err: any) {
+      setLoadError(err?.message || 'Không thể tải danh sách phòng trống và ví.');
+    } finally {
+      setLoading(false);
+    }
+  }, [params.room_id]);
 
   useEffect(() => {
-    async function init() {
-      try {
-        setLoading(true);
-        setLoadError('');
-        const [roomsList, walletsList] = await Promise.all([
-          loadRentalRooms(facility_id),
-          loadWallets(),
-        ]);
+    loadData();
+  }, [loadData]);
 
-        // Filter vacant rooms or room already selected
-        const vacantRooms = roomsList.filter((r) => r.status === 'vacant' || String(r.id) === String(room_id));
-        setRooms(vacantRooms);
+  const houseNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const h of houses) {
+      map.set(String(h.id), h.name);
+    }
+    return map;
+  }, [houses]);
 
-        if (room_id) {
-          const preselected = vacantRooms.find((r) => String(r.id) === String(room_id));
-          if (preselected) {
-            setSelectedRoom(preselected);
-            // Default cọc amount is usually half or full room price
-            setForm((prev) => ({ ...prev, amount: String(preselected.price ? Math.round(preselected.price / 2) : '') }));
-          }
-        }
+  const selectedRoom = useMemo(
+    () => rooms.find((r) => String(r.id) === String(selectedRoomId)) || null,
+    [rooms, selectedRoomId],
+  );
 
-        setWallets(walletsList);
-        if (walletsList.length > 0) {
-          setSelectedWalletId(walletsList[0].id);
-        }
-
-        // Set default deposit date as today
-        setForm((prev) => ({ ...prev, depositDate: formatDate(new Date()) }));
-      } catch (e: any) {
-        setLoadError(e?.message || 'Không tải được danh mục phòng và ví nhận tiền.');
-      } finally {
-        setLoading(false);
+  const handleSelectRoom = (room: RentalRoom) => {
+    setSelectedRoomId(room.id);
+    setErrors((prev) => ({ ...prev, room: '' }));
+    const roomPrice = Math.round(Number(room.price || 0));
+    if (roomPrice > 0) {
+      setTargetAmountText(formatCurrencyInput(roomPrice));
+      if (depositMode === 'full') {
+        setAmountText(formatCurrencyInput(roomPrice));
       }
     }
-    init();
-  }, [room_id, facility_id, retryKey]);
+  };
+
+  const handleModeChange = (mode: DepositMode) => {
+    setDepositMode(mode);
+    const roomPrice = Math.round(Number(selectedRoom?.price || 0));
+    const currentTarget = parseCurrencyVnd(targetAmountText) || roomPrice;
+    if (mode === 'full') {
+      if (currentTarget > 0) {
+        setAmountText(formatCurrencyInput(currentTarget));
+        setTargetAmountText(formatCurrencyInput(currentTarget));
+      }
+    } else {
+      if (currentTarget > 0) {
+        setTargetAmountText(formatCurrencyInput(currentTarget));
+      }
+      const curAmt = parseCurrencyVnd(amountText);
+      if (curAmt <= 0 || curAmt === currentTarget) {
+        setAmountText(formatCurrencyInput(Math.min(500000, currentTarget || 500000)));
+      }
+    }
+  };
+
+  const parsedAmount = parseCurrencyVnd(amountText);
+  const parsedTarget =
+    depositMode === 'full'
+      ? parsedAmount
+      : Math.max(parsedAmount, parseCurrencyVnd(targetAmountText));
+  const remainingAfterInitial = Math.max(0, parsedTarget - parsedAmount);
 
   const handleSubmit = async () => {
-    if (!selectedRoom) {
-      showError('Vui lòng chọn phòng để cọc.', 'Thiếu thông tin');
+    const nextErrors: Record<string, string> = {};
+    if (!selectedRoomId) nextErrors.room = 'Vui lòng chọn phòng trống cần giữ chỗ.';
+    if (!tenantName.trim()) nextErrors.tenantName = 'Vui lòng nhập họ tên khách đặt cọc.';
+    const cleanPhone = onlyDigits(tenantPhone).replace(/^84(?=\d{9}$)/, '0');
+    if (cleanPhone && !/^0\d{9}$/.test(cleanPhone)) {
+      nextErrors.tenantPhone = 'Số điện thoại Việt Nam gồm 10 chữ số bắt đầu bằng 0.';
+    }
+    if (parsedAmount <= 0) {
+      nextErrors.amount = 'Số tiền cọc phải lớn hơn 0 ₫.';
+    }
+    if (depositMode === 'partial' && parsedTarget < parsedAmount) {
+      nextErrors.targetAmount = 'Mục tiêu cọc đầy đủ phải lớn hơn hoặc bằng tiền giữ chỗ.';
+    }
+    if (collectNow && !walletId) {
+      nextErrors.wallet = 'Vui lòng chọn ví ghi nhận tiền cọc.';
+    }
+    const rawHoldUntil = holdUntil.trim();
+    const normalizedHoldUntil = rawHoldUntil ? parseFlexibleDateToIso(rawHoldUntil) : undefined;
+    if (rawHoldUntil && !normalizedHoldUntil) {
+      nextErrors.holdUntil = 'Ngày giữ phòng chưa hợp lệ (VD: 30/12/2026).';
+    }
+    setErrors(nextErrors);
+    if (Object.keys(nextErrors).length > 0) {
+      const firstErr = Object.values(nextErrors).find(Boolean) || 'Vui lòng kiểm tra lại thông tin phiếu cọc.';
+      showError(firstErr, 'Thiếu thông tin');
+      scrollRef.current?.scrollTo({ y: 0, animated: true });
       return;
     }
 
-    if (!form.tenantName.trim()) {
-      showError('Họ tên khách cọc không được để trống.', 'Thiếu thông tin');
-      return;
-    }
-
-    if (form.tenantPhone && form.tenantPhone.replace(/\D/g, '').length !== 10) {
-      showError('Số điện thoại khách cọc phải có đúng 10 chữ số.', 'Thông tin không hợp lệ');
-      return;
-    }
-
-    if (!form.amount || Number(form.amount) <= 0) {
-      showError('Số tiền cọc giữ phòng phải lớn hơn 0.', 'Thông tin không hợp lệ');
-      return;
-    }
-
-    if (!form.depositDate) {
-      showError('Vui lòng chọn ngày nhận tiền cọc.', 'Thiếu thông tin');
-      return;
-    }
-
+    setSubmitting(true);
     try {
-      setSubmitting(true);
-      showToast('Đang tạo phiếu đặt cọc giữ phòng…', 'info', 'Đang xử lý');
-
-      await createDeposit({
-        roomId: selectedRoom.id,
-        tenantName: form.tenantName.trim(),
-        tenantPhone: form.tenantPhone.trim() || undefined,
-        amount: Number(form.amount),
-        depositDate: form.depositDate,
-        note: form.note.trim() || undefined,
-        walletId: selectedWalletId || undefined,
+      const created = await createDeposit({
+        roomId: selectedRoomId,
+        tenantName: tenantName.trim(),
+        tenantPhone: cleanPhone || undefined,
+        depositMode,
+        amount: parsedAmount,
+        targetAmount: parsedTarget,
+        holdUntil: normalizedHoldUntil || undefined,
+        depositDate: new Date().toISOString().slice(0, 10),
+        collectNow,
+        createQr: !collectNow,
+        paymentMethod: collectNow ? paymentMethod : 'bank_transfer',
+        walletId: walletId || undefined,
+        note: note.trim() || undefined,
       });
 
-      showSuccess('Phiếu cọc đã được ghi nhận và phòng chuyển sang trạng thái giữ chỗ.', 'Đã nhận cọc giữ phòng');
-      router.replace('/deposit' as any);
-    } catch (e: any) {
-      showError(e?.message || 'Không thể tạo phiếu cọc giữ phòng.', 'Tạo phiếu cọc chưa thành công');
+      useFacilityStore.getState().clearCache();
+      showSuccess(
+        collectNow
+          ? 'Đã ghi nhận tiền cọc vào sổ quỹ.'
+          : 'Đã tạo phiếu cọc VietQR — gửi ngay cho khách quét mã!',
+      );
+      if (created?.id) {
+        router.replace(`/deposit/${created.id}` as any);
+      } else {
+        router.replace('/deposit' as any);
+      }
+    } catch (err: any) {
+      showError(err?.message || 'Không tạo được phiếu cọc.');
     } finally {
       setSubmitting(false);
     }
@@ -187,280 +247,617 @@ export default function NewDepositScreen() {
 
   if (loading) {
     return (
-      <View style={styles.loadingContainer} accessibilityLabel="Đang chuẩn bị phiếu cọc giữ phòng">
-        <CardSkeleton />
-        <CardSkeleton />
-        <CardSkeleton />
-      </View>
+      <>
+        <Stack.Screen options={{ headerShown: true, title: 'Tạo phiếu cọc QR' }} />
+        <View style={styles.loadingWrap}>
+          <CardSkeleton />
+          <CardSkeleton />
+        </View>
+      </>
     );
   }
 
-
   if (loadError) {
     return (
-      <SafeAreaView style={styles.safe}>
-        <Stack.Screen options={{ headerShown: true, title: 'Nhận cọc giữ phòng' }} />
-        <DataErrorState
-          title="Chưa thể chuẩn bị phiếu cọc"
-          message={loadError}
-          onRetry={() => setRetryKey((value) => value + 1)}
-        />
-      </SafeAreaView>
+      <>
+        <Stack.Screen options={{ headerShown: true, title: 'Tạo phiếu cọc QR' }} />
+        <DataErrorState title="Chưa tải được dữ liệu" message={loadError} onRetry={loadData} />
+      </>
     );
   }
 
   return (
-    <SafeAreaView style={styles.safe}>
-      <Stack.Screen
-        options={{
-          headerShown: true,
-          title: 'Nhận cọc giữ phòng',
-          headerBackTitle: 'Quay lại',
-          headerTitleStyle: { fontFamily: Typography.fontFamily.bold },
-          headerLeft: () => (
-            <TouchableOpacity onPress={handleBack} hitSlop={12} style={styles.headerBackButton}>
-              <Ionicons name="chevron-back" size={24} color={Colors.textPrimary} />
-            </TouchableOpacity>
-          ),
-        }}
-      />
-
-      <KeyboardAvoidingView style={styles.container} behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={88}>
+    <>
+      <Stack.Screen options={{ headerShown: true, title: 'Tạo phiếu cọc QR' }} />
+      <KeyboardAvoidingView
+        style={styles.flex}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
         <ScrollView
-          style={styles.container}
-          contentContainerStyle={styles.scroll}
+          ref={scrollRef}
+          style={[styles.container, { backgroundColor: colors.background }]}
+          contentContainerStyle={styles.content}
           keyboardShouldPersistTaps="handled"
-          showsVerticalScrollIndicator={false}
         >
-          <View style={styles.introRow}>
-            <View style={styles.introIcon}>
-              <Ionicons name="bookmark-outline" size={22} color={Colors.primary} />
-            </View>
-            <Text style={styles.introText}>Phòng sẽ chuyển sang trạng thái đã giữ ngay sau khi ghi nhận.</Text>
-          </View>
+          {/* 1. Room Selection */}
+          <Card style={styles.sectionCard}>
+            <Text style={styles.sectionTitle}>1. Chọn phòng trống</Text>
+            {rooms.length === 0 ? (
+              <View style={styles.emptyRoomsBox}>
+                <AppIcon name="bed-outline" size={22} color={colors.textMuted} />
+                <Text style={styles.emptyRoomsText}>
+                  Hiện không có phòng trống nào để nhận cọc giữ chỗ.
+                </Text>
+              </View>
+            ) : (
+              <View style={styles.roomGrid}>
+                {rooms.map((room) => {
+                  const active = String(room.id) === String(selectedRoomId);
+                  const houseLabel = room.boarding_house_id
+                    ? houseNameById.get(String(room.boarding_house_id))
+                    : undefined;
+                  return (
+                    <Pressable
+                      key={room.id}
+                      onPress={() => handleSelectRoom(room)}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: active }}
+                      style={[styles.roomTile, active && styles.roomTileActive]}
+                    >
+                      <Text style={[styles.roomName, active && styles.roomNameActive]} numberOfLines={1}>
+                        {room.name}
+                      </Text>
+                      {houseLabel ? (
+                        <Text style={[styles.modeHint, { marginTop: 1 }]} numberOfLines={1}>
+                          {houseLabel}
+                        </Text>
+                      ) : null}
+                      <Text style={[styles.roomPrice, active && styles.roomPriceActive]}>
+                        {formatMoney(room.price)}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            )}
+            {errors.room ? <Text style={styles.errorText}>{errors.room}</Text> : null}
+          </Card>
 
-          <View style={styles.section}>
-            <Text style={styles.sectionHeader}>Chọn phòng</Text>
-          {rooms.length === 0 ? (
-            <View style={styles.emptyRoom}>
-              <Ionicons name="home-outline" size={22} color={Colors.textMuted} />
-              <Text style={styles.emptyText}>Không còn phòng trống để nhận cọc.</Text>
-            </View>
-          ) : (
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.roomRow}>
-              {rooms.map((r) => {
-                const isSelected = selectedRoom?.id === r.id;
-                return (
-                  <TouchableOpacity
-                    key={r.id}
-                    style={[styles.roomOption, isSelected && styles.roomOptionActive]}
-                    onPress={() => {
-                      setSelectedRoom(r);
-                      setForm((prev) => ({ ...prev, amount: String(r.price ? Math.round(r.price / 2) : '') }));
-                    }}
-                    accessibilityRole="radio"
-                    accessibilityState={{ selected: isSelected }}
+          {/* 2. Deposit Mode: Partial vs Full */}
+          <Card style={styles.sectionCard}>
+            <Text style={styles.sectionTitle}>2. Hình thức cọc</Text>
+            <View style={styles.modeRow}>
+              <Pressable
+                onPress={() => handleModeChange('partial')}
+                style={[styles.modeTile, depositMode === 'partial' && styles.modeTileActive]}
+                accessibilityRole="button"
+                accessibilityState={{ selected: depositMode === 'partial' }}
+              >
+                <View style={styles.modeHeader}>
+                  <AppIcon                    name="bookmark-outline"
+                    size={18}
+                    color={depositMode === 'partial' ? colors.primary : colors.textSecondary}
+                  />
+                  <Text
+                    style={[
+                      styles.modeTitle,
+                      depositMode === 'partial' && styles.modeTitleActive,
+                    ]}
                   >
-                    <View style={styles.roomOptionTop}>
-                      <Text style={[styles.roomName, isSelected && styles.roomNameActive]} numberOfLines={1}>{r.name}</Text>
-                      {isSelected ? <Ionicons name="checkmark-circle" size={19} color={Colors.primary} /> : null}
-                    </View>
-                    <Text style={styles.roomPrice} numberOfLines={1}>{formatMoney(r.price)}/tháng</Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </ScrollView>
-          )}
-          </View>
-
-          <View style={styles.divider} />
-          <View style={styles.section}>
-            <Text style={styles.sectionHeader}>Thông tin khách</Text>
-          <Input
-            label="Họ tên khách"
-            placeholder="Ví dụ: Nguyễn Văn A"
-            required
-            value={form.tenantName}
-            onChangeText={(v) => setForm({ ...form, tenantName: v })}
-            leftIcon={<Ionicons name="person-outline" size={19} color={Colors.textSecondary} />}
-            autoCapitalize="words"
-            returnKeyType="next"
-          />
-          <Input
-            label="Số điện thoại"
-            placeholder="Nhập số điện thoại"
-            keyboardType="phone-pad"
-            maxLength={10}
-            value={form.tenantPhone}
-            onChangeText={setPhoneDigits}
-            leftIcon={<Ionicons name="call-outline" size={19} color={Colors.textSecondary} />}
-            hint="Không bắt buộc · dùng để tìm lại khi lập hợp đồng"
-          />
-          </View>
-
-          <View style={styles.divider} />
-          <View style={styles.section}>
-            <Text style={styles.sectionHeader}>Khoản cọc</Text>
-            <Text style={styles.amountLabel}>Số tiền nhận</Text>
-            <View style={styles.amountField}>
-              <Text style={styles.amountCurrency}>₫</Text>
-              <Input
-                keyboardType="number-pad"
-                required
-                value={form.amount ? Number(form.amount).toLocaleString('vi-VN') : ''}
-                onChangeText={setAmountDigits}
-                placeholder="0"
-                containerStyle={styles.amountInputContainer}
-              />
-            </View>
-          {suggestedAmounts.length > 0 && (
-            <View style={styles.quickAmountRow}>
-              {suggestedAmounts.map((value) => (
-                <TouchableOpacity
-                  key={value}
-                  style={[styles.quickAmount, amountNumber === value && styles.quickAmountActive]}
-                  onPress={() => setAmountDigits(String(value))}
-                >
-                  <Text style={[styles.quickAmountText, amountNumber === value && styles.quickAmountTextActive]}>
-                    {value === selectedRoomPrice ? '1 tháng · ' : value === Math.round(selectedRoomPrice / 2) ? '1/2 tháng · ' : ''}{formatMoney(value)}
+                    Cọc giữ chỗ
                   </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-          )}
-          <Input
-            label="Ngày nhận cọc"
-            placeholder="YYYY-MM-DD"
-            required
-            value={form.depositDate}
-            onChangeText={(v) => setForm({ ...form, depositDate: v })}
-            leftIcon={<Ionicons name="calendar-outline" size={19} color={Colors.textSecondary} />}
-            rightIcon={
-              <TouchableOpacity onPress={() => setForm((prev) => ({ ...prev, depositDate: formatDate(new Date()) }))} hitSlop={10}>
-                <Text style={styles.todayAction}>Hôm nay</Text>
-              </TouchableOpacity>
-            }
-          />
-          </View>
+                </View>
+                <Text style={styles.modeHint}>
+                  Thu trước 500k–1tr giữ phòng, vào ở thu nốt phần còn thiếu.
+                </Text>
+              </Pressable>
 
-          <View style={styles.divider} />
-          <View style={styles.section}>
-            <Text style={styles.sectionHeader}>Ghi vào ví</Text>
-          {wallets.length === 0 ? (
-            <View style={styles.noticeBox}>
-              <Ionicons name="wallet-outline" size={18} color={Colors.warning} />
-              <Text style={styles.noticeText}>Chưa có ví. Phiếu cọc vẫn được tạo, nhưng chưa ghi vào sổ quỹ.</Text>
-            </View>
-          ) : (
-            <View style={styles.walletList}>
-              {wallets.map((w) => {
-                const isSelected = selectedWalletId === w.id;
-                return (
-                  <TouchableOpacity
-                    key={w.id}
-                    style={[styles.walletRow, isSelected && styles.walletRowActive]}
-                    onPress={() => setSelectedWalletId(w.id)}
-                    accessibilityRole="radio"
-                    accessibilityState={{ selected: isSelected }}
+              <Pressable
+                onPress={() => handleModeChange('full')}
+                style={[styles.modeTile, depositMode === 'full' && styles.modeTileActive]}
+                accessibilityRole="button"
+                accessibilityState={{ selected: depositMode === 'full' }}
+              >
+                <View style={styles.modeHeader}>
+                  <AppIcon                    name="shield-checkmark-outline"
+                    size={18}
+                    color={depositMode === 'full' ? colors.primary : colors.textSecondary}
+                  />
+                  <Text
+                    style={[styles.modeTitle, depositMode === 'full' && styles.modeTitleActive]}
                   >
-                    <View style={[styles.walletIcon, isSelected && styles.walletIconActive]}>
-                      <Ionicons name="wallet-outline" size={19} color={isSelected ? Colors.primary : Colors.textSecondary} />
-                    </View>
-                    <View style={styles.walletCopy}>
-                      <Text style={styles.walletName} numberOfLines={1}>{w.name}</Text>
-                      <Text style={styles.walletBalance} numberOfLines={1}>Số dư {formatMoney(w.balance)}</Text>
-                    </View>
-                    <Ionicons name={isSelected ? 'radio-button-on' : 'radio-button-off'} size={21} color={isSelected ? Colors.primary : Colors.textMuted} />
-                  </TouchableOpacity>
+                    Cọc đầy đủ
+                  </Text>
+                </View>
+                <Text style={styles.modeHint}>
+                  Thu trọn tiền cọc 1 lần theo mức cọc hợp đồng.
+                </Text>
+              </Pressable>
+            </View>
+
+            <Input
+              label={depositMode === 'partial' ? 'Số tiền cọc giữ chỗ đợt này (₫)' : 'Số tiền cọc đầy đủ (₫)'}
+              required
+              keyboardType="numeric"
+              value={amountText}
+              onChangeText={(v) => {
+                setAmountText(formatCurrencyInput(v));
+                setErrors((prev) => ({ ...prev, amount: '' }));
+              }}
+              placeholder="Ví dụ: 500.000"
+              error={errors.amount}
+              inputStyle={styles.moneyInput}
+            />
+
+            {depositMode === 'partial' ? (
+              <View style={styles.quickAmountsRow}>
+                {QUICK_PARTIAL_AMOUNTS.map((item) => (
+                  <Pressable
+                    key={item.value}
+                    onPress={() => setAmountText(formatCurrencyInput(item.value))}
+                    accessibilityRole="button"
+                    style={[
+                      styles.quickChip,
+                      parsedAmount === item.value && styles.quickChipActive,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.quickChipText,
+                        parsedAmount === item.value && styles.quickChipTextActive,
+                      ]}
+                    >
+                      {item.label}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            ) : null}
+
+            {depositMode === 'partial' ? (
+              <Input
+                label="Mục tiêu tiền cọc đầy đủ khi vào ở (₫)"
+                keyboardType="numeric"
+                value={targetAmountText}
+                onChangeText={(v) => {
+                  setTargetAmountText(formatCurrencyInput(v));
+                  setErrors((prev) => ({ ...prev, targetAmount: '' }));
+                }}
+                placeholder="Mặc định 1 tháng tiền phòng"
+                hint={
+                  remainingAfterInitial > 0
+                    ? `Khi khách vào ở sẽ thu thêm ${formatMoney(remainingAfterInitial)} để đủ cọc hợp đồng.`
+                    : 'Đủ mức cọc mục tiêu ngay từ đợt này.'
+                }
+                error={errors.targetAmount}
+                inputStyle={styles.moneyInput}
+              />
+            ) : null}
+
+            <Input
+              label="Giữ phòng đến ngày"
+              value={holdUntil}
+              onChangeText={(v) => {
+                setHoldUntil(v);
+                setErrors((prev) => ({ ...prev, holdUntil: '' }));
+              }}
+              placeholder="DD/MM/YYYY (VD: 31/12/2026)"
+              hint="Chọn nhanh bên dưới hoặc nhập DD/MM/YYYY."
+              error={errors.holdUntil}
+            />
+            <View style={[styles.quickAmountsRow, { marginTop: -4 }]}>
+              {QUICK_HOLD_DAYS.map((opt) => {
+                const targetDate = isoToDisplayVN(defaultHoldUntil(opt.days));
+                const active = holdUntil === targetDate;
+                return (
+                  <Pressable
+                    key={opt.days}
+                    onPress={() => {
+                      setHoldUntil(targetDate);
+                      setErrors((prev) => ({ ...prev, holdUntil: '' }));
+                    }}
+                    accessibilityRole="button"
+                    style={[styles.quickChip, active && styles.quickChipActive]}
+                  >
+                    <Text style={[styles.quickChipText, active && styles.quickChipTextActive]}>
+                      {opt.label}
+                    </Text>
+                  </Pressable>
                 );
               })}
             </View>
-          )}
-          </View>
+          </Card>
 
-          <View style={styles.divider} />
-          <View style={styles.section}>
-            <Text style={styles.sectionHeader}>Ghi chú</Text>
-          <Input
-            placeholder="Ví dụ: Khách dự kiến vào ở ngày 25/07"
-            value={form.note}
-            onChangeText={(v) => setForm({ ...form, note: v })}
-            multiline
-            numberOfLines={3}
-          />
-          </View>
+          {/* 3. Tenant Info */}
+          <Card style={styles.sectionCard}>
+            <Text style={styles.sectionTitle}>3. Thông tin khách đặt cọc</Text>
+            <Input
+              label="Họ và tên khách"
+              required
+              value={tenantName}
+              onChangeText={(v) => {
+                setTenantName(v);
+                setErrors((prev) => ({ ...prev, tenantName: '' }));
+              }}
+              placeholder="Nguyễn Văn A"
+              error={errors.tenantName}
+            />
+            <Input
+              label="Số điện thoại Zalo (tùy chọn)"
+              keyboardType="phone-pad"
+              value={tenantPhone}
+              onChangeText={(v) => {
+                setTenantPhone(v);
+                setErrors((prev) => ({ ...prev, tenantPhone: '' }));
+              }}
+              placeholder="0901234567"
+              hint="Dùng để gửi phiếu cọc VietQR qua Zalo hoặc gọi nhanh."
+              error={errors.tenantPhone}
+            />
+            <Input
+              label="Ghi chú (tùy chọn)"
+              value={note}
+              onChangeText={setNote}
+              placeholder="Ví dụ: Hẹn dọn vào ngày 1 tây, bỏ cọc không hoàn lại..."
+              multiline
+            />
+          </Card>
+
+          {/* 4. Collection Mode (VietQR vs Immediate) */}
+          <Card style={styles.sectionCard}>
+            <Text style={styles.sectionTitle}>4. Cách thu tiền cọc</Text>
+            <View style={styles.modeRow}>
+              <Pressable
+                onPress={() => setCollectNow(false)}
+                style={[styles.modeTile, !collectNow && styles.modeTileActive]}
+                accessibilityRole="button"
+                accessibilityState={{ selected: !collectNow }}
+              >
+                <View style={styles.modeHeader}>
+                  <AppIcon                    name="qr-code-outline"
+                    size={18}
+                    color={!collectNow ? colors.primary : colors.textSecondary}
+                  />
+                  <Text style={[styles.modeTitle, !collectNow && styles.modeTitleActive]}>
+                    Gửi VietQR (chưa thu)
+                  </Text>
+                </View>
+                <Text style={styles.modeHint}>
+                  Tạo mã QR chuẩn có nội dung TCDEP... để SePay tự đối soát.
+                </Text>
+              </Pressable>
+
+              <Pressable
+                onPress={() => setCollectNow(true)}
+                style={[styles.modeTile, collectNow && styles.modeTileActive]}
+                accessibilityRole="button"
+                accessibilityState={{ selected: collectNow }}
+              >
+                <View style={styles.modeHeader}>
+                  <AppIcon                    name="cash-outline"
+                    size={18}
+                    color={collectNow ? colors.primary : colors.textSecondary}
+                  />
+                  <Text style={[styles.modeTitle, collectNow && styles.modeTitleActive]}>
+                    Đã thu ngay
+                  </Text>
+                </View>
+                <Text style={styles.modeHint}>
+                  Khách đã đưa tiền mặt hoặc chuyển khoản trực tiếp.
+                </Text>
+              </Pressable>
+            </View>
+
+            {collectNow ? (
+              <View style={styles.methodRow}>
+                {(['bank_transfer', 'cash'] as const).map((m) => (
+                  <Pressable
+                    key={m}
+                    onPress={() => setPaymentMethod(m)}
+                    style={[styles.methodChip, paymentMethod === m && styles.methodChipActive]}
+                  >
+                    <Text
+                      style={[
+                        styles.methodChipText,
+                        paymentMethod === m && styles.methodChipTextActive,
+                      ]}
+                    >
+                      {m === 'bank_transfer' ? 'Chuyển khoản' : 'Tiền mặt'}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            ) : null}
+
+            {wallets.length > 0 ? (
+              <View style={styles.walletSection}>
+                <Text style={styles.fieldLabel}>
+                  {collectNow ? 'Ví ghi nhận tiền cọc *' : 'Ví nhận khi tự đối soát SePay'}
+                </Text>
+                <View style={styles.walletRow}>
+                  {wallets.map((w) => {
+                    const active = String(w.id) === String(walletId);
+                    return (
+                      <Pressable
+                        key={w.id}
+                        onPress={() => {
+                          setWalletId(w.id);
+                          setErrors((prev) => ({ ...prev, wallet: '' }));
+                        }}
+                        style={[styles.walletChip, active && styles.walletChipActive]}
+                      >
+                        <Text
+                          style={[styles.walletChipText, active && styles.walletChipTextActive]}
+                          numberOfLines={1}
+                        >
+                          {w.name}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+                {errors.wallet ? <Text style={styles.errorText}>{errors.wallet}</Text> : null}
+              </View>
+            ) : null}
+          </Card>
+
+          {/* Summary & CTA */}
+          <Card style={styles.summaryCard}>
+            <View style={styles.summaryRow}>
+              <Text style={styles.summaryLabel}>Thu đợt này</Text>
+              <Text style={styles.summaryValue}>{formatMoney(parsedAmount)}</Text>
+            </View>
+            {depositMode === 'partial' && parsedTarget > parsedAmount ? (
+              <View style={styles.summaryRow}>
+                <Text style={styles.summarySubLabel}>Thu thêm khi vào ở</Text>
+                <Text style={styles.summarySubValue}>{formatMoney(remainingAfterInitial)}</Text>
+              </View>
+            ) : null}
+            <Button
+              title={collectNow ? 'Ghi nhận cọc & Mở phiếu' : 'Tạo phiếu cọc VietQR'}
+              variant="primary"
+              size="lg"
+              fullWidth
+              loading={submitting}
+              disabled={rooms.length === 0}
+              onPress={handleSubmit}
+              icon={
+                <AppIcon                  name={collectNow ? 'checkmark-circle-outline' : 'qr-code-outline'}
+                  size={20}
+                  color={colors.textWhite}
+                />
+              }
+              style={styles.submitBtn}
+            />
+          </Card>
         </ScrollView>
-
-        <View style={styles.footer}>
-          <View style={styles.footerSummary}>
-            <Text style={styles.footerLabel}>{selectedRoom?.name || 'Chưa chọn phòng'}</Text>
-            <Text style={styles.footerAmount} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72}>
-              {amountNumber > 0 ? formatMoney(amountNumber) : '0 ₫'}
-            </Text>
-            <Text style={styles.footerMeta} numberOfLines={1}>Nhận vào {selectedWallet?.name || 'không ghi sổ quỹ'}</Text>
-          </View>
-          <Button
-            title="Xác nhận giữ phòng"
-            variant="primary"
-            size="lg"
-            loading={submitting}
-            onPress={handleSubmit}
-            disabled={submitting || rooms.length === 0}
-            style={styles.submitBtn}
-            icon={<Ionicons name="checkmark" size={19} color="#fff" />}
-          />
-        </View>
       </KeyboardAvoidingView>
-
-    </SafeAreaView>
+    </>
   );
 }
 
-const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: Colors.background },
-  headerBackButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
-  container: { flex: 1 },
-  scroll: { paddingHorizontal: 20, paddingTop: 16, paddingBottom: 24 },
-  loadingContainer: { flex: 1, padding: 16, gap: 14, backgroundColor: Colors.background },
-  introRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 24 },
-  introIcon: { width: 42, height: 42, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: Colors.primaryLight },
-  introText: { flex: 1, fontSize: 13, lineHeight: 19, fontFamily: Typography.fontFamily.medium, color: Colors.textSecondary },
-  section: { paddingVertical: 2 },
-  divider: { height: 1, backgroundColor: '#E2E8F0', marginVertical: 22 },
-  sectionHeader: { fontSize: 17, lineHeight: 22, fontFamily: Typography.fontFamily.bold, color: Colors.textPrimary, marginBottom: 14, letterSpacing: -0.25 },
-  emptyRoom: { minHeight: 72, alignItems: 'center', justifyContent: 'center', gap: 8, borderRadius: 12, backgroundColor: Colors.surface },
-  emptyText: { fontSize: 13, fontFamily: Typography.fontFamily.medium, color: Colors.textSecondary },
-  roomRow: { gap: 10, paddingRight: 20 },
-  roomOption: { width: 148, minHeight: 78, padding: 12, borderRadius: 12, backgroundColor: Colors.surface, borderWidth: 1, borderColor: '#E2E8F0' },
-  roomOptionActive: { backgroundColor: Colors.primaryLight, borderColor: Colors.primary },
-  roomOptionTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-  roomName: { flex: 1, fontSize: 14, fontFamily: Typography.fontFamily.bold, color: Colors.textPrimary },
-  roomNameActive: { color: Colors.primaryDark },
-  roomPrice: { marginTop: 8, fontSize: 12, fontFamily: Typography.fontFamily.medium, color: Colors.textSecondary },
-  amountLabel: { fontSize: 13, fontFamily: Typography.fontFamily.medium, color: Colors.textSecondary, marginBottom: 6 },
-  amountField: { flexDirection: 'row', alignItems: 'center', minHeight: 62, borderBottomWidth: 1, borderBottomColor: '#CBD5E1' },
-  amountCurrency: { fontSize: 24, fontFamily: Typography.fontFamily.bold, color: Colors.textSecondary, marginRight: 8 },
-  amountInputContainer: { flex: 1, marginBottom: 0 },
-  quickAmountRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12, marginBottom: 20 },
-  quickAmount: { minHeight: 38, justifyContent: 'center', paddingHorizontal: 12, borderRadius: 10, backgroundColor: Colors.surface, borderWidth: 1, borderColor: '#E2E8F0' },
-  quickAmountActive: { backgroundColor: Colors.primaryLight, borderColor: Colors.primary },
-  quickAmountText: { fontSize: 12, fontFamily: Typography.fontFamily.bold, color: Colors.textSecondary },
-  quickAmountTextActive: { color: Colors.primary },
-  todayAction: { fontSize: 12, fontFamily: Typography.fontFamily.bold, color: Colors.primary },
-  noticeBox: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 12, borderRadius: 12, backgroundColor: Colors.warningLight },
-  noticeText: { flex: 1, fontSize: 12, lineHeight: 17, fontFamily: Typography.fontFamily.medium, color: Colors.textSecondary },
-  walletList: { borderRadius: 12, overflow: 'hidden', backgroundColor: Colors.surface },
-  walletRow: { minHeight: 64, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, gap: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#E2E8F0' },
-  walletRowActive: { backgroundColor: Colors.primaryLight },
-  walletIcon: { width: 38, height: 38, borderRadius: 11, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F1F5F9' },
-  walletIconActive: { backgroundColor: 'rgba(0, 113, 227, 0.10)' },
-  walletCopy: { flex: 1, minWidth: 0 },
-  walletName: { fontSize: 14, fontFamily: Typography.fontFamily.semibold, color: Colors.textPrimary },
-  walletBalance: { marginTop: 3, fontSize: 12, fontFamily: Typography.fontFamily.regular, color: Colors.textSecondary },
-  footer: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 20, paddingTop: 12, paddingBottom: Platform.OS === 'ios' ? 8 : 14, backgroundColor: Colors.surface, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#CBD5E1' },
-  footerSummary: { flex: 1, minWidth: 0 },
-  footerLabel: { fontSize: 11, fontFamily: Typography.fontFamily.medium, color: Colors.textSecondary },
-  footerAmount: { marginTop: 1, fontSize: 20, lineHeight: 24, fontFamily: Typography.fontFamily.extrabold, color: Colors.textPrimary, letterSpacing: -0.45 },
-  footerMeta: { marginTop: 1, fontSize: 10, fontFamily: Typography.fontFamily.regular, color: Colors.textSecondary },
-  submitBtn: { minWidth: 174, paddingHorizontal: 16 },
+const createStyles = (colors: ThemePalette) => StyleSheet.create({
+  flex: { flex: 1 },
+  container: { flex: 1, backgroundColor: colors.background },
+  content: { padding: 16, paddingBottom: 40, gap: 14 },
+  loadingWrap: { flex: 1, backgroundColor: colors.background, padding: 16, gap: 12 },
+  sectionCard: { gap: 12 },
+  sectionTitle: {
+    fontSize: 15,
+    fontFamily: Typography.fontFamily.semibold,
+    color: colors.textPrimary,
+    letterSpacing: -0.2,
+  },
+  emptyRoomsBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: colors.surfaceMuted,
+    padding: 14,
+    borderRadius: 12,
+  },
+  emptyRoomsText: {
+    flex: 1,
+    fontSize: 13,
+    fontFamily: Typography.fontFamily.regular,
+    color: colors.textSecondary,
+  },
+  roomGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  roomTile: {
+    minWidth: '30%',
+    flexGrow: 1,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.background,
+  },
+  roomTileActive: {
+    borderColor: colors.primary,
+    backgroundColor: colors.primarySoft,
+  },
+  roomName: {
+    fontSize: 14,
+    fontFamily: Typography.fontFamily.semibold,
+    color: colors.textPrimary,
+  },
+  roomNameActive: { color: colors.primaryDark },
+  roomPrice: {
+    marginTop: 2,
+    fontSize: 12,
+    fontFamily: Typography.fontFamily.medium,
+    color: colors.textMuted,
+    fontVariant: ['tabular-nums'],
+  },
+  roomPriceActive: { color: colors.primary },
+  modeRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  modeTile: {
+    flex: 1,
+    padding: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.background,
+    gap: 6,
+  },
+  modeTileActive: {
+    borderColor: colors.primary,
+    backgroundColor: colors.primarySoft,
+  },
+  modeHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  modeTitle: {
+    flex: 1,
+    fontSize: 13,
+    fontFamily: Typography.fontFamily.semibold,
+    color: colors.textPrimary,
+  },
+  modeTitleActive: { color: colors.primaryDark },
+  modeHint: {
+    fontSize: 11,
+    lineHeight: 16,
+    fontFamily: Typography.fontFamily.regular,
+    color: colors.textMuted,
+  },
+  moneyInput: {
+    fontFamily: Typography.fontFamily.semibold,
+    fontVariant: ['tabular-nums'],
+    fontSize: 16,
+  },
+  quickAmountsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: -6,
+    marginBottom: 4,
+  },
+  quickChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  quickChipActive: {
+    borderColor: colors.primary,
+    backgroundColor: colors.primarySoft,
+  },
+  quickChipText: {
+    fontSize: 12,
+    fontFamily: Typography.fontFamily.medium,
+    color: colors.textSecondary,
+    fontVariant: ['tabular-nums'],
+  },
+  quickChipTextActive: {
+    fontFamily: Typography.fontFamily.semibold,
+    color: colors.primaryDark,
+  },
+  methodRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  methodChip: {
+    flex: 1,
+    minHeight: 40,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  methodChipActive: {
+    borderColor: colors.primary,
+    backgroundColor: colors.primarySoft,
+  },
+  methodChipText: {
+    fontSize: 13,
+    fontFamily: Typography.fontFamily.medium,
+    color: colors.textSecondary,
+  },
+  methodChipTextActive: {
+    fontFamily: Typography.fontFamily.semibold,
+    color: colors.primaryDark,
+  },
+  walletSection: { gap: 8 },
+  fieldLabel: {
+    fontSize: 13,
+    fontFamily: Typography.fontFamily.medium,
+    color: colors.textSecondary,
+  },
+  walletRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  walletChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  walletChipActive: {
+    borderColor: colors.primary,
+    backgroundColor: colors.primarySoft,
+  },
+  walletChipText: {
+    fontSize: 13,
+    fontFamily: Typography.fontFamily.medium,
+    color: colors.textSecondary,
+  },
+  walletChipTextActive: {
+    fontFamily: Typography.fontFamily.semibold,
+    color: colors.primaryDark,
+  },
+  summaryCard: {
+    gap: 8,
+    backgroundColor: colors.surface,
+  },
+  summaryRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  summaryLabel: {
+    fontSize: 14,
+    fontFamily: Typography.fontFamily.medium,
+    color: colors.textSecondary,
+  },
+  summaryValue: {
+    fontSize: 20,
+    fontFamily: Typography.fontFamily.bold,
+    color: colors.textPrimary,
+    fontVariant: ['tabular-nums'],
+  },
+  summarySubLabel: {
+    fontSize: 13,
+    fontFamily: Typography.fontFamily.regular,
+    color: colors.textMuted,
+  },
+  summarySubValue: {
+    fontSize: 14,
+    fontFamily: Typography.fontFamily.semibold,
+    color: colors.warningDark,
+    fontVariant: ['tabular-nums'],
+  },
+  submitBtn: { marginTop: 8 },
+  errorText: {
+    fontSize: 12,
+    fontFamily: Typography.fontFamily.medium,
+    color: colors.danger,
+  },
 });

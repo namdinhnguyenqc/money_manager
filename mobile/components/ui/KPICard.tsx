@@ -3,9 +3,9 @@
  * Dashboard stat display card with icon, value, label, and optional trend.
  */
 
-import React from 'react';
+import React, { useMemo } from 'react';
 import { View, Text, StyleSheet, ViewStyle } from 'react-native';
-import Colors from '@/constants/Colors';
+import { useThemeColors, type ThemePalette } from '@/constants/Colors';
 import Typography from '@/constants/Typography';
 
 interface KPICardProps {
@@ -17,18 +17,21 @@ interface KPICardProps {
   style?: ViewStyle;
 }
 
-export default function KPICard({ label, value, icon, trend, color = Colors.primary, style }: KPICardProps) {
+export default function KPICard({ label, value, icon, trend, color, style }: KPICardProps) {
+  const colors = useThemeColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+  const accent = color || colors.primary;
   return (
     <View style={[styles.card, style]}>
       <View style={styles.header}>
         {icon && (
-          <View style={[styles.iconContainer, { backgroundColor: `${color}15` }]}>
+          <View style={[styles.iconContainer, { backgroundColor: `${accent}20` }]}>
             {icon}
           </View>
         )}
         {trend && (
-          <View style={[styles.trend, { backgroundColor: trend.positive ? Colors.successLight : Colors.dangerLight }]}>
-            <Text style={[styles.trendText, { color: trend.positive ? Colors.successDark : Colors.danger }]}>
+          <View style={[styles.trend, { backgroundColor: trend.positive ? colors.successLight : colors.dangerLight }]}>
+            <Text style={[styles.trendText, { color: trend.positive ? colors.successDark : colors.danger }]}>
               {trend.value}
             </Text>
           </View>
@@ -40,16 +43,13 @@ export default function KPICard({ label, value, icon, trend, color = Colors.prim
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: ThemePalette) => StyleSheet.create({
   card: {
-    backgroundColor: Colors.surface,
+    backgroundColor: colors.surface,
     borderRadius: 16,
     padding: 16,
-    shadowColor: Colors.shadowBento,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 1,
-    shadowRadius: 8,
-    elevation: 3,
+    borderWidth: 1,
+    borderColor: colors.border,
     flex: 1,
   },
   header: {
@@ -77,14 +77,15 @@ const styles = StyleSheet.create({
   value: {
     fontSize: 28,
     fontFamily: Typography.fontFamily.bold,
-    color: Colors.textPrimary,
+    color: colors.textPrimary,
     letterSpacing: -1,
     marginBottom: 2,
+    fontVariant: ['tabular-nums'],
   },
   label: {
     fontSize: 13,
     fontFamily: Typography.fontFamily.regular,
-    color: Colors.textMuted,
+    color: colors.textMuted,
     letterSpacing: -0.1,
   },
 });
