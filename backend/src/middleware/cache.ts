@@ -1,13 +1,11 @@
 import { createMiddleware } from "hono/factory";
 import type { AppEnv } from "../types.js";
-import { env } from "../config/env.js";
+import { isRedisEnabled, redisCommand } from "../lib/redis.js";
 
 type CacheEntry = { value: unknown; expiry: number; touchedAt: number };
 
 const memoryCache = new Map<string, CacheEntry>();
 const MAX_MEMORY_ENTRIES = 500;
-const REDIS_TIMEOUT_MS = 350;
-const redisEnabled = Boolean(env.UPSTASH_REDIS_REST_URL && env.UPSTASH_REDIS_REST_TOKEN);
 
 function requestCacheKey(path: string, search: string, userId: string) {
   return `trocare:cache:v2:${userId}:${path}${search}`;
@@ -22,31 +20,6 @@ function pruneMemoryCache(now = Date.now()) {
     .sort((a, b) => a[1].touchedAt - b[1].touchedAt)
     .slice(0, memoryCache.size - MAX_MEMORY_ENTRIES);
   for (const [key] of oldest) memoryCache.delete(key);
-}
-
-async function redisCommand<T>(command: Array<string | number>): Promise<T | null> {
-  if (!redisEnabled) return null;
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), REDIS_TIMEOUT_MS);
-  try {
-    const response = await fetch(env.UPSTASH_REDIS_REST_URL, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${env.UPSTASH_REDIS_REST_TOKEN}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(command),
-      signal: controller.signal,
-    });
-    if (!response.ok) return null;
-    const payload = await response.json() as { result?: T };
-    return payload.result ?? null;
-  } catch {
-    // Cache is an optimization. Redis outages must never take down the API.
-    return null;
-  } finally {
-    clearTimeout(timeout);
-  }
 }
 
 async function getCachedValue(key: string): Promise<{ value: unknown; source: "MEMORY" | "REDIS" } | null> {
@@ -121,7 +94,7 @@ export const invalidateCache = (pathPrefix: string, userId: string) => {
 
   // Writes are not delayed by distributed invalidation. SCAN is bounded and
   // performed in the background; short endpoint TTLs remain the safety net.
-  if (redisEnabled) void invalidateRedisPrefix(prefix);
+  if (isRedisEnabled()) void invalidateRedisPrefix(prefix);
 };
 
 async function invalidateRedisPrefix(prefix: string) {

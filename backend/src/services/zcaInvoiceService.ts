@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { supabaseAdmin } from "../lib/supabase.js";
 import { fetchWithTimeout } from "../lib/http.js";
+import { isRedisEnabled, redisGetJson, redisSetJson } from "../lib/redis.js";
 import { waitUntil } from "@vercel/functions";
 import { decryptToken, encryptToken } from "../utils/crypto.js";
 import {
@@ -611,6 +612,14 @@ const cloneBulkJob = (job: ZcaBulkInvoiceJob): ZcaBulkInvoiceJob => ({
   },
 });
 
+const BULK_JOB_REDIS_PREFIX = "trocare:zca:bulk:";
+const BULK_JOB_REDIS_TTL_SECONDS = 1800;
+
+const persistBulkJob = (job: ZcaBulkInvoiceJob) => {
+  if (!isRedisEnabled()) return;
+  void redisSetJson(`${BULK_JOB_REDIS_PREFIX}${job.id}`, job, BULK_JOB_REDIS_TTL_SECONDS);
+};
+
 const cleanupOldBulkJobs = () => {
   const cutoff = Date.now() - 60 * 60_000;
   for (const [id, job] of bulkJobs.entries()) {
@@ -623,6 +632,7 @@ const runBulkJob = async (jobId: string, invoiceIds: string[], phonesMap: Record
   if (!job) return;
   job.status = "running";
   job.updatedAt = new Date().toISOString();
+  persistBulkJob(job);
   const deadline = Date.now() + BULK_SEND_BUDGET_MS;
 
   for (const [index, invoiceId] of invoiceIds.entries()) {
@@ -660,6 +670,7 @@ const runBulkJob = async (jobId: string, invoiceIds: string[], phonesMap: Record
     } finally {
       job.processed += 1;
       job.updatedAt = new Date().toISOString();
+      persistBulkJob(job);
     }
   }
 
@@ -668,6 +679,7 @@ const runBulkJob = async (jobId: string, invoiceIds: string[], phonesMap: Record
   job.currentLabel = null;
   job.completedAt = new Date().toISOString();
   job.updatedAt = job.completedAt;
+  persistBulkJob(job);
 };
 
 async function fetchImageAsDataUri(url: string) {
@@ -919,6 +931,7 @@ export function startInvoicesBulkZcaJob(ownerId: string, invoiceIds: string[], p
     failedJob.error = error?.message || "Không gửi được hóa đơn qua Zalo.";
     failedJob.updatedAt = new Date().toISOString();
     failedJob.completedAt = failedJob.updatedAt;
+    persistBulkJob(failedJob);
   });
 
   waitUntil(bulkPromise);
@@ -926,8 +939,15 @@ export function startInvoicesBulkZcaJob(ownerId: string, invoiceIds: string[], p
   return cloneBulkJob(job);
 }
 
-export function getInvoicesBulkZcaJob(ownerId: string, jobId: string) {
-  const job = bulkJobs.get(jobId);
+export async function getInvoicesBulkZcaJob(ownerId: string, jobId: string) {
+  let job = bulkJobs.get(jobId);
+  if (!job && isRedisEnabled()) {
+    const remote = await redisGetJson<ZcaBulkInvoiceJob>(`${BULK_JOB_REDIS_PREFIX}${jobId}`);
+    if (remote) {
+      job = remote;
+      bulkJobs.set(jobId, remote);
+    }
+  }
   if (!job || job.ownerId !== ownerId) return null;
   return cloneBulkJob(job);
 }

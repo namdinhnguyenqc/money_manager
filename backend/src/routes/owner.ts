@@ -1675,26 +1675,27 @@ ownerRoutes.post("/ocr-cccd", async (c) => {
     }
 
     const ALLOWED_OCR_MIME = new Set(["image/jpeg", "image/jpg", "image/png", "image/webp"]);
-    const MAX_OCR_BYTES = 10 * 1024 * 1024; // 10 MB
+    const MAX_OCR_BYTES = 4 * 1024 * 1024; // 4 MB cap prevents serverless OOM/timeouts
+    const OCR_TIMEOUT_MS = 15_000;
     if (file.type && !ALLOWED_OCR_MIME.has(file.type.toLowerCase())) {
       return c.json({ error: "Chỉ hỗ trợ ảnh định dạng JPEG, PNG hoặc WebP." }, 400);
     }
     if (typeof file.size === "number" && file.size > MAX_OCR_BYTES) {
-      return c.json({ error: "Ảnh tải lên vượt quá giới hạn 10MB." }, 413);
+      return c.json({ error: "Ảnh tải lên vượt quá giới hạn 4MB. Vui lòng nén hoặc chụp lại rõ hơn." }, 413);
     }
 
     const arrayBuffer = await file.arrayBuffer();
     if (arrayBuffer.byteLength === 0 || arrayBuffer.byteLength > MAX_OCR_BYTES) {
-      return c.json({ error: "Kích thước ảnh không hợp lệ (tối đa 10MB)." }, 400);
+      return c.json({ error: "Kích thước ảnh không hợp lệ (tối đa 4MB)." }, 400);
     }
     const buffer = Buffer.from(arrayBuffer);
 
-    // Preprocess image with sharp for optimal OCR accuracy
+    // Preprocess image with sharp for optimal OCR accuracy and speed
     let processedBuffer: Buffer;
     try {
       const { default: sharp } = await import("sharp");
       processedBuffer = await sharp(buffer)
-        .resize({ width: 1500, withoutEnlargement: true })
+        .resize({ width: 1200, withoutEnlargement: true })
         .grayscale()
         .normalize()
         .sharpen()
@@ -1704,9 +1705,17 @@ ownerRoutes.post("/ocr-cccd", async (c) => {
       processedBuffer = buffer;
     }
 
-    // Run OCR locally using server-side tesseract.js (never log raw PII text)
+    // Run OCR locally with a hard timeout so it never stalls the serverless function
     const { default: Tesseract } = await import("tesseract.js");
-    const result = await Tesseract.recognize(processedBuffer, "eng+vie");
+    let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
+    const result = await Promise.race([
+      Tesseract.recognize(processedBuffer, "eng+vie"),
+      new Promise<never>((_, reject) => {
+        timeoutHandle = setTimeout(() => reject(new Error("OCR_TIMEOUT")), OCR_TIMEOUT_MS);
+      }),
+    ]).finally(() => {
+      if (timeoutHandle) clearTimeout(timeoutHandle);
+    });
 
     const text = result.data.text;
 

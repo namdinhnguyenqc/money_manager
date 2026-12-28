@@ -683,7 +683,7 @@ zaloRoutes.post("/invoices/send-zalo-bulk", requireAuth, async (c) => {
 
 zaloRoutes.get("/invoices/send-zalo-bulk/:jobId", requireAuth, async (c) => {
   const user = c.get("user");
-  const job = getInvoicesBulkZcaJob(user.id, c.req.param("jobId"));
+  const job = await getInvoicesBulkZcaJob(user.id, c.req.param("jobId"));
   if (!job) return c.json({ success: false, error: "Không tìm thấy tiến trình gửi Zalo hoặc tiến trình đã hết hạn." }, 404);
   return c.json({ success: true, data: job });
 });

@@ -6,6 +6,7 @@ import { supabaseAdmin } from "../lib/supabase.js";
 import { verifyAccessToken } from "../lib/auth.js";
 import { isOwnerAutoApproveEnabled, isOwnerRequireProfileFormEnabled } from "../lib/profileStore.js";
 import { createHash } from "crypto";
+import { isRedisEnabled, redisCommand, redisIncrWithTtl } from "../lib/redis.js";
 
 const extractBearer = (headerValue: string | undefined): string | null => {
   if (!headerValue) return null;
@@ -74,6 +75,16 @@ export function checkRateLimit(ip: string, endpoint: string, maxRequests = 100, 
 export const publicAuthRateLimit = (endpoint: string, maxRequests = 20, windowMs = 60 * 1000) =>
   createMiddleware<AppEnv>(async (c, next) => {
     const ip = getClientIp(c);
+    if (isRedisEnabled()) {
+      const redisCount = await redisIncrWithTtl(`trocare:rl:${endpoint}:${ip}`, Math.ceil(windowMs / 1000));
+      if (redisCount !== null) {
+        if (redisCount > maxRequests) {
+          return c.json({ error: "Quá nhiều yêu cầu. Vui lòng thử lại sau ít phút.", code: "RATE_LIMITED" }, 429);
+        }
+        await next();
+        return;
+      }
+    }
     if (!checkRateLimit(ip, endpoint, maxRequests, windowMs)) {
       return c.json({ error: "Quá nhiều yêu cầu. Vui lòng thử lại sau ít phút.", code: "RATE_LIMITED" }, 429);
     }
@@ -122,6 +133,9 @@ export const revokeAccessToken = (token: string) => {
   tokenCache.delete(token);
   revokedAccessTokens.set(hash, now + env.JWT_EXPIRY_SECONDS * 1000);
   cleanupRevokedTokens(now);
+  if (isRedisEnabled()) {
+    void redisCommand(["SET", `trocare:revoked:${hash}`, "1", "EX", env.JWT_EXPIRY_SECONDS]);
+  }
 };
 
 export const clearAuthCacheForUser = (userId: string) => {
@@ -139,15 +153,21 @@ export const clearAuthCacheForRole = (roleId: string) => {
 };
 
 
-const isAccessTokenRevoked = (token: string, now: number) => {
+const isAccessTokenRevoked = async (token: string, now: number): Promise<boolean> => {
   const hash = hashAccessToken(token);
   const exp = revokedAccessTokens.get(hash);
-  if (!exp) return false;
-  if (exp <= now) {
-    revokedAccessTokens.delete(hash);
-    return false;
+  if (exp) {
+    if (exp <= now) {
+      revokedAccessTokens.delete(hash);
+    } else {
+      return true;
+    }
   }
-  return true;
+  if (isRedisEnabled()) {
+    const remote = await redisCommand<string>(["GET", `trocare:revoked:${hash}`]);
+    if (remote === "1") return true;
+  }
+  return false;
 };
 
 const logAuthReject = (c: any, reason: string, details: Record<string, any> = {}) => {
@@ -174,7 +194,7 @@ export const requireAuth = createMiddleware<AppEnv>(async (c, next) => {
   // Token In-Memory Cache (Performance Optimization)
   // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   const now = Date.now();
-  if (isAccessTokenRevoked(token, now)) {
+  if (await isAccessTokenRevoked(token, now)) {
     tokenCache.delete(token);
     logAuthReject(c, "TOKEN_REVOKED");
     return c.json({ error: "Token has been revoked", code: "TOKEN_REVOKED" }, 401);

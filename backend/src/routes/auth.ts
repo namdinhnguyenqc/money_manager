@@ -14,6 +14,7 @@ import { parseJson } from "../utils/validation.js";
 import { requireAuth, getClientIp, getDeviceInfo, revokeAccessToken, clearAuthCacheForUser, publicAuthRateLimit } from "../middleware/auth.js";
 import type { AppEnv } from "../types.js";
 import { env } from "../config/env.js";
+import { isRedisEnabled, redisDel, redisGetJson, redisSetJson } from "../lib/redis.js";
 import { buildProfileAuthMeta, getUserProfile, isOwnerAutoApproveEnabled, isOwnerRequireProfileFormEnabled } from "../lib/profileStore.js";
 import { getRoleId } from "../lib/roles.js";
 import {
@@ -158,28 +159,54 @@ const ADMIN_LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const ADMIN_LOGIN_FAILURE_DELAY_MS = 800;
 const adminLoginFailures = new Map<string, { count: number; resetAt: number }>();
 
-const adminLoginLockRemainingMs = (ip: string, now: number) => {
+const ADMIN_LOCK_REDIS_PREFIX = "trocare:admin-lock:";
+
+const adminLoginLockRemainingMs = async (ip: string, now: number): Promise<number> => {
   const record = adminLoginFailures.get(ip);
-  if (!record) return 0;
-  if (now >= record.resetAt) {
-    adminLoginFailures.delete(ip);
-    return 0;
+  if (record) {
+    if (now >= record.resetAt) {
+      adminLoginFailures.delete(ip);
+    } else if (record.count >= ADMIN_LOGIN_MAX_FAILURES) {
+      return record.resetAt - now;
+    }
   }
-  return record.count >= ADMIN_LOGIN_MAX_FAILURES ? record.resetAt - now : 0;
+  if (isRedisEnabled()) {
+    const remote = await redisGetJson<{ count: number; resetAt: number }>(`${ADMIN_LOCK_REDIS_PREFIX}${ip}`);
+    if (remote && now < remote.resetAt && remote.count >= ADMIN_LOGIN_MAX_FAILURES) {
+      adminLoginFailures.set(ip, remote);
+      return remote.resetAt - now;
+    }
+  }
+  return 0;
 };
 
-const recordAdminLoginFailure = (ip: string, now: number) => {
+const recordAdminLoginFailure = async (ip: string, now: number): Promise<void> => {
   if (adminLoginFailures.size > 5000) {
     for (const [key, record] of adminLoginFailures) {
       if (now >= record.resetAt) adminLoginFailures.delete(key);
     }
   }
-  const record = adminLoginFailures.get(ip);
-  if (!record || now >= record.resetAt) {
-    adminLoginFailures.set(ip, { count: 1, resetAt: now + ADMIN_LOGIN_WINDOW_MS });
-    return;
+  let record = adminLoginFailures.get(ip);
+  if (!record && isRedisEnabled()) {
+    const remote = await redisGetJson<{ count: number; resetAt: number }>(`${ADMIN_LOCK_REDIS_PREFIX}${ip}`);
+    if (remote && now < remote.resetAt) record = remote;
   }
-  record.count += 1;
+  if (!record || now >= record.resetAt) {
+    record = { count: 1, resetAt: now + ADMIN_LOGIN_WINDOW_MS };
+  } else {
+    record = { count: record.count + 1, resetAt: record.resetAt };
+  }
+  adminLoginFailures.set(ip, record);
+  if (isRedisEnabled()) {
+    await redisSetJson(`${ADMIN_LOCK_REDIS_PREFIX}${ip}`, record, Math.ceil((record.resetAt - now) / 1000));
+  }
+};
+
+const clearAdminLoginFailure = async (ip: string): Promise<void> => {
+  adminLoginFailures.delete(ip);
+  if (isRedisEnabled()) {
+    await redisDel(`${ADMIN_LOCK_REDIS_PREFIX}${ip}`);
+  }
 };
 
 const safeEqual = (a: string, b: string) => {
@@ -707,7 +734,7 @@ authRoutes.post("/login", publicAuthRateLimit("/auth/login", 15, 60_000), async 
 
   const clientIp = getClientIp(c);
   const now = Date.now();
-  const lockedForMs = adminLoginLockRemainingMs(clientIp, now);
+  const lockedForMs = await adminLoginLockRemainingMs(clientIp, now);
   if (lockedForMs > 0) {
     c.header("Retry-After", String(Math.ceil(lockedForMs / 1000)));
     return c.json({ code: "TOO_MANY_ATTEMPTS", message: "Đăng nhập sai quá nhiều lần. Vui lòng thử lại sau." }, 429);
@@ -720,7 +747,7 @@ authRoutes.post("/login", publicAuthRateLimit("/auth/login", 15, 60_000), async 
   const isBuiltinAdmin = isBuiltinAdminUsername && safeEqual(password, env.ADMIN_PASSWORD);
 
   if (isBuiltinAdmin) {
-    adminLoginFailures.delete(clientIp);
+    await clearAdminLoginFailure(clientIp);
     const adminUser = {
       id: "admin-builtin",
       email: "admin@moneymanager.local",
@@ -757,7 +784,7 @@ authRoutes.post("/login", publicAuthRateLimit("/auth/login", 15, 60_000), async 
     });
   }
 
-  recordAdminLoginFailure(clientIp, now);
+  await recordAdminLoginFailure(clientIp, now);
   auditLog("LOGIN_FAILED", null, { ip: clientIp });
   await new Promise((resolve) => setTimeout(resolve, ADMIN_LOGIN_FAILURE_DELAY_MS));
   return c.json({ code: "INVALID_CREDENTIALS", message: "Sai email hoặc mật khẩu không chính xác." }, 401);
@@ -772,7 +799,7 @@ authRoutes.post("/admin-login", async (c) => {
 
   const clientIp = c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
   const now = Date.now();
-  const lockedForMs = adminLoginLockRemainingMs(clientIp, now);
+  const lockedForMs = await adminLoginLockRemainingMs(clientIp, now);
   if (lockedForMs > 0) {
     c.header("Retry-After", String(Math.ceil(lockedForMs / 1000)));
     return c.json({ code: "TOO_MANY_ATTEMPTS", message: "Đăng nhập sai quá nhiều lần. Vui lòng thử lại sau." }, 429);
@@ -781,14 +808,14 @@ authRoutes.post("/admin-login", async (c) => {
   const credentialsMatch =
     safeEqual(username, env.ADMIN_USERNAME) && safeEqual(password, env.ADMIN_PASSWORD);
   if (!credentialsMatch) {
-    recordAdminLoginFailure(clientIp, now);
+    await recordAdminLoginFailure(clientIp, now);
     auditLog("ADMIN_LOGIN_FAILED", "admin-builtin", { ip: clientIp });
     // Instances do not share the attempt counter, so a fixed delay keeps
     // guessing slow even when requests land on a fresh instance.
     await new Promise((resolve) => setTimeout(resolve, ADMIN_LOGIN_FAILURE_DELAY_MS));
     return c.json({ code: "INVALID_CREDENTIALS", message: "Sai tên đăng nhập hoặc mật khẩu." }, 401);
   }
-  adminLoginFailures.delete(clientIp);
+  await clearAdminLoginFailure(clientIp);
 
   const adminUser = {
     id: "admin-builtin",
