@@ -256,6 +256,11 @@ export const requireAuth = createMiddleware<AppEnv>(async (c, next) => {
     ]);
 
     if (appJwt.sessionId) {
+      const sessionError = (sessionRes as any).error;
+      if (sessionError && sessionError.code !== "PGRST116") {
+        console.error("Database error verifying session:", sessionError.message);
+        return c.json({ error: "Service temporarily unavailable", code: "SERVICE_UNAVAILABLE" }, 503);
+      }
       if (!sessionRes.data || sessionRes.data.revoked_at) {
         logAuthReject(c, "SESSION_REVOKED", { userId: appJwt.sub, sessionId: appJwt.sessionId });
         return c.json({ error: "Session has been revoked", code: "SESSION_REVOKED" }, 401);
@@ -266,6 +271,7 @@ export const requireAuth = createMiddleware<AppEnv>(async (c, next) => {
     const dbError = userRes.error;
     if (dbError && dbError.code !== "PGRST116") {
       console.error("Database error fetching app JWT user:", dbError.message);
+      return c.json({ error: "Service temporarily unavailable", code: "SERVICE_UNAVAILABLE" }, 503);
     }
 
     if (!dbUser) {

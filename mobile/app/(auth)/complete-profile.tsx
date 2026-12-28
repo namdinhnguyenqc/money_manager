@@ -188,7 +188,7 @@ export default function CompleteProfileScreen() {
             value={user?.email || ''}
             disabled
             icon={<AppIcon name="mail-outline" size={18} color={colors.textMuted} />}
-            hint="Email được lấy từ tài khoản Google, không thể thay đổi."
+            hint="Email đăng nhập tài khoản của bạn, không thể thay đổi."
           />
 
           <Input

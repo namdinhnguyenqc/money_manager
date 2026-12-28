@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   Platform,
   RefreshControl,
@@ -10,7 +10,7 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Svg, { Circle, Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
+import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import AppIcon, { type AppIconName } from '@/components/ui/AppIcon';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useThemeColors, type ThemePalette } from '@/constants/Colors';
@@ -21,7 +21,7 @@ import { apiGet, getPersistentApiCache, peekApiCache } from '@/lib/api';
 import { useAppResume } from '@/lib/appLifecycle';
 import { useAuthStore } from '@/store/authStore';
 import { logPerfEvent, markFirstScreenReady } from '@/lib/telemetry/appPerformance';
-import Skeleton, { TopLoadingBar } from '@/components/ui/Skeleton';
+import Skeleton from '@/components/ui/Skeleton';
 import { PressableScale, TabScreenTransition } from '@/components/ui/Motion';
 import SegmentedControl from '@/components/ui/SegmentedControl';
 import { GradientProgressBar } from '@/components/ui/MercuryHeroCard';
@@ -213,6 +213,7 @@ export default function DashboardScreen() {
   const [selectedRoomId, setSelectedRoomId] = useState<string | null>(null);
   const [matrixFilter, setMatrixFilter] = useState<'all' | 'need_action' | 'paid' | 'rented' | 'vacant'>('all');
   const deckScrollRef = useRef<ScrollView>(null);
+  const deckGradUid = useId().replace(/[^a-zA-Z0-9]/g, '');
   const { width: winWidth } = useWindowDimensions();
   const frameWidth = Platform.OS === 'web' && winWidth > 520 ? 420 : winWidth;
   const deckCardWidth = Math.max(288, frameWidth - 52);
@@ -789,7 +790,6 @@ export default function DashboardScreen() {
 
   return (
     <View style={styles.screen}>
-      <TopLoadingBar visible={revalidating && !refreshing} />
       <TabScreenTransition style={styles.screen}>
         <ScrollView
           style={styles.screen}
@@ -806,7 +806,7 @@ export default function DashboardScreen() {
           {/* ─── #01 Private Navy Stage + H3 Personal Banking Greeting Header ─── */}
           <MercuryTopStage
             bottomRadius={0}
-            paddingBottom={48}
+            paddingBottom={46}
             contentFullBleed
             left={
               <View style={styles.h3HeaderLeft}>
@@ -829,14 +829,38 @@ export default function DashboardScreen() {
               </View>
             }
             right={
-              <StageBareBellBtn
-                hasDot={unreadCount > 0 || stats.overdueCount > 0}
-                onPress={() => router.push('/notifications' as any)}
-                accessibilityLabel="Thông báo"
-              />
+              <View style={styles.h3HeaderRight}>
+                <View style={styles.headerPeriodPill}>
+                  <TouchableOpacity
+                    onPress={() => shiftPeriod(-1)}
+                    hitSlop={8}
+                    style={styles.cardPeriodArrow}
+                    accessibilityLabel="Tháng trước"
+                  >
+                    <AppIcon name="chevron-back" size={11} color="#E0F2FE" weight="bold" />
+                  </TouchableOpacity>
+                  <Text style={styles.cardPeriodText}>
+                    T{stats.month}/{String(stats.year).slice(-2)}
+                  </Text>
+                  <TouchableOpacity
+                    onPress={() => shiftPeriod(1)}
+                    disabled={isCurrentPeriod}
+                    hitSlop={8}
+                    style={[styles.cardPeriodArrow, isCurrentPeriod && { opacity: 0.35 }]}
+                    accessibilityLabel="Tháng sau"
+                  >
+                    <AppIcon name="chevron-forward" size={11} color="#E0F2FE" weight="bold" />
+                  </TouchableOpacity>
+                </View>
+                <StageBareBellBtn
+                  hasDot={unreadCount > 0 || stats.overdueCount > 0}
+                  onPress={() => router.push('/notifications' as any)}
+                  accessibilityLabel="Thông báo"
+                />
+              </View>
             }
           >
-            {/* Interactive 3-Card Swipeable Metallic Deck */}
+            {/* Interactive 3-Card Swipeable Private Navy Deck */}
             <ScrollView
               ref={deckScrollRef}
               horizontal
@@ -854,45 +878,18 @@ export default function DashboardScreen() {
                 <View style={StyleSheet.absoluteFill} pointerEvents="none">
                   <Svg width="100%" height="100%" viewBox="0 0 360 190" preserveAspectRatio="none">
                     <Defs>
-                      <LinearGradient id="deckGrad1" x1="0" y1="0" x2="1" y2="1">
-                        <Stop offset="0" stopColor="#071B4B" stopOpacity="0.62" />
-                        <Stop offset="0.58" stopColor="#061740" stopOpacity="0.54" />
-                        <Stop offset="1" stopColor="#072D52" stopOpacity="0.52" />
+                      <LinearGradient id={`deckGrad1_${deckGradUid}`} x1="0" y1="0" x2="1" y2="1">
+                        <Stop offset="0" stopColor="#071842" stopOpacity="0.92" />
+                        <Stop offset="0.58" stopColor="#081E52" stopOpacity="0.88" />
+                        <Stop offset="1" stopColor="#082E58" stopOpacity="0.86" />
                       </LinearGradient>
                     </Defs>
-                    <Rect x="0" y="0" width="360" height="190" fill="url(#deckGrad1)" />
-                    <Circle cx="324" cy="34" r="64" stroke="#99F6E4" strokeOpacity="0.18" strokeWidth="1" fill="none" />
-                    <Circle cx="324" cy="34" r="44" stroke="#FFFFFF" strokeOpacity="0.16" strokeWidth="1" fill="none" />
-                    <Circle cx="324" cy="34" r="24" stroke="#5EEAD4" strokeOpacity="0.20" strokeWidth="1" fill="none" />
+                    <Rect x="0" y="0" width="360" height="190" fill={`url(#deckGrad1_${deckGradUid})`} />
                   </Svg>
                 </View>
 
                 <View style={styles.deckTopRow}>
-                  <View style={styles.deckPeriodInline}>
-                    <Text style={styles.deckEyebrow}>THỰC THU</Text>
-                    <View style={styles.cardPeriodPill}>
-                      <TouchableOpacity
-                        onPress={() => shiftPeriod(-1)}
-                        hitSlop={8}
-                        style={styles.cardPeriodArrow}
-                        accessibilityLabel="Tháng trước"
-                      >
-                        <AppIcon name="chevron-back" size={11} color="#99F6E4" weight="bold" />
-                      </TouchableOpacity>
-                      <Text style={styles.cardPeriodText}>
-                        T{stats.month}/{String(stats.year).slice(-2)}
-                      </Text>
-                      <TouchableOpacity
-                        onPress={() => shiftPeriod(1)}
-                        disabled={isCurrentPeriod}
-                        hitSlop={8}
-                        style={[styles.cardPeriodArrow, isCurrentPeriod && { opacity: 0.35 }]}
-                        accessibilityLabel="Tháng sau"
-                      >
-                        <AppIcon name="chevron-forward" size={11} color="#99F6E4" weight="bold" />
-                      </TouchableOpacity>
-                    </View>
-                  </View>
+                  <Text style={styles.deckEyebrow}>THỰC THU THÁNG {stats.month}</Text>
 
                   <View style={styles.deckTopRight}>
                     <View style={styles.deckPctPill}>
@@ -984,15 +981,13 @@ export default function DashboardScreen() {
                 <View style={StyleSheet.absoluteFill} pointerEvents="none">
                   <Svg width="100%" height="100%" viewBox="0 0 360 190" preserveAspectRatio="none">
                     <Defs>
-                      <LinearGradient id="deckGrad2" x1="0" y1="0" x2="1" y2="1">
-                        <Stop offset="0" stopColor="#071945" stopOpacity="0.64" />
-                        <Stop offset="0.56" stopColor="#082159" stopOpacity="0.56" />
-                        <Stop offset="1" stopColor="#093066" stopOpacity="0.54" />
+                      <LinearGradient id={`deckGrad2_${deckGradUid}`} x1="0" y1="0" x2="1" y2="1">
+                        <Stop offset="0" stopColor="#071842" stopOpacity="0.92" />
+                        <Stop offset="0.56" stopColor="#09215A" stopOpacity="0.88" />
+                        <Stop offset="1" stopColor="#0A3268" stopOpacity="0.86" />
                       </LinearGradient>
                     </Defs>
-                    <Rect x="0" y="0" width="360" height="190" fill="url(#deckGrad2)" />
-                    <Circle cx="324" cy="34" r="60" stroke="#BAE6FD" strokeOpacity="0.20" strokeWidth="1" fill="none" />
-                    <Circle cx="324" cy="34" r="38" stroke="#5EEAD4" strokeOpacity="0.18" strokeWidth="1" fill="none" />
+                    <Rect x="0" y="0" width="360" height="190" fill={`url(#deckGrad2_${deckGradUid})`} />
                   </Svg>
                 </View>
 
@@ -1063,15 +1058,13 @@ export default function DashboardScreen() {
                 <View style={StyleSheet.absoluteFill} pointerEvents="none">
                   <Svg width="100%" height="100%" viewBox="0 0 360 190" preserveAspectRatio="none">
                     <Defs>
-                      <LinearGradient id="deckGrad3" x1="0" y1="0" x2="1" y2="1">
-                        <Stop offset="0" stopColor="#072742" stopOpacity="0.62" />
-                        <Stop offset="0.6" stopColor="#071C45" stopOpacity="0.56" />
-                        <Stop offset="1" stopColor="#093556" stopOpacity="0.54" />
+                      <LinearGradient id={`deckGrad3_${deckGradUid}`} x1="0" y1="0" x2="1" y2="1">
+                        <Stop offset="0" stopColor="#072240" stopOpacity="0.92" />
+                        <Stop offset="0.6" stopColor="#071B45" stopOpacity="0.88" />
+                        <Stop offset="1" stopColor="#09365A" stopOpacity="0.86" />
                       </LinearGradient>
                     </Defs>
-                    <Rect x="0" y="0" width="360" height="190" fill="url(#deckGrad3)" />
-                    <Circle cx="324" cy="34" r="58" stroke="#5EEAD4" strokeOpacity="0.22" strokeWidth="1" fill="none" />
-                    <Circle cx="324" cy="34" r="34" stroke="#BAE6FD" strokeOpacity="0.20" strokeWidth="1" fill="none" />
+                    <Rect x="0" y="0" width="360" height="190" fill={`url(#deckGrad3_${deckGradUid})`} />
                   </Svg>
                 </View>
 
@@ -1283,23 +1276,13 @@ export default function DashboardScreen() {
             ) : null}
 
             {/* 3. Architectural Visual Room Map ("Sơ đồ phòng") */}
+            <SectionHeader
+              title={`Sơ đồ phòng (${stats.occupied}/${stats.totalRooms})`}
+              action="Tất cả →"
+              onPress={() => router.push('/(tabs)/facilities')}
+              styles={styles}
+            />
             <View style={styles.surfaceCard}>
-              <View style={styles.matrixHeader}>
-                <View style={{ flex: 1, minWidth: 0 }}>
-                  <Text style={styles.matrixTitle}>Sơ đồ phòng</Text>
-                  <Text style={styles.matrixSub}>
-                    {stats.occupied}/{stats.totalRooms} đang thuê · Kỳ T{stats.month}/{stats.year}
-                  </Text>
-                </View>
-                <TouchableOpacity
-                  onPress={() => router.push('/(tabs)/facilities')}
-                  hitSlop={8}
-                  activeOpacity={0.72}
-                >
-                  <Text style={styles.matrixAction}>Tất cả ({stats.totalRooms}) →</Text>
-                </TouchableOpacity>
-              </View>
-
               {visualRooms.length > 0 ? (
                 <>
                   {/* Compact status filter pills */}
@@ -1384,14 +1367,12 @@ export default function DashboardScreen() {
                             </Text>
                             <View style={[styles.matrixTileDot, { backgroundColor: pal.dot }]} />
                           </View>
-                          <Text style={styles.matrixTileTenant} numberOfLines={1}>
-                            {room.tileSub}
+                          <Text
+                            style={[styles.matrixTileStatusLine, { color: pal.fg }]}
+                            numberOfLines={1}
+                          >
+                            {room.debt > 0 ? compactShortMoney(room.debt) : room.shortLabel}
                           </Text>
-                          <View style={[styles.matrixTileBadge, { backgroundColor: pal.pillBg }]}>
-                            <Text style={[styles.matrixTileStatus, { color: pal.fg }]} numberOfLines={1}>
-                              {room.shortLabel}
-                            </Text>
-                          </View>
                         </TouchableOpacity>
                       );
                     })}
@@ -1413,13 +1394,11 @@ export default function DashboardScreen() {
                     const activePal = getRoomTilePalette(activeVisualRoom.tileStatus);
                     return (
                       <TouchableOpacity
-                        style={[
-                          styles.matrixInspector,
-                          { borderLeftColor: activePal.dot },
-                        ]}
+                        style={styles.matrixInspector}
                         onPress={() => router.push(`/room/${activeVisualRoom.id}` as any)}
                         activeOpacity={0.78}
                       >
+                        <View style={[styles.inspectorDot, { backgroundColor: activePal.dot }]} />
                         <View style={{ flex: 1, minWidth: 0 }}>
                           <Text style={styles.inspectorTitle} numberOfLines={1}>
                             {activeVisualRoom.code} · {activeVisualRoom.tenant}
@@ -2261,9 +2240,26 @@ const createStyles = (colors: ThemePalette, isDark: boolean) => {
       flex: 1,
       minWidth: 0,
     },
+    h3HeaderRight: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      flexShrink: 0,
+    },
+    headerPeriodPill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 2,
+      paddingHorizontal: 6,
+      paddingVertical: 4,
+      borderRadius: 999,
+      backgroundColor: 'rgba(255, 255, 255, 0.14)',
+      borderWidth: 1,
+      borderColor: 'rgba(255, 255, 255, 0.16)',
+    },
     h3Greeting: {
-      fontSize: 19,
-      lineHeight: 24,
+      fontSize: 18.5,
+      lineHeight: 23,
       fontFamily: Typography.fontFamily.bold,
       color: '#FFFFFF',
       letterSpacing: -0.35,
@@ -2282,15 +2278,16 @@ const createStyles = (colors: ThemePalette, isDark: boolean) => {
       color: '#CCFBF1',
     },
     deckScrollContent: {
-      paddingHorizontal: 18,
+      paddingHorizontal: 16,
       gap: 12,
     },
     metallicCard: {
-      borderRadius: 18,
+      borderRadius: 16,
       padding: 16,
       overflow: 'hidden',
+      backgroundColor: '#081B48',
       borderWidth: 1,
-      borderColor: 'rgba(255, 255, 255, 0.22)',
+      borderColor: 'rgba(255, 255, 255, 0.16)',
       position: 'relative',
     },
     metallicCardBlue: {
@@ -2428,26 +2425,28 @@ const createStyles = (colors: ThemePalette, isDark: boolean) => {
       paddingHorizontal: 16,
     },
     floatingQuickCard: {
-      marginTop: -30,
-      marginBottom: 14,
-      borderRadius: 18,
+      marginTop: -28,
+      marginBottom: 16,
+      borderRadius: 16,
       backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
       paddingVertical: 12,
       paddingHorizontal: 8,
       flexDirection: 'row',
       justifyContent: 'space-between',
-      ...(isDark
-        ? { borderWidth: 1, borderColor: colors.border }
-        : Platform.select({
-            web: { boxShadow: '0 8px 22px -6px rgba(7, 22, 51, 0.12)' } as any,
+      ...(!isDark
+        ? Platform.select({
+            web: { boxShadow: '0 4px 12px rgba(7, 22, 51, 0.08)' } as any,
             ios: {
               shadowColor: '#071633',
-              shadowOffset: { width: 0, height: 6 },
-              shadowOpacity: 0.11,
-              shadowRadius: 16,
+              shadowOffset: { width: 0, height: 3 },
+              shadowOpacity: 0.08,
+              shadowRadius: 8,
             },
-            android: { elevation: 5 },
-          })),
+            android: { elevation: 3 },
+          })
+        : {}),
     },
     quickDock: {
       flexDirection: 'row',
@@ -2581,10 +2580,11 @@ const createStyles = (colors: ThemePalette, isDark: boolean) => {
       width: '31.33%',
       marginHorizontal: '1%',
       marginBottom: 8,
-      borderRadius: 13,
-      paddingVertical: 9,
-      paddingHorizontal: 9,
+      borderRadius: 12,
+      paddingVertical: 10,
+      paddingHorizontal: 10,
       justifyContent: 'space-between',
+      minHeight: 58,
     },
     matrixTileTop: {
       flexDirection: 'row',
@@ -2600,28 +2600,17 @@ const createStyles = (colors: ThemePalette, isDark: boolean) => {
     },
     matrixTileCode: {
       flex: 1,
-      fontSize: 13,
+      fontSize: 13.5,
       fontFamily: Typography.fontFamily.bold,
       color: colors.textPrimary,
       fontVariant: ['tabular-nums'],
       letterSpacing: -0.2,
     },
-    matrixTileTenant: {
-      marginTop: 3,
+    matrixTileStatusLine: {
+      marginTop: 5,
       fontSize: 11,
-      fontFamily: Typography.fontFamily.regular,
-      color: colors.textSecondary,
-    },
-    matrixTileBadge: {
-      marginTop: 6,
-      alignSelf: 'flex-start',
-      paddingHorizontal: 6,
-      paddingVertical: 2,
-      borderRadius: 6,
-    },
-    matrixTileStatus: {
-      fontSize: 10,
       fontFamily: Typography.fontFamily.semibold,
+      fontVariant: ['tabular-nums'],
     },
     matrixMoreLink: {
       alignItems: 'center',
@@ -2634,11 +2623,10 @@ const createStyles = (colors: ThemePalette, isDark: boolean) => {
       color: colors.primary,
     },
     matrixInspector: {
-      marginTop: 4,
+      marginTop: 6,
       borderRadius: 12,
       borderWidth: 1,
       borderColor: colors.border,
-      borderLeftWidth: 3.5,
       backgroundColor: colors.background,
       paddingHorizontal: 12,
       paddingVertical: 10,
@@ -2646,6 +2634,12 @@ const createStyles = (colors: ThemePalette, isDark: boolean) => {
       alignItems: 'center',
       justifyContent: 'space-between',
       gap: 10,
+    },
+    inspectorDot: {
+      width: 8,
+      height: 8,
+      borderRadius: 4,
+      flexShrink: 0,
     },
     inspectorTitle: {
       fontSize: 13,
@@ -2795,39 +2789,19 @@ const createStyles = (colors: ThemePalette, isDark: boolean) => {
     },
     surfaceCard: {
       backgroundColor: colors.surface,
-      borderRadius: 18,
-      padding: 16,
-      marginBottom: 18,
-      ...(isDark
-        ? { borderWidth: 1, borderColor: colors.border }
-        : Platform.select({
-            web: { boxShadow: '0 2px 12px rgba(7, 22, 51, 0.055)' } as any,
-            ios: {
-              shadowColor: '#071633',
-              shadowOffset: { width: 0, height: 2 },
-              shadowOpacity: 0.055,
-              shadowRadius: 10,
-            },
-            android: { elevation: 2 },
-          })),
+      borderRadius: 16,
+      borderWidth: 1,
+      borderColor: colors.border,
+      padding: 15,
+      marginBottom: 16,
     },
     surfaceCardNoPad: {
       backgroundColor: colors.surface,
-      borderRadius: 18,
+      borderRadius: 16,
+      borderWidth: 1,
+      borderColor: colors.border,
       overflow: 'hidden',
       marginBottom: 4,
-      ...(isDark
-        ? { borderWidth: 1, borderColor: colors.border }
-        : Platform.select({
-            web: { boxShadow: '0 2px 12px rgba(7, 22, 51, 0.055)' } as any,
-            ios: {
-              shadowColor: '#071633',
-              shadowOffset: { width: 0, height: 2 },
-              shadowOpacity: 0.055,
-              shadowRadius: 10,
-            },
-            android: { elevation: 2 },
-          })),
     },
     silkPanel: {
       backgroundColor: colors.surface,

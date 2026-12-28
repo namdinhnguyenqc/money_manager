@@ -51,7 +51,7 @@ export const env = {
   ADMIN_PASSWORD: optional("ADMIN_PASSWORD", "admin-prod-please-change"),
   JWT_SECRET: jwtSecret,
   ENCRYPTION_KEY: optional("ENCRYPTION_KEY", ""),
-  JWT_EXPIRY_SECONDS: Number(process.env.JWT_EXPIRY_SECONDS || 900), // 15 minutes
+  JWT_EXPIRY_SECONDS: Number(process.env.JWT_EXPIRY_SECONDS || 7200), // 2 hours
   REFRESH_TOKEN_EXPIRY_DAYS: Number(process.env.REFRESH_TOKEN_EXPIRY_DAYS || 30),
   SEPAY_WEBHOOK_SECRET: optional("SEPAY_WEBHOOK_SECRET", ""),
   SEPAY_API_KEY: optional("SEPAY_API_KEY", ""),

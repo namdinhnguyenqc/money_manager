@@ -67,38 +67,47 @@ ownerRoutes.get("/dashboard-init", cacheMiddleware(30), async (c) => {
     `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
   const nowDate = new Date();
   const currentMonthStartYmd = formatYmd(nowDate.getFullYear(), nowDate.getMonth() + 1, 1);
+  const currentMonthLastDay = new Date(nowDate.getFullYear(), nowDate.getMonth() + 1, 0).getDate();
+  const currentMonthEndYmd = formatYmd(nowDate.getFullYear(), nowDate.getMonth() + 1, currentMonthLastDay);
 
   const [bhRes, roomsRes, walletsRes, settingsRes, transactionsRes, invoicesRes, depositsRes] = await Promise.all([
-    supabase.from("boarding_houses").select("id").eq("owner_id", currentUser.id),
-    supabase.from("rooms").select("id, status").eq("user_id", currentUser.id),
+    supabase.from("boarding_houses").select("id, name").eq("owner_id", currentUser.id),
+    supabase.from("rooms").select("id, name, status, boarding_house_id").eq("user_id", currentUser.id),
     supabase.from("wallets").select("id, name, balance").eq("user_id", currentUser.id),
     supabase.from("users").select("id, status, is_profile_completed").eq("id", currentUser.id).single(),
     supabase
       .from("transactions")
-      .select("id, type, amount, description, date, wallet_id, category_id, invoice_id")
+      .select("id, type, amount, description, date, wallet_id, category_id, invoice_id, metadata, categories(name)")
       .eq("user_id", currentUser.id)
       // Home only renders current-month cash flow. Historical transactions are
       // loaded by the dedicated ledger screen, so do not block app startup on them.
       .gte("date", currentMonthStartYmd)
+      .lte("date", currentMonthEndYmd)
       .order("date", { ascending: false })
       .limit(300),
     supabase
       .from("invoices")
       // Dashboard calculations only require invoice totals and period. Removing
       // nested invoice_items dramatically reduces JSON and database work.
-      .select("id, room_id, month, year, total_amount, paid_amount, status, created_at")
+      .select("id, room_id, contract_id, month, year, total_amount, paid_amount, status, due_date, carried_forward_amount, previous_debt_source_invoice_id, created_at")
       .eq("user_id", currentUser.id)
       .order("year", { ascending: false })
       .order("month", { ascending: false })
       .limit(600),
     supabase
       .from("deposits")
-      .select("id, amount, status")
+      .select("id, room_id, amount, paid_amount, status")
       .eq("user_id", currentUser.id)
-      .in("status", ["active", "holding"])
+      .in("status", ["active", "holding", "held"])
       .order("created_at", { ascending: false })
       .limit(200),
   ]);
+
+  const normalizedDeposits = (depositsRes.data || []).map((dep: any) => ({
+    ...dep,
+    status: String(dep.status || "").toLowerCase() === "active" ? "holding" : String(dep.status || "").toLowerCase(),
+    paid_amount: dep.paid_amount != null ? Number(dep.paid_amount) : Number(dep.amount || 0),
+  }));
 
   return c.json({
     boardingHouses: bhRes.data || [],
@@ -109,7 +118,7 @@ ownerRoutes.get("/dashboard-init", cacheMiddleware(30), async (c) => {
     wallets: walletsRes.data || [],
     transactions: transactionsRes.data || [],
     invoices: invoicesRes.data || [],
-    deposits: depositsRes.data || [],
+    deposits: normalizedDeposits,
     tradingStats: null,
     settings: settingsRes.data || {}
   });
@@ -356,14 +365,15 @@ ownerRoutes.get("/dashboard-summary", cacheMiddleware(30), async (c) => {
   const lastDayOfMonth = new Date(year, month, 0).getDate();
   const monthEnd = `${year}-${String(month).padStart(2, "0")}-${String(lastDayOfMonth).padStart(2, "0")}`;
 
-  const [housesRes, roomsRes, invoicesRes, txRes, contractsRes] = await Promise.all([
+  const [housesRes, roomsRes, invoicesRes, txRes, contractsRes, depositsRes] = await Promise.all([
     db.from("boarding_houses").select("id, name").eq("owner_id", user.id).order("name"),
     db.from("rooms").select("id, name, status, price, boarding_house_id").eq("user_id", user.id),
-    db.from("invoices").select("id, room_id, total_amount, paid_amount, due_date, status").eq("user_id", user.id).eq("month", month).eq("year", year),
-    db.from("transactions").select("id, type, amount, date, description, invoice_id, contract_id, categories(name)").eq("user_id", user.id).gte("date", monthStart).lte("date", monthEnd).limit(5000),
+    db.from("invoices").select("id, room_id, total_amount, paid_amount, due_date, status, carried_forward_amount").eq("user_id", user.id).eq("month", month).eq("year", year),
+    db.from("transactions").select("id, type, amount, date, description, invoice_id, contract_id, metadata, categories(name)").eq("user_id", user.id).gte("date", monthStart).lte("date", monthEnd).limit(5000),
     db.from("contracts").select("id, room_id, end_date, status").eq("user_id", user.id),
+    db.from("deposits").select("id, room_id, amount, paid_amount, status").eq("user_id", user.id).in("status", ["active", "holding", "held"]),
   ]);
-  const firstError = housesRes.error || roomsRes.error || invoicesRes.error || txRes.error || contractsRes.error;
+  const firstError = housesRes.error || roomsRes.error || invoicesRes.error || txRes.error || contractsRes.error || depositsRes.error;
   if (firstError) return c.json({ error: firstError.message }, 500);
 
   const houses = housesRes.data || [];
@@ -391,13 +401,14 @@ ownerRoutes.get("/dashboard-summary", cacheMiddleware(30), async (c) => {
   const txs = (txRes.data || []).filter((tx: any) => !isDepositTransactionRow(tx) && inScopeTransaction(tx));
 
   const today = new Date().toISOString().slice(0, 10);
-  const blank = () => ({ billed: 0, collected: 0, receivable: 0, overdue: 0, notDue: 0, expense: 0, overdueCount: 0, overdueDaysTotal: 0 });
+  const blank = () => ({ billed: 0, collected: 0, invoicePaid: 0, receivable: 0, overdue: 0, notDue: 0, expense: 0, overdueCount: 0, overdueDaysTotal: 0 });
   const totals = blank();
   for (const invoice of invoices) {
     const billed = Number((invoice as any).total_amount || 0);
     const paid = Math.min(billed, Number((invoice as any).paid_amount || 0));
     const remaining = Math.max(0, billed - paid);
     totals.billed += billed;
+    totals.invoicePaid += paid;
     totals.receivable += remaining;
     if (remaining > 0) {
       const dueDate = String((invoice as any).due_date || monthEnd);
@@ -419,11 +430,15 @@ ownerRoutes.get("/dashboard-summary", cacheMiddleware(30), async (c) => {
       expenseByCategory.set(label, (expenseByCategory.get(label) || 0) + amount);
     }
   }
+  const depositsHeld = (depositsRes.data || [])
+    .filter((dep: any) => !facilityId || roomIds.has(String(dep.room_id)))
+    .reduce((sum: number, dep: any) => sum + Math.max(0, Number(dep.paid_amount ?? dep.amount ?? 0)), 0);
   const profit = totals.billed - totals.expense;
   const occupancy = {
     total: rooms.length,
-    occupied: rooms.filter((room: any) => String(room.status).toLowerCase() === "occupied").length,
+    occupied: rooms.filter((room: any) => ["occupied", "occupied_soon"].includes(String(room.status).toLowerCase())).length,
     vacant: rooms.filter((room: any) => ["vacant", "available"].includes(String(room.status).toLowerCase())).length,
+    reserved: rooms.filter((room: any) => String(room.status).toLowerCase() === "reserved").length,
     maintenance: rooms.filter((room: any) => String(room.status).toLowerCase() === "maintenance").length,
     expiringContracts: (contractsRes.data || []).filter((contract: any) => contract.status === "active" && roomIds.has(String(contract.room_id)) && contract.end_date && contract.end_date >= today && contract.end_date <= new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10)).length,
   };
@@ -435,13 +450,13 @@ ownerRoutes.get("/dashboard-summary", cacheMiddleware(30), async (c) => {
     const receivable = houseInvoices.reduce((sum: number, invoice: any) => sum + Math.max(0, Number(invoice.total_amount || 0) - Number(invoice.paid_amount || 0)), 0);
     const overdue = houseInvoices.reduce((sum: number, invoice: any) => sum + (Math.max(0, Number(invoice.total_amount || 0) - Number(invoice.paid_amount || 0)) > 0 && today > String(invoice.due_date || monthEnd) ? Math.max(0, Number(invoice.total_amount || 0) - Number(invoice.paid_amount || 0)) : 0), 0);
     const collected = (txRes.data || []).filter((tx: any) => tx.type === "income" && !isDepositTransactionRow(tx) && houseRoomIds.has(String(invoiceById.get(String(tx.invoice_id))?.room_id))).reduce((sum: number, tx: any) => sum + Number(tx.amount || 0), 0);
-    const occupied = houseRooms.filter((room: any) => String(room.status).toLowerCase() === "occupied").length;
+    const occupied = houseRooms.filter((room: any) => ["occupied", "occupied_soon"].includes(String(room.status).toLowerCase())).length;
     return { id: house.id, name: house.name, occupancyRate: houseRooms.length ? Math.round((occupied / houseRooms.length) * 100) : 0, collectedRate: billed ? Math.round((collected / billed) * 100) : 0, overdue, receivable, billed, collected, roomCount: houseRooms.length, occupied };
   });
 
   return c.json({
     period: { month, year }, facilities: houses, scope: { facilityId },
-    totals: { ...totals, profit, margin: totals.billed > 0 ? profit / totals.billed : 0, netCashflow: totals.collected - totals.expense, collectionRate: totals.billed > 0 ? totals.collected / totals.billed : 0, averageOverdueDays: totals.overdueCount ? Math.round(totals.overdueDaysTotal / totals.overdueCount) : 0 },
+    totals: { ...totals, depositsHeld, profit, margin: totals.billed > 0 ? profit / totals.billed : 0, netCashflow: totals.collected - totals.expense, collectionRate: totals.billed > 0 ? totals.collected / totals.billed : 0, averageOverdueDays: totals.overdueCount ? Math.round(totals.overdueDaysTotal / totals.overdueCount) : 0 },
     occupancy, facilitiesPerformance: byFacility.sort((a, b) => b.overdue - a.overdue || a.collectedRate - b.collectedRate),
     expenseComposition: [...expenseByCategory.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([name, amount]) => ({ name, amount })),
   });
@@ -463,6 +478,8 @@ const roomSchema = z.object({
   price: z.number().min(0),
   area: z.number().nonnegative().optional(),
   maxPeople: z.number().int().positive().optional(),
+  hasAc: z.boolean().optional(),
+  has_ac: z.boolean().optional(),
   blockId: z.string().uuid().nullable().optional(),
   status: z.enum(["AVAILABLE", "OCCUPIED", "MAINTENANCE"]).default("AVAILABLE"),
 });
@@ -904,7 +921,7 @@ ownerRoutes.post("/boarding-houses/:id/rooms", async (c) => {
   }
   // ──────────────────────────────────────────────────────────
 
-  const { name, price, status, area, maxPeople, blockId } = validation.data;
+  const { name, price, status, area, maxPeople, hasAc, has_ac, blockId } = validation.data;
 
   if (blockId) {
     const { data: block } = await c.get("supabase").from("facility_blocks").select("id").eq("id", blockId).eq("boarding_house_id", bhId).eq("owner_id", currentUser.id).maybeSingle();
@@ -921,6 +938,7 @@ ownerRoutes.post("/boarding-houses/:id/rooms", async (c) => {
       price,
       area: area ?? 0,
       max_people: maxPeople ?? 1,
+      has_ac: Boolean(hasAc ?? has_ac ?? false),
       block_id: blockId ?? null,
       status,
     })
@@ -934,6 +952,7 @@ ownerRoutes.post("/boarding-houses/:id/rooms", async (c) => {
 
   invalidateCache("/owner/boarding-houses", currentUser.id);
   invalidateCache("/owner/dashboard-init", currentUser.id);
+  invalidateCache("/owner/dashboard-summary", currentUser.id);
 
   return c.json(
     {
@@ -943,6 +962,7 @@ ownerRoutes.post("/boarding-houses/:id/rooms", async (c) => {
       price: room.price,
       area: room.area,
       maxPeople: room.max_people,
+      has_ac: room.has_ac,
       status: room.status,
       block_id: room.block_id,
       createdAt: room.created_at,
@@ -993,7 +1013,7 @@ ownerRoutes.patch("/rooms/:id", async (c) => {
       .select("id")
       .eq("id", validation.data.blockId)
       .eq("boarding_house_id", roomCheck.data.boarding_house_id)
-      .eq("user_id", currentUser.id)
+      .eq("owner_id", currentUser.id)
       .maybeSingle();
     if (blockCheck.error || !blockCheck.data) {
       return c.json({ error: "Khu/Tầng không hợp lệ hoặc không thuộc cơ sở này." }, 400);
@@ -1003,6 +1023,10 @@ ownerRoutes.patch("/rooms/:id", async (c) => {
   const updateData: Record<string, unknown> = { ...validation.data };
   if (validation.data.blockId !== undefined) updateData.block_id = validation.data.blockId;
   delete updateData.blockId;
+  if (validation.data.hasAc !== undefined) {
+    updateData.has_ac = validation.data.hasAc;
+    delete updateData.hasAc;
+  }
   if ((validation.data as any).maxPeople !== undefined) {
     updateData.max_people = (validation.data as any).maxPeople;
     delete updateData.maxPeople;

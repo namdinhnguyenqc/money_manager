@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
+import bcrypt from "bcryptjs";
 import { OAuth2Client } from "google-auth-library";
 import { supabaseAdmin } from "../lib/supabase.js";
 import {
@@ -138,6 +139,33 @@ const googleAuthSchema = z.object({
 
 const ownerGoogleAuthSchema = z.object({
   idToken: z.string().optional(),
+});
+
+const BCRYPT_ROUNDS = 10;
+
+const ownerRegisterSchema = z.object({
+  name: z
+    .string()
+    .trim()
+    .min(2, "Vui lòng nhập họ tên (tối thiểu 2 ký tự).")
+    .max(100, "Họ tên tối đa 100 ký tự."),
+  email: z
+    .string()
+    .trim()
+    .email("Email không hợp lệ.")
+    .max(255, "Email quá dài."),
+  password: z
+    .string()
+    .min(8, "Mật khẩu phải có ít nhất 8 ký tự.")
+    .max(128, "Mật khẩu tối đa 128 ký tự."),
+});
+
+const ownerPasswordLoginSchema = z.object({
+  email: z.string().trim().email("Email không hợp lệ."),
+  password: z
+    .string()
+    .min(8, "Mật khẩu phải có ít nhất 8 ký tự.")
+    .max(128, "Mật khẩu tối đa 128 ký tự."),
 });
 
 const refreshSchema = z.object({
@@ -886,6 +914,199 @@ authRoutes.post("/owner-google", publicAuthRateLimit("/auth/owner-google", 20, 6
   return c.json(result);
 });
 
+// POST /auth/owner-register — Email + Password registration for Owner (Web & Mobile)
+authRoutes.post("/owner-register", publicAuthRateLimit("/auth/owner-register", 15, 60_000), async (c) => {
+  const parsed = await parseJson(c, ownerRegisterSchema);
+  if (!parsed.ok) return parsed.response;
+
+  const email = parsed.data.email.toLowerCase();
+  const name = parsed.data.name;
+  const password = parsed.data.password;
+  const ip = getClientIp(c);
+  const deviceInfo = getDeviceInfo(c);
+
+  const { data: existingUserRaw, error: findError } = await supabaseAdmin
+    .from("users")
+    .select("id, email, status, password_hash")
+    .ilike("email", email)
+    .maybeSingle();
+
+  if (findError && findError.code !== "PGRST116") {
+    console.error("Error checking existing owner during register:", safeSupabaseError(findError));
+    return c.json({ code: "SERVER_ERROR", message: "Không thể kiểm tra tài khoản lúc này." }, 500);
+  }
+
+  let existingUser = existingUserRaw;
+  if (existingUser?.status === "DELETED") {
+    try {
+      await purgeDeletedUserForSignup(existingUser.id);
+      existingUser = null;
+    } catch (error) {
+      console.error("Failed to purge deleted owner before register:", safeSupabaseError(error));
+      return c.json({ code: "SERVER_ERROR", message: "Không thể làm mới tài khoản đã xóa. Vui lòng thử lại." }, 500);
+    }
+  }
+
+  if (existingUser) {
+    return c.json(
+      {
+        code: "EMAIL_ALREADY_EXISTS",
+        message: "Email này đã được đăng ký. Vui lòng chuyển sang Đăng nhập hoặc dùng email khác.",
+      },
+      409,
+    );
+  }
+
+  const [passwordHash, ownerBasicRoleId, requireForm, autoApprove] = await Promise.all([
+    bcrypt.hash(password, BCRYPT_ROUNDS),
+    getRoleId("OWNER_BASIC"),
+    isOwnerRequireProfileFormEnabled(),
+    isOwnerAutoApproveEnabled(),
+  ]);
+
+  const effectiveIsProfileCompleted = !requireForm;
+  const effectiveStep = effectiveIsProfileCompleted
+    ? (autoApprove ? "DONE" : "PENDING_APPROVAL")
+    : "COMPLETE_PROFILE";
+  const initialStatus = effectiveStep === "PENDING_APPROVAL" ? "PENDING_APPROVAL" : "ACTIVE";
+
+  const { data: createdUser, error: createError } = await supabaseAdmin
+    .from("users")
+    .insert({
+      email,
+      name,
+      password_hash: passwordHash,
+      role: "OWNER",
+      role_id: ownerBasicRoleId,
+      status: initialStatus,
+      provider: "EMAIL",
+      is_profile_completed: effectiveIsProfileCompleted,
+      onboarding_step: effectiveStep,
+      last_login_at: new Date().toISOString(),
+    })
+    .select("id, email, name, avatar, role, status, provider, is_profile_completed, onboarding_step")
+    .single();
+
+  if (createError || !createdUser) {
+    if (createError?.code === "23505") {
+      return c.json(
+        { code: "EMAIL_ALREADY_EXISTS", message: "Email này đã được đăng ký. Vui lòng đăng nhập." },
+        409,
+      );
+    }
+    console.error("Error creating email/password owner user:", safeSupabaseError(createError));
+    return c.json({ code: "SERVER_ERROR", message: "Không thể tạo tài khoản. Vui lòng thử lại." }, 500);
+  }
+
+  auditLog("OWNER_REGISTER_SUCCESS", createdUser.id, { provider: "EMAIL", ip });
+  await logLoginAttempt(createdUser.id, true, undefined, ip, deviceInfo);
+
+  const result = await createAuthResponse(createdUser, true, null);
+  if (result.refreshToken) {
+    setRefreshCookie(c, result.refreshToken);
+    if (!isNativeClientPlatform(c.req.header("x-client-platform"))) {
+      delete (result as any).refreshToken;
+    }
+  }
+  return c.json(result, 201);
+});
+
+// POST /auth/owner-login — Email + Password login for Owner (Web & Mobile)
+authRoutes.post("/owner-login", publicAuthRateLimit("/auth/owner-login", 20, 60_000), async (c) => {
+  const parsed = await parseJson(c, ownerPasswordLoginSchema);
+  if (!parsed.ok) return parsed.response;
+
+  const email = parsed.data.email.toLowerCase();
+  const password = parsed.data.password;
+  const ip = getClientIp(c);
+  const deviceInfo = getDeviceInfo(c);
+
+  const { data: existingUserRaw, error: findError } = await supabaseAdmin
+    .from("users")
+    .select("*, user_profiles(*)")
+    .ilike("email", email)
+    .maybeSingle();
+
+  if (findError && findError.code !== "PGRST116") {
+    console.error("Error finding owner during password login:", safeSupabaseError(findError));
+    return c.json({ code: "SERVER_ERROR", message: "Lỗi máy chủ, vui lòng thử lại." }, 500);
+  }
+
+  let existingUser: any = existingUserRaw;
+  if (!existingUser) {
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    await logLoginAttempt(null, false, "INVALID_CREDENTIALS", ip, deviceInfo);
+    return c.json({ code: "INVALID_CREDENTIALS", message: "Email hoặc mật khẩu không chính xác." }, 401);
+  }
+
+  if (existingUser.status === "BLOCKED") {
+    await logLoginAttempt(existingUser.id, false, "ACCOUNT_BLOCKED", ip, deviceInfo);
+    return c.json({ code: "ACCOUNT_BLOCKED", message: "Tài khoản của bạn đã bị khóa. Vui lòng liên hệ quản trị viên." }, 403);
+  }
+  if (existingUser.status === "REJECTED" || existingUser.onboarding_step === "REJECTED") {
+    await logLoginAttempt(existingUser.id, false, "ACCOUNT_REJECTED", ip, deviceInfo);
+    return c.json({ code: "ACCOUNT_REJECTED", message: "Tài khoản của bạn chưa được duyệt hoặc đã bị từ chối." }, 403);
+  }
+  if (existingUser.status === "DELETED") {
+    await logLoginAttempt(existingUser.id, false, "ACCOUNT_DELETED", ip, deviceInfo);
+    return c.json({ code: "ACCOUNT_DELETED", message: "Tài khoản này đã bị xóa." }, 403);
+  }
+
+  if (!existingUser.password_hash) {
+    await logLoginAttempt(existingUser.id, false, "PASSWORD_NOT_SET", ip, deviceInfo);
+    return c.json(
+      {
+        code: "PASSWORD_NOT_SET",
+        message: "Tài khoản này trước đây đăng nhập bằng Google và chưa có mật khẩu. Vui lòng liên hệ quản trị viên để cấp mật khẩu hoặc đăng ký bằng email mới.",
+      },
+      401,
+    );
+  }
+
+  const passwordValid = await bcrypt.compare(password, String(existingUser.password_hash));
+  if (!passwordValid) {
+    await logLoginAttempt(existingUser.id, false, "INVALID_CREDENTIALS", ip, deviceInfo);
+    return c.json({ code: "INVALID_CREDENTIALS", message: "Email hoặc mật khẩu không chính xác." }, 401);
+  }
+
+  if (existingUser.role === "USER") {
+    const ownerBasicRoleId = await getRoleId("OWNER_BASIC");
+    const { data: upgradedUser } = await supabaseAdmin
+      .from("users")
+      .update({ role: "OWNER", role_id: ownerBasicRoleId })
+      .eq("id", existingUser.id)
+      .select("*, user_profiles(*)")
+      .single();
+    if (upgradedUser) existingUser = upgradedUser;
+  }
+
+  if (!["OWNER", "ADMIN", "SUPER_ADMIN"].includes(existingUser.role)) {
+    return c.json({ code: "OWNER_ACCESS_REQUIRED", message: "Tài khoản này không có quyền chủ trọ." }, 403);
+  }
+
+  supabaseAdmin
+    .from("users")
+    .update({ last_login_at: new Date().toISOString() })
+    .eq("id", existingUser.id)
+    .then(({ error }) => {
+      if (error) console.error("Async last_login_at update failed:", error);
+    });
+
+  const preFetchedProfile = existingUser?.user_profiles
+    ? (Array.isArray(existingUser.user_profiles) ? existingUser.user_profiles[0] : existingUser.user_profiles)
+    : null;
+
+  await logLoginAttempt(existingUser.id, true, undefined, ip, deviceInfo);
+  const result = await createAuthResponse(existingUser, false, preFetchedProfile);
+  if (result.refreshToken) {
+    setRefreshCookie(c, result.refreshToken);
+    if (!isNativeClientPlatform(c.req.header("x-client-platform"))) {
+      delete (result as any).refreshToken;
+    }
+  }
+  return c.json(result);
+});
+
 // POST /auth/refresh
 authRoutes.post("/refresh", async (c) => {
   if (!isTrustedBrowserOrigin({
@@ -911,7 +1132,12 @@ authRoutes.post("/refresh", async (c) => {
     .eq("token_hash", tokenHash)
     .single();
 
-  if (findError || !tokenRecord) {
+  if (findError && findError.code !== "PGRST116") {
+    console.error("Database error looking up refresh token:", safeSupabaseError(findError));
+    return c.json({ code: "SERVICE_UNAVAILABLE", message: "Hệ thống đang bận, vui lòng thử lại." }, 503);
+  }
+
+  if (!tokenRecord) {
     auditLog("REFRESH_FAILED_NOT_FOUND", null, { hasCookie: Boolean(getCookieValue(c.req.header("Cookie"), "refreshToken")) });
     return c.json({ code: "REFRESH_TOKEN_EXPIRED", message: "Phiên đăng nhập đã hết hạn." }, 401);
   }
@@ -942,16 +1168,10 @@ authRoutes.post("/refresh", async (c) => {
       return c.json(replayResponse);
     }
 
-    // Token was already revoked and is not in the in-memory rotation replay grace cache:
-    // reject and revoke all active sessions for this user to stop token reuse / post-logout replay.
-    await supabaseAdmin
-      .from("refresh_tokens")
-      .update({ revoked_at: new Date().toISOString() })
-      .eq("user_id", tokenRecord.user_id)
-      .is("revoked_at", null);
-    clearAuthCacheForUser(tokenRecord.user_id);
-    auditLog("REFRESH_FAILED_REUSED", tokenRecord.user_id);
-    return c.json({ code: "REFRESH_TOKEN_REUSED", message: "Phiên đăng nhập không còn hợp lệ." }, 401);
+    // Only reject this revoked token without nuking other active device sessions
+    // (critical on serverless deployments where network retries hit different instances).
+    auditLog("REFRESH_FAILED_REVOKED", tokenRecord.user_id);
+    return c.json({ code: "REFRESH_TOKEN_REVOKED", message: "Phiên đăng nhập không còn hợp lệ." }, 401);
   }
 
   if (new Date(tokenRecord.expires_at) < new Date()) {
@@ -977,58 +1197,33 @@ authRoutes.post("/refresh", async (c) => {
     }, 403);
   }
   const profileMeta = await buildProfileAuthMeta(user);
-  const nextSessionId = crypto.randomUUID();
+  // Keep the same sessionId & refresh token (sliding window) so serverless retries
+  // and concurrent in-flight API requests never collide with SESSION_REVOKED / REFRESH_TOKEN_REUSED.
+  // Explicit /auth/logout, /auth/logout-all, and account block/delete still revoke immediately.
+  const activeSessionId = tokenRecord.id;
   const authUser = {
     ...user,
-    sessionId: nextSessionId,
+    sessionId: activeSessionId,
     isProfileCompleted: profileMeta.isProfileCompleted,
     onboardingStep: profileMeta.onboardingStep,
   };
   const accessToken = await generateAccessToken(authUser);
-  const nextRefreshToken = await generateRefreshToken();
-  const nextTokenHash = await hashToken(nextRefreshToken);
+  const currentRefreshToken = parsed.data.refreshToken;
   const expiresAt = addDays(new Date(), env.REFRESH_TOKEN_EXPIRY_DAYS);
-  const revokedAt = new Date().toISOString();
 
-  const { data: revokedRows, error: revokeError } = await supabaseAdmin
-    .from("refresh_tokens")
-    .update({ revoked_at: revokedAt })
-    .eq("token_hash", tokenHash)
-    .is("revoked_at", null)
-    .select("id");
-
-  if (revokeError) {
-    console.error("Error rotating refresh token:", safeSupabaseError(revokeError));
-    return c.json({ code: "SESSION_ROTATION_FAILED", message: "Không thể gia hạn phiên đăng nhập." }, 500);
-  }
-  if (!revokedRows || revokedRows.length === 0) {
-    return c.json({ code: "REFRESH_TOKEN_REUSED", message: "Phiên đăng nhập không còn hợp lệ." }, 401);
+  const currentExpiryMs = new Date(tokenRecord.expires_at).getTime();
+  if (expiresAt.getTime() - currentExpiryMs > 60 * 60 * 1000) {
+    supabaseAdmin
+      .from("refresh_tokens")
+      .update({ expires_at: expiresAt.toISOString() })
+      .eq("id", activeSessionId)
+      .then(({ error }) => {
+        if (error) console.warn("Non-fatal sliding refresh expiry update failed:", error.message);
+      });
   }
 
-  const { error: insertError } = await supabaseAdmin.from("refresh_tokens").insert({
-    id: nextSessionId,
-    user_id: tokenRecord.user_id,
-    token_hash: nextTokenHash,
-    expires_at: expiresAt.toISOString(),
-  });
-
-  if (insertError) {
-    console.error("Error inserting rotated refresh token:", safeSupabaseError(insertError));
-    return c.json({ code: "SESSION_ROTATION_FAILED", message: "Không thể gia hạn phiên đăng nhập." }, 500);
-  }
-
-  setRefreshCookie(c, nextRefreshToken);
-  recentRefreshRotations.set(tokenHash, {
-    userId: tokenRecord.user_id,
-    accessToken,
-    refreshToken: nextRefreshToken,
-    expiresAt: expiresAt.toISOString(),
-    user,
-    nextSessionId,
-    expiresAtMs: Date.now() + REFRESH_REPLAY_GRACE_MS,
-  });
-
-  auditLog("REFRESH_SUCCESS", user.id, { sessionId: nextSessionId });
+  setRefreshCookie(c, currentRefreshToken);
+  auditLog("REFRESH_SUCCESS", user.id, { sessionId: activeSessionId });
 
   const responseData: any = {
     accessToken,
@@ -1040,7 +1235,7 @@ authRoutes.post("/refresh", async (c) => {
       id: user.id,
       email: user.email,
       name: user.name,
-      avatarUrl: user.avatarUrl,
+      avatarUrl: user.avatarUrl ?? user.avatar ?? null,
       role: user.role,
       status: user.status,
       isProfileCompleted: profileMeta.isProfileCompleted,
@@ -1051,7 +1246,7 @@ authRoutes.post("/refresh", async (c) => {
   };
 
   if (isNativeClientPlatform(c.req.header("x-client-platform"))) {
-    responseData.refreshToken = nextRefreshToken;
+    responseData.refreshToken = currentRefreshToken;
   }
 
   return c.json(responseData);
