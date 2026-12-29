@@ -1,52 +1,123 @@
-# Money Manager / Room Rental Ops
+# TrọCare — Nền tảng Quản lý Phòng trọ & Tài chính
 
-## Which directory is which app
+Monorepo cho hệ sinh thái **TrọCare**, phục vụ quản lý dãy trọ, phòng, khách thuê, đặt cọc VietQR, hợp đồng, điện nước, hóa đơn, đối soát SePay, gửi nhắc Zalo và sổ quỹ thu chi.
 
-The directory names are misleading and have caused a production misconfiguration
-before — read this table before touching any deploy setting.
+## Kiến trúc hệ thống
 
-| Directory | What it actually is | Deploys to | Root Directory |
-|---|---|---|---|
-| `web-admin/` | **Web for landlords** (owner app) — *not* the admin portal, despite the name. 38 owner pages + landing. | `trocare-production` | `web-admin` |
-| `admin-portal/` | **The real internal admin portal.** Only place with `/admin/owners` and `/admin/users`. | `tcare.production` | `admin-portal` |
-| `backend/` | Hono API. | Vercel (`trocare-api`) | `backend` |
-| `mobile/` | Expo / React Native app for landlords (TrọCare Owner). | EAS | — |
-| `tenant-mobile/` | Expo / React Native app for tenants (TrọCare Tenant). | EAS | — |
-
-⚠️ **Do not add a `vercel.json` to this root.** One used to live here forcing
-`npm --prefix web-admin run build`. A repo-root `vercel.json` applies to any
-Vercel project whose Root Directory is `.` and **overrides that project's
-dashboard settings**, so `tcare.production` — configured to build
-`admin-portal` — silently shipped the owner app instead, and reverted to it on
-every push. Each app already carries its own `vercel.json`; keep the config
-next to the app it configures.
-
-`admin-portal/` is intentionally **not** an npm workspace (it keeps its own
-lockfile and deploys standalone), so `npm run lint/typecheck/test --workspaces`
-skips it. CI has separate steps for it.
-
-## Verifying a deploy
-
-Compiling is not evidence the site works — every outage this repo has shipped
-type-checked cleanly first. After deploying:
-
-```bash
-node tools/smoke-test.mjs           # all targets
-node tools/smoke-test.mjs admin     # one target
+```mermaid
+flowchart LR
+  OwnerWeb["web-admin/ (Next.js — Web Chủ trọ)"] --> API
+  AdminPortal["admin-portal/ (Next.js — Cổng Admin)"] --> API
+  OwnerApp["mobile/ (Expo — App Chủ trọ)"] --> API
+  TenantApp["tenant-mobile/ (Expo — App Người thuê)"] --> API
+  API["backend/ (Hono API — Vercel sin1)"] --> DB[("Supabase PostgreSQL")]
+  API --> Redis[("Upstash Redis — Cache / Rate-limit")]
+  API --> Zalo["Zalo (zca-js / OA)"]
+  SePay["SePay Webhook"] --> API
 ```
 
-It asserts each host serves the app it is supposed to, not merely that it
-answers with HTTP 200.
+## Cấu trúc thư mục
 
-Start local development from the repo root:
+| Thư mục | Vai trò thực tế | Deploy | Workspace |
+|---|---|---|---|
+| `web-admin/` | **Web cho chủ trọ** *(không phải cổng admin)* | Vercel (`trocare-production`) | Root npm workspace |
+| `admin-portal/` | **Cổng Admin nội bộ** (`/admin/owners`, `/admin/users`, CMS) | Vercel (`tcare.production`) | Độc lập (có lockfile riêng) |
+| `backend/` | **Hono REST API** (Node.js / Vercel Serverless `sin1`) | Vercel (`trocare-api`) | Root npm workspace |
+| `mobile/` | **App chủ trọ** (Expo / React Native) | Gradle APK / EAS | Root npm workspace |
+| `tenant-mobile/` | **App người thuê** (Expo / React Native) | Gradle APK / EAS | Độc lập |
+| `tools/` | Script vận hành: `clean.mjs`, `smoke-test.mjs`, `perf-benchmark.mjs` | Local / CI | — |
+
+> ⚠️ **Lưu ý quan trọng khi deploy:** **Không thêm `vercel.json` ở thư mục gốc.** Mỗi app (`web-admin/`, `admin-portal/`, `backend/`) đã có `vercel.json` riêng; file `vercel.json` ở root sẽ ghi đè cấu hình project trên Vercel và gây deploy nhầm ứng dụng.
+
+---
+
+## Yêu cầu môi trường
+
+- **Node.js 22+** (CI chạy Node 22)
+- **JDK 17+** & **Android SDK** (nếu build APK local)
+
+### Biến môi trường
+
+Copy từ file `.env.example` tương ứng (tuyệt đối không commit file `.env` thật):
+
+| App | File env | Biến chính |
+|---|---|---|
+| `backend/` | `backend/.env` | `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `JWT_SECRET`, `GOOGLE_CLIENT_ID(S)`, `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `CORS_ORIGINS`, `SEPAY_*`, `UPSTASH_REDIS_REST_*` |
+| `web-admin/` | `web-admin/.env.local` | `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_GOOGLE_CLIENT_ID` |
+| `mobile/` | `mobile/.env` | `EXPO_PUBLIC_API_URL`, `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID`, `EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID` |
+
+---
+
+## Chạy Local
 
 ```bash
+# Cài dependencies cho toàn bộ workspace (backend, web-admin, mobile)
+npm install
+
+# Chạy song song Backend (:8787) và Web chủ trọ (:3001)
 npm run local
 ```
 
-Default local URLs:
+Chạy riêng từng app:
 
-- Frontend: `http://localhost:3001`
-- Backend: `http://localhost:8787`
+```bash
+npm run local:backend   # http://localhost:8787
+npm run local:ui        # http://localhost:3001
+npm --prefix admin-portal install && npm --prefix admin-portal run dev  # http://localhost:3011
+```
 
-The canonical documentation set is in [`docs/README.md`](docs/README.md). Start there before changing business logic, APIs, or UI flows.
+> **Chế độ Demo UI (không chạm DB thật):** Trên `web-admin`, bật `localStorage.setItem('trocare.demoMode', '1')` hoặc truy cập `/demo`.
+
+---
+
+## Build APK Android (`mobile/`)
+
+```powershell
+# 1. Prebuild native Android (nếu chưa có thư mục mobile/android)
+cd mobile
+npx expo prebuild --platform android --no-install
+
+# 2. Build bản release trỏ về API production
+cd android
+$env:EXPO_PUBLIC_API_URL = "https://trocare-api.vercel.app"
+.\gradlew.bat assembleRelease --no-daemon
+```
+
+File APK đầu ra: `mobile/android/app/build/outputs/apk/release/app-release.apk`.
+
+---
+
+## Kiểm thử, Benchmark & Dọn dung lượng
+
+```bash
+# Kiểm tra kiểu, lint và unit test
+npm run typecheck
+npm run lint
+npm test                              # backend + web-admin
+npm --prefix admin-portal test        # admin-portal
+
+# Smoke test cả 3 host sau khi deploy
+node tools/smoke-test.mjs             # toàn bộ
+node tools/smoke-test.mjs admin       # chỉ 1 target
+
+# Benchmark độ trễ HTTP (avg / p50 / p95 / p99)
+node tools/perf-benchmark.mjs https://trocare-api.vercel.app/health --requests 30 --concurrency 5
+
+# Dọn cache build (.next, dist, Gradle/.cxx) để giải phóng dung lượng sau khi build APK/Web
+npm run clean                         # giữ nguyên node_modules
+npm run clean:all                     # xóa cả node_modules
+```
+
+---
+
+## Database & Quy tắc nghiệp vụ cốt lõi
+
+### Migration
+- Migration mới đặt tại `backend/supabase/migrations/` theo định dạng `YYYYMMDD_ten_migration.sql` (chỉ thêm, không phá: `IF NOT EXISTS`, `CREATE OR REPLACE FUNCTION`).
+- Chạy tay trong **Supabase Dashboard → SQL Editor** trước khi deploy code sử dụng bảng/cột mới, kèm `NOTIFY pgrst, 'reload schema';` ở cuối file.
+
+### Quy tắc hệ thống
+- **Cách ly dữ liệu (Multi-tenant):** Backend dùng Service Role (bỏ qua RLS), nên mọi truy vấn phải lọc chặt theo `user_id` / `owner_id`.
+- **Thao tác tiền nguyên tử (Atomic SQL RPC):** Thu tiền dùng `apply_invoice_payment_atomic`, trả phòng dùng `terminate_contract_atomic`, điều chỉnh ví dùng `adjust_wallet_balance`.
+- **Trạng thái phòng & Hóa đơn:** Tạo hợp đồng → `occupied`; trả phòng → `vacant`. Mỗi phòng/hợp đồng chỉ có 1 hóa đơn mỗi kỳ (ngày chốt 1–28); tháng đầu không trọn tháng hỗ trợ tính theo ngày ở.
+- **Bảo vệ serverless:** Mọi lời gọi mạng ra ngoài (`Zalo`, `Expo Push`, `VietQR`, `revalidate`) đều đi qua `fetchWithTimeout` (`backend/src/lib/http.ts`); rate-limit, admin lockout, token revocation và Zalo bulk jobs tự động dùng **Upstash Redis** khi cấu hình biến môi trường (có fallback RAM an toàn).
