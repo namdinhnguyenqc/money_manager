@@ -1019,8 +1019,9 @@ authRoutes.post("/owner-register", publicAuthRateLimit("/auth/owner-register", 1
 
   const result = await createAuthResponse(createdUser, true, null);
   if (result.refreshToken) {
-    setRefreshCookie(c, result.refreshToken);
-    if (!isNativeClientPlatform(c.req.header("x-client-platform"))) {
+    if (isNativeClientPlatform(c.req.header("x-client-platform"))) {
+      setRefreshCookie(c, result.refreshToken);
+    } else {
       delete (result as any).refreshToken;
     }
   }

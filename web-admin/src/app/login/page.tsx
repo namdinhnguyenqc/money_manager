@@ -29,6 +29,7 @@ export default function LoginPage() {
   const [agreed, setAgreed] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [authError, setAuthError] = useState("");
+  const [authSuccess, setAuthSuccess] = useState("");
   const [isLocalHost, setIsLocalHost] = useState(false);
   const [localUser, setLocalUser] = useState("admin");
   const [localPass, setLocalPass] = useState("123123");
@@ -58,6 +59,7 @@ export default function LoginPage() {
   const handlePasswordAuth = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError("");
+    setAuthSuccess("");
 
     const trimmedName = name.trim();
     const trimmedUsername = username.trim().toLowerCase();
@@ -101,6 +103,17 @@ export default function LoginPage() {
       const authData = await res.json().catch(() => ({}));
       if (!res.ok) {
         throw new Error(authData?.message || authData?.error || `Lỗi máy chủ (${res.status})`);
+      }
+
+      if (mode === "register") {
+        clearClientSession({ broadcast: false });
+        setMode("login");
+        setName("");
+        setPassword("");
+        setConfirmPassword("");
+        setAuthSuccess("Đăng ký tài khoản thành công! Vui lòng đăng nhập bằng tài khoản vừa tạo.");
+        setSubmitting(false);
+        return;
       }
 
       const accessToken = authData?.accessToken || authData?.session?.access_token;
@@ -298,6 +311,7 @@ export default function LoginPage() {
                 onClick={() => {
                   setMode("register");
                   setAuthError("");
+                  setAuthSuccess("");
                 }}
                 className={`h-9 rounded-lg text-sm leading-none font-semibold transition-colors ${
                   mode === "register" ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-700"
@@ -398,6 +412,12 @@ export default function LoginPage() {
                   </span>
                 </label>
               </>
+            )}
+
+            {authSuccess && (
+              <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-semibold text-emerald-700">
+                {authSuccess}
+              </div>
             )}
 
             {authError && (
