@@ -178,7 +178,7 @@ export default function LoginPage() {
         }}
       />
 
-      <section className="relative w-full max-w-[1360px] min-h-0 grid grid-cols-1 lg:grid-cols-[1.12fr_.78fr] gap-8 items-stretch z-10">
+      <section className="relative w-full max-w-[1360px] lg:min-h-[760px] grid grid-cols-1 lg:grid-cols-[1.12fr_.78fr] gap-8 items-stretch z-10">
         {/* Left Hero Card */}
         <aside
           className="relative hidden lg:flex flex-col justify-between overflow-hidden rounded-[32px] p-10 text-white shadow-[0_32px_100px_rgba(15,23,42,0.24)]"
@@ -264,49 +264,50 @@ export default function LoginPage() {
           </div>
         </aside>
 
-        {/* Right Email & Password Auth Card */}
-        <section className="relative overflow-hidden rounded-[24px] sm:rounded-[28px] p-6 sm:p-8 md:p-10 border border-slate-200/80 bg-white shadow-[0_20px_60px_rgba(15,23,42,0.08)] flex flex-col justify-center">
-          <header className="relative flex flex-col items-center gap-3 mb-6">
-            <Logo />
-            <div className="text-center">
-              <h2 className="text-[22px] sm:text-[26px] leading-tight font-extrabold tracking-[-0.03em] text-[#0F172A]">
-                {mode === "login" ? "Đăng nhập" : "Đăng ký tài khoản"}
-              </h2>
-              <p className="mt-1 text-slate-500 text-sm font-medium">
-                {mode === "login" ? "Dành cho chủ trọ quản lý trên TrọCare" : "Tạo tài khoản mới với mật khẩu từ 8 ký tự"}
-              </p>
+        {/* Right Username & Password Auth Card */}
+        <section className="relative overflow-hidden rounded-[24px] sm:rounded-[28px] p-6 sm:p-8 md:p-10 border border-slate-200/80 bg-white shadow-[0_20px_60px_rgba(15,23,42,0.08)] flex flex-col justify-between min-h-[680px] lg:min-h-[760px]">
+          <div className="flex flex-col">
+            <header className="relative flex flex-col items-center gap-3 mb-6">
+              <Logo />
+              <div className="text-center min-h-[56px] flex flex-col justify-center">
+                <h2 className="text-[24px] leading-[32px] font-extrabold tracking-[-0.03em] text-[#0F172A]">
+                  {mode === "login" ? "Đăng nhập" : "Đăng ký tài khoản"}
+                </h2>
+                <p className="mt-1 text-slate-500 text-sm leading-5 font-medium">
+                  {mode === "login" ? "Dành cho chủ trọ quản lý trên TrọCare" : "Tạo tài khoản mới với mật khẩu từ 8 ký tự"}
+                </p>
+              </div>
+            </header>
+
+            {/* Mode Tabs */}
+            <div className="grid grid-cols-2 gap-1 rounded-xl border border-slate-200 bg-slate-100/80 p-1 mb-5">
+              <button
+                type="button"
+                onClick={() => {
+                  setMode("login");
+                  setAuthError("");
+                }}
+                className={`h-9 rounded-lg text-sm leading-none font-semibold transition-colors ${
+                  mode === "login" ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-700"
+                }`}
+              >
+                Đăng nhập
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMode("register");
+                  setAuthError("");
+                }}
+                className={`h-9 rounded-lg text-sm leading-none font-semibold transition-colors ${
+                  mode === "register" ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-700"
+                }`}
+              >
+                Đăng ký
+              </button>
             </div>
-          </header>
 
-          {/* Mode Tabs */}
-          <div className="grid grid-cols-2 gap-1 rounded-xl border border-slate-200 bg-slate-100/80 p-1 mb-5">
-            <button
-              type="button"
-              onClick={() => {
-                setMode("login");
-                setAuthError("");
-              }}
-              className={`h-9 rounded-lg text-sm font-semibold transition ${
-                mode === "login" ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-700"
-              }`}
-            >
-              Đăng nhập
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setMode("register");
-                setAuthError("");
-              }}
-              className={`h-9 rounded-lg text-sm font-semibold transition ${
-                mode === "register" ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-700"
-              }`}
-            >
-              Đăng ký
-            </button>
-          </div>
-
-          <form onSubmit={handlePasswordAuth} className="space-y-3.5">
+          <form onSubmit={handlePasswordAuth} className="space-y-3 min-h-[430px] flex flex-col">
             {mode === "register" && (
               <div>
                 <Label htmlFor="owner-name">Họ và tên</Label>
@@ -405,7 +406,7 @@ export default function LoginPage() {
               </div>
             )}
 
-            <Button type="submit" variant="primary" size="md" className="w-full" disabled={submitting}>
+            <Button type="submit" variant="primary" size="md" className="w-full mt-auto" disabled={submitting}>
               {submitting ? (
                 <span className="inline-flex items-center gap-2">
                   <Loader2 size={16} className="animate-spin" />
@@ -473,7 +474,9 @@ export default function LoginPage() {
             </form>
           )}
 
-          <footer className="mt-6 text-center text-slate-500 text-[11px] font-medium">
+          </div>
+
+          <footer className="mt-auto pt-6 text-center text-slate-500 text-[11px] font-medium">
             © {new Date().getFullYear()} TrọCare Platform ·{" "}
             <a href="/terms" className="text-[#2563EB] font-semibold hover:underline">
               Điều khoản
