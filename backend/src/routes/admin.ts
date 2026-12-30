@@ -1543,15 +1543,32 @@ adminRoutes.patch("/roles/:id/permissions", ...adminWithPermission("role.update"
 // Phase 4-8: Owner, tenant, property, room, contract, invoice operations
 // ---------------------------------------------------------------------------
 
+const stripSensitiveUserFields = <T extends Record<string, any>>(row: T): Omit<T, "password_hash"> => {
+  if (!row || typeof row !== "object") return row;
+  const { password_hash: _ignored, ...safe } = row;
+  return safe;
+};
+
 adminRoutes.get("/owners", ...adminWithPermission("owner.view"), async (c) => {
   const { page, limit, offset } = listParams(c);
-  const { keyword = "", status = "" } = c.req.query();
+  const { keyword = "", status = "", provider = "" } = c.req.query();
   let query = supabaseAdmin.from("users").select("*", { count: "exact" }).eq("role", "OWNER");
   query = applyUserSearch(query, keyword);
   if (status) query = query.eq("status", status);
+  if (provider) {
+    const normalizedProvider = provider.trim().toUpperCase();
+    if (normalizedProvider === "LOCAL" || normalizedProvider === "PASSWORD") {
+      query = query.in("provider", ["LOCAL", "PASSWORD"]);
+    } else if (normalizedProvider === "GOOGLE") {
+      query = query.eq("provider", "GOOGLE");
+    }
+  }
   const { data, error, count } = await query.order("created_at", { ascending: false }).range(offset, offset + limit - 1);
   if (error) return jsonDbError(c, error, "Failed to fetch owners");
-  return c.json({ data: data ?? [], pagination: toPagination(page, limit, count || 0) });
+  return c.json({
+    data: (data ?? []).map((row: any) => stripSensitiveUserFields(row)),
+    pagination: toPagination(page, limit, count || 0),
+  });
 });
 
 adminRoutes.get("/owners/:id", ...adminWithPermission("owner.view"), async (c) => {
@@ -1566,7 +1583,7 @@ adminRoutes.get("/owners/:id", ...adminWithPermission("owner.view"), async (c) =
   ]);
   if (owner.error || !owner.data) return c.json({ error: "Owner not found" }, 404);
   return c.json({
-    data: owner.data,
+    data: stripSensitiveUserFields(owner.data),
     summary: {
       properties: houses.data?.length || 0,
       rooms: rooms.data?.length || 0,

@@ -68,3 +68,4 @@ danh_sach_*
 
 # Private local MCP server (never push to main repo)
 mcp-server/
+personal-hub/
