@@ -34,7 +34,7 @@ type ProviderFilter = "" | "GOOGLE" | "LOCAL";
 const formatProviderLabel = (provider?: string | null) => {
   const p = String(provider || "").toUpperCase();
   if (p === "GOOGLE") return "Google";
-  if (p === "LOCAL" || p === "PASSWORD") return "Email & MK";
+  if (["LOCAL", "PASSWORD", "EMAIL", "USERNAME"].includes(p)) return "Tài khoản & MK";
   return p || "Chưa rõ";
 };
 
@@ -89,7 +89,7 @@ export default function AdminOwnersPage() {
                 value={keyword}
                 onChange={(event) => setKeyword(event.target.value)}
                 onKeyDown={(event) => event.key === "Enter" && search()}
-                placeholder="Tìm tên, email, số điện thoại"
+                placeholder="Tìm tên, username/email, số điện thoại"
                 className="h-10 w-full rounded-lg border border-slate-200 bg-white pl-10 pr-3 text-sm outline-none focus:border-blue-500"
               />
             </div>
@@ -114,7 +114,7 @@ export default function AdminOwnersPage() {
           {([
             ["", "Tất cả"],
             ["GOOGLE", "Google"],
-            ["LOCAL", "Email & MK"],
+            ["LOCAL", "Tài khoản & MK"],
           ] as [ProviderFilter, string][]).map(([val, label]) => (
             <button
               key={val || "all"}

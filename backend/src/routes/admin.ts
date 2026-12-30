@@ -1557,8 +1557,8 @@ adminRoutes.get("/owners", ...adminWithPermission("owner.view"), async (c) => {
   if (status) query = query.eq("status", status);
   if (provider) {
     const normalizedProvider = provider.trim().toUpperCase();
-    if (normalizedProvider === "LOCAL" || normalizedProvider === "PASSWORD") {
-      query = query.in("provider", ["LOCAL", "PASSWORD"]);
+    if (["LOCAL", "PASSWORD", "EMAIL", "USERNAME"].includes(normalizedProvider)) {
+      query = query.in("provider", ["LOCAL", "PASSWORD", "EMAIL", "USERNAME"]);
     } else if (normalizedProvider === "GOOGLE") {
       query = query.eq("provider", "GOOGLE");
     }

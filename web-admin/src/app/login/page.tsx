@@ -22,7 +22,7 @@ export default function LoginPage() {
   const [redirecting, setRedirecting] = useState(false);
   const [mode, setMode] = useState<AuthMode>("login");
   const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
+  const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -60,14 +60,14 @@ export default function LoginPage() {
     setAuthError("");
 
     const trimmedName = name.trim();
-    const trimmedEmail = email.trim().toLowerCase();
+    const trimmedUsername = username.trim().toLowerCase();
 
     if (mode === "register" && trimmedName.length < 2) {
       setAuthError("Vui lòng nhập họ và tên (tối thiểu 2 ký tự).");
       return;
     }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
-      setAuthError("Vui lòng nhập địa chỉ email hợp lệ.");
+    if (!/^[a-zA-Z0-9._@-]{3,60}$/.test(trimmedUsername)) {
+      setAuthError("Tên đăng nhập phải từ 3–60 ký tự (chỉ gồm chữ, số, ., _, -, @ và không có khoảng trắng).");
       return;
     }
     if (password.length < MIN_PASSWORD_LENGTH) {
@@ -88,8 +88,8 @@ export default function LoginPage() {
       const endpoint = mode === "register" ? "/auth/owner-register" : "/auth/owner-login";
       const payload =
         mode === "register"
-          ? { name: trimmedName, email: trimmedEmail, password }
-          : { email: trimmedEmail, password };
+          ? { name: trimmedName, username: trimmedUsername, password }
+          : { username: trimmedUsername, password };
 
       const res = await fetch(`${API_URL}${endpoint}`, {
         method: "POST",
@@ -322,14 +322,14 @@ export default function LoginPage() {
             )}
 
             <div>
-              <Label htmlFor="owner-email">Email</Label>
+              <Label htmlFor="owner-username">Tên đăng nhập (Username)</Label>
               <Input
-                id="owner-email"
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="name@example.com"
-                autoComplete="email"
+                id="owner-username"
+                type="text"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                placeholder="Ví dụ: chutro01"
+                autoComplete="username"
                 required
               />
             </div>

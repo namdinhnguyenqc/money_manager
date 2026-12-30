@@ -142,31 +142,47 @@ const ownerGoogleAuthSchema = z.object({
 });
 
 const BCRYPT_ROUNDS = 10;
+const USERNAME_PATTERN = /^[a-zA-Z0-9._@-]{3,60}$/;
 
-const ownerRegisterSchema = z.object({
-  name: z
-    .string()
-    .trim()
-    .min(2, "Vui lòng nhập họ tên (tối thiểu 2 ký tự).")
-    .max(100, "Họ tên tối đa 100 ký tự."),
-  email: z
-    .string()
-    .trim()
-    .email("Email không hợp lệ.")
-    .max(255, "Email quá dài."),
-  password: z
-    .string()
-    .min(8, "Mật khẩu phải có ít nhất 8 ký tự.")
-    .max(128, "Mật khẩu tối đa 128 ký tự."),
-});
+const ownerIdentifierField = z
+  .string()
+  .trim()
+  .min(3, "Tên đăng nhập phải có ít nhất 3 ký tự.")
+  .max(255, "Tên đăng nhập quá dài.")
+  .regex(USERNAME_PATTERN, "Tên đăng nhập chỉ gồm chữ cái, số và ký tự . _ - @ (không có khoảng trắng).");
 
-const ownerPasswordLoginSchema = z.object({
-  email: z.string().trim().email("Email không hợp lệ."),
-  password: z
-    .string()
-    .min(8, "Mật khẩu phải có ít nhất 8 ký tự.")
-    .max(128, "Mật khẩu tối đa 128 ký tự."),
-});
+const ownerRegisterSchema = z
+  .object({
+    name: z
+      .string()
+      .trim()
+      .min(2, "Vui lòng nhập họ tên (tối thiểu 2 ký tự).")
+      .max(100, "Họ tên tối đa 100 ký tự."),
+    username: ownerIdentifierField.optional(),
+    email: ownerIdentifierField.optional(),
+    password: z
+      .string()
+      .min(8, "Mật khẩu phải có ít nhất 8 ký tự.")
+      .max(128, "Mật khẩu tối đa 128 ký tự."),
+  })
+  .refine((data) => Boolean(data.username || data.email), {
+    message: "Vui lòng nhập tên đăng nhập.",
+    path: ["username"],
+  });
+
+const ownerPasswordLoginSchema = z
+  .object({
+    username: ownerIdentifierField.optional(),
+    email: ownerIdentifierField.optional(),
+    password: z
+      .string()
+      .min(8, "Mật khẩu phải có ít nhất 8 ký tự.")
+      .max(128, "Mật khẩu tối đa 128 ký tự."),
+  })
+  .refine((data) => Boolean(data.username || data.email), {
+    message: "Vui lòng nhập tên đăng nhập.",
+    path: ["username"],
+  });
 
 const refreshSchema = z.object({
   refreshToken: z.string().min(10),
@@ -914,12 +930,12 @@ authRoutes.post("/owner-google", publicAuthRateLimit("/auth/owner-google", 20, 6
   return c.json(result);
 });
 
-// POST /auth/owner-register — Email + Password registration for Owner (Web & Mobile)
+// POST /auth/owner-register — Username/Email + Password registration for Owner (Web & Mobile)
 authRoutes.post("/owner-register", publicAuthRateLimit("/auth/owner-register", 15, 60_000), async (c) => {
   const parsed = await parseJson(c, ownerRegisterSchema);
   if (!parsed.ok) return parsed.response;
 
-  const email = parsed.data.email.toLowerCase();
+  const email = (parsed.data.username || parsed.data.email || "").trim().toLowerCase();
   const name = parsed.data.name;
   const password = parsed.data.password;
   const ip = getClientIp(c);
@@ -950,8 +966,8 @@ authRoutes.post("/owner-register", publicAuthRateLimit("/auth/owner-register", 1
   if (existingUser) {
     return c.json(
       {
-        code: "EMAIL_ALREADY_EXISTS",
-        message: "Email này đã được đăng ký. Vui lòng chuyển sang Đăng nhập hoặc dùng email khác.",
+        code: "USERNAME_ALREADY_EXISTS",
+        message: "Tên đăng nhập này đã được sử dụng. Vui lòng chuyển sang Đăng nhập hoặc chọn tên khác.",
       },
       409,
     );
@@ -979,7 +995,7 @@ authRoutes.post("/owner-register", publicAuthRateLimit("/auth/owner-register", 1
       role: "OWNER",
       role_id: ownerBasicRoleId,
       status: initialStatus,
-      provider: "EMAIL",
+      provider: "LOCAL",
       is_profile_completed: effectiveIsProfileCompleted,
       onboarding_step: effectiveStep,
       last_login_at: new Date().toISOString(),
@@ -990,15 +1006,15 @@ authRoutes.post("/owner-register", publicAuthRateLimit("/auth/owner-register", 1
   if (createError || !createdUser) {
     if (createError?.code === "23505") {
       return c.json(
-        { code: "EMAIL_ALREADY_EXISTS", message: "Email này đã được đăng ký. Vui lòng đăng nhập." },
+        { code: "USERNAME_ALREADY_EXISTS", message: "Tên đăng nhập này đã được sử dụng. Vui lòng đăng nhập." },
         409,
       );
     }
-    console.error("Error creating email/password owner user:", safeSupabaseError(createError));
+    console.error("Error creating username/password owner user:", safeSupabaseError(createError));
     return c.json({ code: "SERVER_ERROR", message: "Không thể tạo tài khoản. Vui lòng thử lại." }, 500);
   }
 
-  auditLog("OWNER_REGISTER_SUCCESS", createdUser.id, { provider: "EMAIL", ip });
+  auditLog("OWNER_REGISTER_SUCCESS", createdUser.id, { provider: "LOCAL", ip });
   await logLoginAttempt(createdUser.id, true, undefined, ip, deviceInfo);
 
   const result = await createAuthResponse(createdUser, true, null);
@@ -1011,12 +1027,12 @@ authRoutes.post("/owner-register", publicAuthRateLimit("/auth/owner-register", 1
   return c.json(result, 201);
 });
 
-// POST /auth/owner-login — Email + Password login for Owner (Web & Mobile)
+// POST /auth/owner-login — Username/Email + Password login for Owner (Web & Mobile)
 authRoutes.post("/owner-login", publicAuthRateLimit("/auth/owner-login", 20, 60_000), async (c) => {
   const parsed = await parseJson(c, ownerPasswordLoginSchema);
   if (!parsed.ok) return parsed.response;
 
-  const email = parsed.data.email.toLowerCase();
+  const email = (parsed.data.username || parsed.data.email || "").trim().toLowerCase();
   const password = parsed.data.password;
   const ip = getClientIp(c);
   const deviceInfo = getDeviceInfo(c);
@@ -1036,7 +1052,7 @@ authRoutes.post("/owner-login", publicAuthRateLimit("/auth/owner-login", 20, 60_
   if (!existingUser) {
     await new Promise((resolve) => setTimeout(resolve, 250));
     await logLoginAttempt(null, false, "INVALID_CREDENTIALS", ip, deviceInfo);
-    return c.json({ code: "INVALID_CREDENTIALS", message: "Email hoặc mật khẩu không chính xác." }, 401);
+    return c.json({ code: "INVALID_CREDENTIALS", message: "Tên đăng nhập hoặc mật khẩu không chính xác." }, 401);
   }
 
   if (existingUser.status === "BLOCKED") {
@@ -1066,7 +1082,7 @@ authRoutes.post("/owner-login", publicAuthRateLimit("/auth/owner-login", 20, 60_
   const passwordValid = await bcrypt.compare(password, String(existingUser.password_hash));
   if (!passwordValid) {
     await logLoginAttempt(existingUser.id, false, "INVALID_CREDENTIALS", ip, deviceInfo);
-    return c.json({ code: "INVALID_CREDENTIALS", message: "Email hoặc mật khẩu không chính xác." }, 401);
+    return c.json({ code: "INVALID_CREDENTIALS", message: "Tên đăng nhập hoặc mật khẩu không chính xác." }, 401);
   }
 
   if (existingUser.role === "USER") {
